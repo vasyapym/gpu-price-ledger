@@ -100,3 +100,40 @@ export const syntheticFeedSchema = z.object({
 });
 
 export type SyntheticFeed = z.infer<typeof syntheticFeedSchema>;
+
+const watchlistItemSchema = z.object({
+  mpn: z.string().min(1),
+  productId: z.string().min(1),
+  url: z.string().url(),
+});
+
+const watchlistSourceSchema = z.object({
+  sourceKey: z.string().min(1),
+  storeName: z.string().min(1),
+  homepage: z.string().url(),
+  enabled: z.boolean(),
+  policyVersion: z.number().int().positive(),
+  rights: z.string().min(1),
+  trustClass: z.enum(['A', 'B', 'C']),
+  locale: z.string().min(1),
+  channel: z.string().min(1),
+  assortment: z.string().min(1),
+  boundaryVersion: z.number().int().positive(),
+  region: z.string().min(1).nullable(),
+  items: z.array(watchlistItemSchema).min(1),
+});
+
+export const watchlistSchema = z.object({
+  version: z.string().min(1),
+  market: z.object({
+    key: z.string().min(1),
+    country: z.string().regex(/^[A-Z]{2}$/),
+    region: z.string().min(1).nullable(),
+    displayName: z.string().min(1),
+    tz: z.string().min(1),
+  }),
+  sources: z.record(z.string(), watchlistSourceSchema),
+});
+
+export type WatchlistFixture = z.infer<typeof watchlistSchema>;
+export type WatchlistSourceFixture = z.infer<typeof watchlistSourceSchema>;

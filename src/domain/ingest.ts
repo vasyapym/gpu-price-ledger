@@ -4,6 +4,7 @@ import type { Db } from '../db.js';
 import { ensureBinding, resolveBoardByMpn, type ResolvedIdentity } from './catalog.js';
 import { saveEvidence } from './evidence.js';
 import { parseMoney } from './money.js';
+import { ensureListing, ensureMarket, ensurePolicy, ensureScope, ensureSeller, ensureSource, ensureSourceSeller } from './registry.js';
 
 export interface IngestOptions {
   rawBytes: Uint8Array;
@@ -21,170 +22,6 @@ export interface IngestResult {
   offersAccepted: number;
   offersReview: number;
   offersExcluded: number;
-}
-
-async function ensureMarket(db: Db, feed: SyntheticFeed): Promise<string> {
-  const existing = await db
-    .selectFrom('market')
-    .select('id')
-    .where('key', '=', feed.market.key)
-    .executeTakeFirst();
-  if (existing) return existing.id;
-  const inserted = await db
-    .insertInto('market')
-    .values({
-      key: feed.market.key,
-      country: feed.market.country,
-      region: feed.market.region,
-      display_name: feed.market.displayName,
-      tz: feed.market.tz,
-    })
-    .returning('id')
-    .executeTakeFirstOrThrow();
-  return inserted.id;
-}
-
-async function ensureSource(db: Db, feed: SyntheticFeed): Promise<string> {
-  const existing = await db
-    .selectFrom('source')
-    .select('id')
-    .where('key', '=', feed.source.key)
-    .executeTakeFirst();
-  if (existing) {
-    await db
-      .updateTable('source')
-      .set({
-        store_name: feed.source.storeName,
-        homepage: feed.source.homepage,
-        enabled: feed.source.enabled,
-      })
-      .where('id', '=', existing.id)
-      .execute();
-    return existing.id;
-  }
-  const inserted = await db
-    .insertInto('source')
-    .values({
-      key: feed.source.key,
-      store_name: feed.source.storeName,
-      homepage: feed.source.homepage,
-      enabled: feed.source.enabled,
-    })
-    .returning('id')
-    .executeTakeFirstOrThrow();
-  return inserted.id;
-}
-
-async function ensurePolicy(db: Db, sourceId: string, feed: SyntheticFeed): Promise<string> {
-  const existing = await db
-    .selectFrom('source_policy')
-    .select('id')
-    .where('source_id', '=', sourceId)
-    .where('version', '=', feed.source.policyVersion)
-    .executeTakeFirst();
-  if (existing) return existing.id;
-  const inserted = await db
-    .insertInto('source_policy')
-    .values({
-      source_id: sourceId,
-      version: feed.source.policyVersion,
-      rights: feed.source.rights,
-      trust_class: feed.source.trustClass,
-      reviewed_at: new Date(feed.capturedAt),
-    })
-    .returning('id')
-    .executeTakeFirstOrThrow();
-  return inserted.id;
-}
-
-async function ensureScope(db: Db, sourceId: string, marketId: string, feed: SyntheticFeed): Promise<string> {
-  const existing = await db
-    .selectFrom('scope')
-    .select('id')
-    .where('source_id', '=', sourceId)
-    .where('market_id', '=', marketId)
-    .where('locale', '=', feed.scope.locale)
-    .where('channel', '=', feed.scope.channel)
-    .where('assortment', '=', feed.scope.assortment)
-    .where('boundary_version', '=', feed.scope.boundaryVersion)
-    .executeTakeFirst();
-  if (existing) return existing.id;
-  const inserted = await db
-    .insertInto('scope')
-    .values({
-      source_id: sourceId,
-      market_id: marketId,
-      locale: feed.scope.locale,
-      channel: feed.scope.channel,
-      assortment: feed.scope.assortment,
-      boundary_version: feed.scope.boundaryVersion,
-      active_from: new Date(feed.capturedAt),
-      active_until: null,
-    })
-    .returning('id')
-    .executeTakeFirstOrThrow();
-  return inserted.id;
-}
-
-async function ensureSeller(db: Db, feed: SyntheticFeed, sellerKey: string, sellerName: string): Promise<string> {
-  const key = `${feed.source.key}:${sellerKey}`;
-  const existing = await db
-    .selectFrom('seller')
-    .select('id')
-    .where('key', '=', key)
-    .executeTakeFirst();
-  if (existing) return existing.id;
-  const inserted = await db
-    .insertInto('seller')
-    .values({ key, display_name: sellerName, home_country: feed.market.country })
-    .returning('id')
-    .executeTakeFirstOrThrow();
-  return inserted.id;
-}
-
-async function ensureSourceSeller(db: Db, sourceId: string, sellerKey: string, sellerId: string): Promise<string> {
-  const existing = await db
-    .selectFrom('source_seller')
-    .select('id')
-    .where('source_id', '=', sourceId)
-    .where('external_key', '=', sellerKey)
-    .executeTakeFirst();
-  if (existing) return existing.id;
-  const inserted = await db
-    .insertInto('source_seller')
-    .values({ source_id: sourceId, external_key: sellerKey, seller_id: sellerId })
-    .returning('id')
-    .executeTakeFirstOrThrow();
-  return inserted.id;
-}
-
-async function ensureListing(
-  db: Db,
-  input: { sourceId: string; listingKey: string; sourceSellerId: string; itemKey: string },
-): Promise<{ listingId: string; conflict: boolean }> {
-  const existing = await db
-    .selectFrom('listing')
-    .select(['id', 'item_key'])
-    .where('source_id', '=', input.sourceId)
-    .where('listing_key', '=', input.listingKey)
-    .where('source_seller_id', '=', input.sourceSellerId)
-    .where('identity_epoch', '=', 1)
-    .executeTakeFirst();
-  if (existing) {
-    return { listingId: existing.id, conflict: existing.item_key !== input.itemKey };
-  }
-  const inserted = await db
-    .insertInto('listing')
-    .values({
-      source_id: input.sourceId,
-      listing_key: input.listingKey,
-      source_seller_id: input.sourceSellerId,
-      item_key: input.itemKey,
-      identity_epoch: 1,
-    })
-    .returning('id')
-    .executeTakeFirstOrThrow();
-  return { listingId: inserted.id, conflict: false };
 }
 
 interface EvaluatedOffer {
@@ -207,10 +44,21 @@ export async function ingestSyntheticFeed(
   const verifiedAt = new Date(feed.verifiedAt);
   const saved = await saveEvidence(options.evidenceDir, options.rawBytes);
 
-  const marketId = await ensureMarket(db, feed);
-  const sourceId = await ensureSource(db, feed);
-  const policyId = await ensurePolicy(db, sourceId, feed);
-  const scopeId = await ensureScope(db, sourceId, marketId, feed);
+  const marketId = await ensureMarket(db, feed.market);
+  const sourceId = await ensureSource(db, feed.source);
+  const policyId = await ensurePolicy(db, sourceId, {
+    version: feed.source.policyVersion,
+    rights: feed.source.rights,
+    trustClass: feed.source.trustClass,
+    reviewedAt: feed.capturedAt,
+  });
+  const scopeId = await ensureScope(db, sourceId, marketId, {
+    locale: feed.scope.locale,
+    channel: feed.scope.channel,
+    assortment: feed.scope.assortment,
+    boundaryVersion: feed.scope.boundaryVersion,
+    activeFrom: feed.capturedAt,
+  });
 
   const existingPublication = await db
     .selectFrom('publication')
@@ -377,7 +225,12 @@ export async function ingestSyntheticFeed(
 
       if (decision === 'accepted' && identity) {
         if (priceMinor === null) throw new Error('accepted offer missing price');
-        const sellerId = await ensureSeller(trx, feed, offer.sellerKey, offer.sellerName);
+        const sellerId = await ensureSeller(trx, {
+          sourceKey: feed.source.key,
+          sellerKey: offer.sellerKey,
+          sellerName: offer.sellerName,
+          homeCountry: feed.market.country,
+        });
         const sourceSellerId = await ensureSourceSeller(trx, sourceId, offer.sellerKey, sellerId);
         const listing = await ensureListing(trx, {
           sourceId,

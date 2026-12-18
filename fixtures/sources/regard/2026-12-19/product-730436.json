@@ -1,0 +1,24 @@
+{
+  "fixture": "regard/product-730436",
+  "capturedAt": "2026-12-19T02:20:00Z",
+  "source": "regard",
+  "pageUrl": "https://www.regard.ru/product/730436/videokarta-nvidia-geforce-rtx-5070-ti-gigabyte-gaming-oc-16gb-gv-n507tgaming-oc-16gd",
+  "regionObserved": "Москва",
+  "rawPage": {
+    "bytes": 894122,
+    "sha256": "65959c01320999c184b5b244fc6d44e0a4e2352746dca0e6e5c400b6e712793c"
+  },
+  "data": {
+    "name": "Видеокарта NVIDIA GeForce RTX 5070 Ti Gigabyte GAMING OC 16GB (GV-N507TGAMING OC-16GD)",
+    "sku": 730436,
+    "url": "https://www.regard.ru/product/730436/videokarta-nvidia-geforce-rtx-5070-ti-gigabyte-gaming-oc-16gb-gv-n507tgaming-oc-16gd",
+    "price": "219990.00",
+    "priceCurrency": "RUB",
+    "availability": "https://schema.org/InStock",
+    "itemCondition": "NewCondition",
+    "seller": {
+      "@type": "Organization",
+      "name": "Regard"
+    }
+  }
+}

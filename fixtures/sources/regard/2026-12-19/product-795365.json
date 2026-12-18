@@ -1,0 +1,24 @@
+{
+  "fixture": "regard/product-795365",
+  "capturedAt": "2026-12-19T02:20:00Z",
+  "source": "regard",
+  "pageUrl": "https://www.regard.ru/product/795365/videokarta-nvidia-geforce-rtx-3060-palit-infinity-2-oc-12gb-ne63060u19k9-pg190l",
+  "regionObserved": "Москва",
+  "rawPage": {
+    "bytes": 798159,
+    "sha256": "7eb5ba6751bbe5a1464cee9f8c534b5c489894845bcbe6ba0adb68186ee90c3d"
+  },
+  "data": {
+    "name": "Видеокарта NVIDIA GeForce RTX 3060 Palit Infinity 2 OC 12GB (NE63060U19K9-PG190L)",
+    "sku": 795365,
+    "url": "https://www.regard.ru/product/795365/videokarta-nvidia-geforce-rtx-3060-palit-infinity-2-oc-12gb-ne63060u19k9-pg190l",
+    "price": "51990.00",
+    "priceCurrency": "RUB",
+    "availability": "https://schema.org/InStock",
+    "itemCondition": "NewCondition",
+    "seller": {
+      "@type": "Organization",
+      "name": "Regard"
+    }
+  }
+}

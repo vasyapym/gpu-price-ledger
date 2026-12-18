@@ -357,3 +357,135 @@ export async function getCoverage(db: Db, marketKey: string): Promise<CoverageDt
     eligibleSellers: Number(sellersRow?.count ?? 0),
   };
 }
+
+export interface ProvenanceOfferDto {
+  observationId: string;
+  publicationId: string;
+  interpretationId: string;
+  marketKey: string;
+  sourceKey: string;
+  storeName: string;
+  configSlug: string;
+  title: string;
+  boardSlug: string | null;
+  boardBrand: string | null;
+  boardVariant: string | null;
+  sellerKey: string;
+  sellerName: string;
+  url: string;
+  priceMinor: string;
+  currency: string;
+  tax: string;
+  condition: string;
+  terms: string;
+  stock: string;
+  verifiedAt: string;
+  adapterBuild: string;
+  rulesVersion: string;
+  catalogVersion: string;
+  captureRequestKey: string;
+  captureUrl: string;
+  captureVerifiedAt: string;
+  bodyHash: string;
+  locator: string;
+}
+
+export async function getOffersWithProvenance(db: Db, marketKey: string): Promise<ProvenanceOfferDto[]> {
+  const rows = await db
+    .selectFrom('current_observation as co')
+    .innerJoin('scope as sc', 'sc.id', 'co.scope_id')
+    .innerJoin('market as m', 'm.id', 'sc.market_id')
+    .innerJoin('source as src', 'src.id', 'sc.source_id')
+    .innerJoin('seller as sel', 'sel.id', 'co.seller_id')
+    .innerJoin('gpu_config as cfg', 'cfg.id', 'co.config_id')
+    .innerJoin('gpu_family as fam', 'fam.id', 'cfg.family_id')
+    .leftJoin('board as b', 'b.id', 'co.board_id')
+    .innerJoin('interpretation as i', 'i.id', 'co.interpretation_id')
+    .innerJoin('publication as p', (join) =>
+      join
+        .onRef('p.interpretation_id', '=', 'co.interpretation_id')
+        .onRef('p.scope_id', '=', 'co.scope_id')
+        .onRef('p.scheduled_for', '=', 'co.scheduled_for')
+        .on('p.superseded_at', 'is', null),
+    )
+    .innerJoin('stage_evidence as se', 'se.stage_id', 'co.stage_id')
+    .innerJoin('capture as cap', 'cap.id', 'se.capture_id')
+    .innerJoin('blob as bl', 'bl.sha256', 'cap.body_hash')
+    .select([
+      'co.id as observationId',
+      'p.id as publicationId',
+      'co.interpretation_id as interpretationId',
+      'm.key as marketKey',
+      'src.key as sourceKey',
+      'src.store_name as storeName',
+      'cfg.slug as configSlug',
+      'cfg.vram_mib',
+      'cfg.memory_type',
+      'cfg.form',
+      'fam.vendor',
+      'fam.model',
+      'b.slug as boardSlug',
+      'b.brand as boardBrand',
+      'b.variant as boardVariant',
+      'sel.key as sellerKey',
+      'sel.display_name as sellerName',
+      'co.url',
+      'co.price_minor',
+      'co.currency',
+      'co.tax',
+      'co.condition',
+      'co.terms',
+      'co.stock',
+      'co.verified_at',
+      'i.adapter_build',
+      'i.rules_version',
+      'i.catalog_version',
+      'cap.request_key as captureRequestKey',
+      'cap.redacted_url as captureUrl',
+      'cap.verified_at as captureVerifiedAt',
+      'bl.sha256 as bodyHash',
+      'se.locator',
+    ])
+    .where('m.key', '=', marketKey)
+    .where('src.enabled', '=', true)
+    .orderBy('cfg.slug', 'asc')
+    .orderBy('co.price_minor', 'asc')
+    .execute();
+  return rows.map((row) => ({
+    observationId: row.observationId,
+    publicationId: row.publicationId,
+    interpretationId: row.interpretationId,
+    marketKey: row.marketKey,
+    sourceKey: row.sourceKey,
+    storeName: row.storeName,
+    configSlug: row.configSlug,
+    title: configTitle({
+      vendor: row.vendor,
+      model: row.model,
+      vramMib: Number(row.vram_mib),
+      memoryType: row.memory_type,
+      form: row.form,
+    }),
+    boardSlug: row.boardSlug,
+    boardBrand: row.boardBrand,
+    boardVariant: row.boardVariant,
+    sellerKey: row.sellerKey,
+    sellerName: row.sellerName,
+    url: row.url,
+    priceMinor: String(row.price_minor),
+    currency: row.currency ?? '',
+    tax: row.tax,
+    condition: row.condition,
+    terms: row.terms,
+    stock: row.stock,
+    verifiedAt: toIso(row.verified_at),
+    adapterBuild: row.adapter_build,
+    rulesVersion: row.rules_version,
+    catalogVersion: row.catalog_version,
+    captureRequestKey: row.captureRequestKey,
+    captureUrl: row.captureUrl,
+    captureVerifiedAt: toIso(row.captureVerifiedAt),
+    bodyHash: row.bodyHash,
+    locator: row.locator,
+  }));
+}

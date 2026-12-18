@@ -1,0 +1,75 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { watchlistSchema } from '../src/contracts.js';
+import { closeDb, createDb } from '../src/db.js';
+import { migrateToLatest } from '../src/db/migrate.js';
+import { seedCatalog } from '../src/domain/catalog.js';
+import { getOffers, getOffersWithProvenance } from '../src/domain/query.js';
+import { renderShoppingPage } from '../src/domain/render.js';
+import { ingestSourceSnapshot } from '../src/domain/source-ingest.js';
+import { RegardAdapter, regardSeeds } from '../src/sources/regard/adapter.js';
+import { ensureLocalDb } from './lib/embedded-db.js';
+import { loadRegardFixtureCaptures, regardDefinitionFromWatchlist } from './lib/regard-captures.js';
+
+const migrationsDir = path.resolve('db/migrations');
+const catalogPath = path.resolve('fixtures/catalog/watchlist-v1.json');
+const watchlistPath = path.resolve('fixtures/watchlist-v1.json');
+const evidenceDir = path.resolve('.local/evidence');
+const outputDir = path.resolve('.local');
+
+const localDb = await ensureLocalDb();
+const db = createDb(localDb.url);
+
+try {
+  const applied = await migrateToLatest(db, migrationsDir);
+  const catalog = JSON.parse(await readFile(catalogPath, 'utf8')) as unknown;
+  await seedCatalog(db, catalog as never);
+  const watchlist = watchlistSchema.parse(JSON.parse(await readFile(watchlistPath, 'utf8')));
+  const regard = watchlist.sources['regard'];
+  if (!regard) throw new Error('watchlist-v1.json has no regard source');
+  const definition = regardDefinitionFromWatchlist(watchlist, regard);
+  const adapter = new RegardAdapter();
+  const expectedRequests = regardSeeds(regard.items);
+  const captures = await loadRegardFixtureCaptures(regard);
+  const scheduledFor = '2026-12-18T22:30:00.000Z';
+  const ingest = await ingestSourceSnapshot(db, {
+    definition,
+    scheduledFor,
+    adapter,
+    rulesVersion: '1',
+    catalogVersion: '1',
+    expectedRequests,
+    captures,
+    evidenceDir,
+  });
+  const provenance = await getOffersWithProvenance(db, watchlist.market.key);
+  const pages: Array<{ config: string; htmlPath: string }> = [];
+  const configs = [
+    'rtx-3060-12gb-gddr6-desktop',
+    'rtx-5060-ti-16gb-gddr7-desktop',
+    'rtx-5070-ti-16gb-gddr7-desktop',
+  ];
+  for (const configSlug of configs) {
+    const dto = await getOffers(db, { marketKey: watchlist.market.key, configSlug });
+    const html = renderShoppingPage(dto);
+    const htmlPath = path.join(outputDir, `regard-${configSlug}.html`);
+    await mkdir(outputDir, { recursive: true });
+    await writeFile(htmlPath, html, 'utf8');
+    pages.push({ config: configSlug, htmlPath: path.relative(process.cwd(), htmlPath) });
+  }
+  console.log(
+    JSON.stringify(
+      {
+        migrationsApplied: applied,
+        ingest,
+        provenance,
+        pages,
+      },
+      null,
+      2,
+    ),
+  );
+} finally {
+  await closeDb(db);
+  await localDb.stop();
+}
