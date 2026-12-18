@@ -1,0 +1,91 @@
+{
+  "fixture": "citilink/product-2100619",
+  "capturedAt": "2026-12-18T23:14:14Z",
+  "source": "citilink",
+  "pageUrl": "https://www.citilink.ru/product/videokarta-asus-pci-e-4-0-dual-rtx5060ti-o16g-nv-rtx-5060-ti-16gb-128bi-2100619/",
+  "regionObserved": {
+    "id": "spb_cl",
+    "name": "Санкт-Петербург",
+    "spaceId": "spb_cl"
+  },
+  "rawPage": {
+    "bytes": 626017,
+    "sha256": "cdf27b3bbf15ae6374a5513c779f74b01216c981d5510cc1a1101bcd7d24a358"
+  },
+  "data": {
+    "id": "2100619",
+    "name": "Видеокарта ASUS NVIDIA  GeForce RTX 5060TI Dual 16ГБ,  GDDR7,  OC,  Ret [dual-rtx5060ti-o16g]",
+    "shortName": "Видеокарта ASUS NVIDIA  GeForce RTX 5060TI Dual 16ГБ",
+    "slug": "videokarta-asus-pci-e-4-0-dual-rtx5060ti-o16g-nv-rtx-5060ti-16gb-128bi",
+    "isAvailable": true,
+    "multiplicity": 1,
+    "price": {
+      "current": "125500",
+      "old": "0",
+      "club": "0",
+      "isFairPrice": false,
+      "bonusPoints": "1255",
+      "sbpBouns": 1255,
+      "clubPriceViewType": "SKIP",
+      "discount": {
+        "percent": 0
+      },
+      "sbpBonus": 1255
+    },
+    "maxCountInStock": "2",
+    "lastAvailable": "1970-01-01T00:00:00.000Z",
+    "isPreorderVAD": false,
+    "withFairMark": false,
+    "isDiscount": false,
+    "brand": {
+      "id": "ASUS",
+      "name": "ASUS",
+      "slug": "ASUS"
+    },
+    "category": {
+      "id": "29",
+      "name": "Видеокарты",
+      "slug": "videokarty",
+      "parents": [
+        {
+          "id": "25",
+          "name": "Комплектующие для ПК",
+          "slug": "komplektuyuschie-dlya-pk"
+        }
+      ],
+      "expert": {
+        "avatar": null
+      }
+    },
+    "properties": [
+      {
+        "name": "Видеочипсет",
+        "value": "NVIDIA  GeForce RTX 5060TI, 2602 МГц (2632 МГц, в режиме Boost); 5 нм"
+      },
+      {
+        "name": "Память",
+        "value": "16 ГБ GDDR7, 28000 МГц; 128 bit"
+      },
+      {
+        "name": "Интерфейс",
+        "value": "PCI-E 5.0"
+      },
+      {
+        "name": "Разъемы",
+        "value": "Display Port х 3, HDMI х 1"
+      },
+      {
+        "name": "Питание",
+        "value": "8 pin, рекомендовано 550 Вт"
+      },
+      {
+        "name": "Охлаждение",
+        "value": "активное; с тепловыми трубками"
+      },
+      {
+        "name": "Особенности",
+        "value": "трассировка лучей; поддержка DLSS"
+      }
+    ]
+  }
+}

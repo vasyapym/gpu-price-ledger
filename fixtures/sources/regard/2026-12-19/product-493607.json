@@ -1,0 +1,24 @@
+{
+  "fixture": "regard/product-493607",
+  "capturedAt": "2026-12-18T23:14:10Z",
+  "source": "regard",
+  "pageUrl": "https://www.regard.ru/product/493607/videokarta-nvidia-geforce-rtx-5060-ti-asus-oc-16gb-dual-rtx5060ti-o16g",
+  "regionObserved": "Москва",
+  "rawPage": {
+    "bytes": 840710,
+    "sha256": "b71488c4bf9c86a9fe2f05f18c1fefcfab7ebb298371aec9e89c6254515d10e3"
+  },
+  "data": {
+    "name": "Видеокарта NVIDIA GeForce RTX 5060 Ti ASUS OC 16GB (DUAL-RTX5060TI-O16G)",
+    "sku": 493607,
+    "url": "https://www.regard.ru/product/493607/videokarta-nvidia-geforce-rtx-5060-ti-asus-oc-16gb-dual-rtx5060ti-o16g",
+    "price": "119990.00",
+    "priceCurrency": "RUB",
+    "availability": "https://schema.org/InStock",
+    "itemCondition": "NewCondition",
+    "seller": {
+      "@type": "Organization",
+      "name": "Regard"
+    }
+  }
+}

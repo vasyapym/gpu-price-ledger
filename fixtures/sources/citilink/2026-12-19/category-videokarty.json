@@ -1,0 +1,475 @@
+{
+  "fixture": "citilink/category-videokarty",
+  "capturedAt": "2026-12-18T23:13:05Z",
+  "source": "citilink",
+  "pageUrl": "https://www.citilink.ru/catalog/videokarty/",
+  "regionObserved": {
+    "id": "spb_cl",
+    "name": "Санкт-Петербург",
+    "region": "Санкт-Петербург",
+    "spaceId": "spb_cl"
+  },
+  "rawPage": {
+    "bytes": 1379926,
+    "sha256": "c8d76f9d72ecea0c38d4d72bf1e0a48638ee4c1fbc2195b66f08958823f9745c"
+  },
+  "structure": "__NEXT_DATA__.props.initialState.subcategory.productsFilter.payload.productsFilter.products (SSR initial 8 products); HTML has \"Показать ещё\" load-more; foundProductsCount=162; available.all total=130; productList payload empty (client loaded)",
+  "foundProductsCount": 162,
+  "availableFilterTotals": [
+    {
+      "id": "available.all",
+      "name": "Доступен для заказа",
+      "total": 130
+    }
+  ],
+  "products": [
+    {
+      "id": "2192810",
+      "name": "Видеокарта Palit NVIDIA  GeForce RTX 3060 Infinity 2 12ГБ,  GDDR6,  OC,  Ret [ne63060u19k9-pg190l]",
+      "shortName": "Видеокарта Palit NVIDIA  GeForce RTX 3060 Infinity 2 12ГБ",
+      "slug": "videokarta-palit-pci-e-4-0-pa-rtx3060-infinity-2-oc-nv-rtx3060-12gb-19",
+      "url": "https://www.citilink.ru/product/videokarta-palit-pci-e-4-0-pa-rtx3060-infinity-2-oc-nv-rtx3060-12gb-19-2192810/",
+      "price": {
+        "price": 56300,
+        "old": 0,
+        "club": 0,
+        "clubPriceViewType": "SKIP",
+        "discount": 0
+      },
+      "stock": {
+        "countInStores": "0",
+        "maxCountInStock": "0"
+      },
+      "isAvailable": true,
+      "brand": {
+        "name": "PALIT"
+      },
+      "category": {
+        "id": "29",
+        "name": "Видеокарты"
+      },
+      "properties": [
+        {
+          "name": "Видеочипсет",
+          "value": "NVIDIA  GeForce RTX 3060, 1320 МГц (1792 МГц, в режиме Boost); 8 нм"
+        },
+        {
+          "name": "Память",
+          "value": "12 ГБ GDDR6, 15000 МГц; 192 bit"
+        },
+        {
+          "name": "Интерфейс",
+          "value": "PCI-E 4.0"
+        },
+        {
+          "name": "Разъемы",
+          "value": "Display Port х 3, HDMI х 1"
+        },
+        {
+          "name": "Питание",
+          "value": "8 pin, рекомендовано 550 Вт"
+        },
+        {
+          "name": "Охлаждение",
+          "value": "активное; с тепловыми трубками"
+        },
+        {
+          "name": "Особенности",
+          "value": "трассировка лучей; поддержка DLSS"
+        }
+      ]
+    },
+    {
+      "id": "2228296",
+      "name": "Видеокарта ASUS AMD  Radeon RX 9070 GRE PRIME 12ГБ,  GDDR6,  OC,  Ret [prime-rx9070gre-o12g]",
+      "shortName": "Видеокарта ASUS AMD  Radeon RX 9070 GRE PRIME 12ГБ",
+      "slug": "videokarta-asus-pci-e-5-0-prime-rx9070gre-o12g-amd-rx9070-12gb-192bit",
+      "url": "https://www.citilink.ru/product/videokarta-asus-pci-e-5-0-prime-rx9070gre-o12g-amd-rx9070-12gb-192bit-2228296/",
+      "price": {
+        "price": 110500,
+        "old": 0,
+        "club": 0,
+        "clubPriceViewType": "SKIP",
+        "discount": 0
+      },
+      "stock": {
+        "countInStores": "0",
+        "maxCountInStock": "0"
+      },
+      "isAvailable": true,
+      "brand": {
+        "name": "ASUS"
+      },
+      "category": {
+        "id": "29",
+        "name": "Видеокарты"
+      },
+      "properties": [
+        {
+          "name": "Видеочипсет",
+          "value": "AMD  Radeon RX 9070 GRE, 2280 МГц (2880 МГц, в режиме Boost); 5 нм"
+        },
+        {
+          "name": "Память",
+          "value": "12 ГБ GDDR6, 18000 МГц; 192 bit"
+        },
+        {
+          "name": "Интерфейс",
+          "value": "PCI-E 5.0"
+        },
+        {
+          "name": "Разъемы",
+          "value": "Display Port х 3, HDMI х 1"
+        },
+        {
+          "name": "Питание",
+          "value": "8+8 pin, рекомендовано 650 Вт"
+        },
+        {
+          "name": "Охлаждение",
+          "value": "активное; с тепловыми трубками"
+        },
+        {
+          "name": "Особенности",
+          "value": "трассировка лучей"
+        }
+      ]
+    },
+    {
+      "id": "2100619",
+      "name": "Видеокарта ASUS NVIDIA  GeForce RTX 5060TI Dual 16ГБ,  GDDR7,  OC,  Ret [dual-rtx5060ti-o16g]",
+      "shortName": "Видеокарта ASUS NVIDIA  GeForce RTX 5060TI Dual 16ГБ",
+      "slug": "videokarta-asus-pci-e-4-0-dual-rtx5060ti-o16g-nv-rtx-5060ti-16gb-128bi",
+      "url": "https://www.citilink.ru/product/videokarta-asus-pci-e-4-0-dual-rtx5060ti-o16g-nv-rtx-5060ti-16gb-128bi-2100619/",
+      "price": {
+        "price": 125500,
+        "old": 0,
+        "club": 0,
+        "clubPriceViewType": "SKIP",
+        "discount": 0
+      },
+      "stock": {
+        "countInStores": "0",
+        "maxCountInStock": "0"
+      },
+      "isAvailable": true,
+      "brand": {
+        "name": "ASUS"
+      },
+      "category": {
+        "id": "29",
+        "name": "Видеокарты"
+      },
+      "properties": [
+        {
+          "name": "Видеочипсет",
+          "value": "NVIDIA  GeForce RTX 5060TI, 2602 МГц (2632 МГц, в режиме Boost); 5 нм"
+        },
+        {
+          "name": "Память",
+          "value": "16 ГБ GDDR7, 28000 МГц; 128 bit"
+        },
+        {
+          "name": "Интерфейс",
+          "value": "PCI-E 5.0"
+        },
+        {
+          "name": "Разъемы",
+          "value": "Display Port х 3, HDMI х 1"
+        },
+        {
+          "name": "Питание",
+          "value": "8 pin, рекомендовано 550 Вт"
+        },
+        {
+          "name": "Охлаждение",
+          "value": "активное; с тепловыми трубками"
+        },
+        {
+          "name": "Особенности",
+          "value": "трассировка лучей; поддержка DLSS"
+        }
+      ]
+    },
+    {
+      "id": "1987561",
+      "name": "Видеокарта Gigabyte NVIDIA  GeForce RTX 3050 Windforce 8ГБ,  GDDR6,  OC,  Ret [gv-n3050wf2ocv2-8gd]",
+      "shortName": "Видеокарта Gigabyte NVIDIA  GeForce RTX 3050 Windforce 8ГБ",
+      "slug": "videokarta-gigabyte-nvidia-geforce-rtx-3050-gv-n3050wf2ocv2-8gd-8gb-wi",
+      "url": "https://www.citilink.ru/product/videokarta-gigabyte-nvidia-geforce-rtx-3050-gv-n3050wf2ocv2-8gd-8gb-wi-1987561/",
+      "price": {
+        "price": 39970,
+        "old": 0,
+        "club": 0,
+        "clubPriceViewType": "SKIP",
+        "discount": 0
+      },
+      "stock": {
+        "countInStores": "0",
+        "maxCountInStock": "0"
+      },
+      "isAvailable": true,
+      "brand": {
+        "name": "GIGABYTE"
+      },
+      "category": {
+        "id": "29",
+        "name": "Видеокарты"
+      },
+      "properties": [
+        {
+          "name": "Видеочипсет",
+          "value": "NVIDIA  GeForce RTX 3050, 1792 МГц; 8 нм"
+        },
+        {
+          "name": "Память",
+          "value": "8 ГБ GDDR6, 14000 МГц; 128 bit"
+        },
+        {
+          "name": "Интерфейс",
+          "value": "PCI-E 4.0"
+        },
+        {
+          "name": "Разъемы",
+          "value": "Display Port х 2, HDMI х 2"
+        },
+        {
+          "name": "Питание",
+          "value": "8 pin, рекомендовано 450 Вт"
+        },
+        {
+          "name": "Охлаждение",
+          "value": "активное; WINDFORCE; с тепловыми трубками"
+        },
+        {
+          "name": "Особенности",
+          "value": "трассировка лучей; поддержка DLSS; с подсветкой"
+        }
+      ]
+    },
+    {
+      "id": "2083401",
+      "name": "Видеокарта Gigabyte NVIDIA  GeForce RTX 5070TI Gaming 16ГБ,  GDDR7,  OC,  Ret [gv-n507tgaming oc-16gd]",
+      "shortName": "Видеокарта Gigabyte NVIDIA  GeForce RTX 5070TI Gaming 16ГБ",
+      "slug": "videokarta-gigabyte-pci-e-gv-n507tgaming-oc-16gd-1-0-nv-rtx5070ti-16gb",
+      "url": "https://www.citilink.ru/product/videokarta-gigabyte-pci-e-gv-n507tgaming-oc-16gd-1-0-nv-rtx5070ti-16gb-2083401/",
+      "price": {
+        "price": 216000,
+        "old": 0,
+        "club": 0,
+        "clubPriceViewType": "SKIP",
+        "discount": 0
+      },
+      "stock": {
+        "countInStores": "0",
+        "maxCountInStock": "0"
+      },
+      "isAvailable": true,
+      "brand": {
+        "name": "GIGABYTE"
+      },
+      "category": {
+        "id": "29",
+        "name": "Видеокарты"
+      },
+      "properties": [
+        {
+          "name": "Видеочипсет",
+          "value": "NVIDIA  GeForce RTX 5070TI, 2588 МГц; 5 нм"
+        },
+        {
+          "name": "Память",
+          "value": "16 ГБ GDDR7, 28000 МГц; 256 bit"
+        },
+        {
+          "name": "Интерфейс",
+          "value": "PCI-E 5.0"
+        },
+        {
+          "name": "Разъемы",
+          "value": "Display Port х 3, HDMI х 1"
+        },
+        {
+          "name": "Питание",
+          "value": "16 pin, рекомендовано 750 Вт"
+        },
+        {
+          "name": "Охлаждение",
+          "value": "активное; WINDFORCE; с тепловыми трубками"
+        },
+        {
+          "name": "Особенности",
+          "value": "трассировка лучей; поддержка DLSS; с подсветкой"
+        }
+      ]
+    },
+    {
+      "id": "2125560",
+      "name": "Видеокарта Sapphire AMD  Radeon RX 9060XT PURE 16ГБ,  GDDR6,  OC,  Ret [11350-02-20g]",
+      "shortName": "Видеокарта Sapphire AMD  Radeon RX 9060XT PURE 16ГБ",
+      "slug": "videokarta-sapphire-pci-e-5-0-11350-02-20g-pure-amd-radeon-rx-9060-xt",
+      "url": "https://www.citilink.ru/product/videokarta-sapphire-pci-e-5-0-11350-02-20g-pure-amd-radeon-rx-9060-xt-2125560/",
+      "price": {
+        "price": 105500,
+        "old": 113840,
+        "club": 0,
+        "clubPriceViewType": "SKIP",
+        "discount": 7
+      },
+      "stock": {
+        "countInStores": "0",
+        "maxCountInStock": "0"
+      },
+      "isAvailable": true,
+      "brand": {
+        "name": "SAPPHIRE"
+      },
+      "category": {
+        "id": "29",
+        "name": "Видеокарты"
+      },
+      "properties": [
+        {
+          "name": "Видеочипсет",
+          "value": "AMD  Radeon RX 9060XT, 2700 МГц (3290 МГц, в режиме Boost); 4 нм"
+        },
+        {
+          "name": "Память",
+          "value": "16 ГБ GDDR6, 20000 МГц; 128 bit"
+        },
+        {
+          "name": "Интерфейс",
+          "value": "PCI-E 5.0x16"
+        },
+        {
+          "name": "Разъемы",
+          "value": "Display Port х 1, HDMI х 2"
+        },
+        {
+          "name": "Питание",
+          "value": "8 pin, рекомендовано 450 Вт"
+        },
+        {
+          "name": "Охлаждение",
+          "value": "активное; Dual-X; с тепловыми трубками"
+        },
+        {
+          "name": "Особенности",
+          "value": "трассировка лучей; с подсветкой"
+        }
+      ]
+    },
+    {
+      "id": "2011706",
+      "name": "Видеокарта AFOX NVIDIA  G210 512МБ,  DDR3,  Low Profile,  Ret [af210-512d3l3-v2]",
+      "shortName": "Видеокарта AFOX NVIDIA  G210 512МБ",
+      "slug": "videokarta-afox-pci-e-af210-512d3l3-v2-nv-gf210-512mb-64bit-ddr3-550-1",
+      "url": "https://www.citilink.ru/product/videokarta-afox-pci-e-af210-512d3l3-v2-nv-gf210-512mb-64bit-ddr3-550-1-2011706/",
+      "price": {
+        "price": 2350,
+        "old": 0,
+        "club": 0,
+        "clubPriceViewType": "SKIP",
+        "discount": 0
+      },
+      "stock": {
+        "countInStores": "0",
+        "maxCountInStock": "0"
+      },
+      "isAvailable": true,
+      "brand": {
+        "name": "AFOX"
+      },
+      "category": {
+        "id": "29",
+        "name": "Видеокарты"
+      },
+      "properties": [
+        {
+          "name": "Видеочипсет",
+          "value": "NVIDIA  G210, 550 МГц; 40 нм"
+        },
+        {
+          "name": "Память",
+          "value": "512 МБ DDR3, 1600 МГц; 64 bit"
+        },
+        {
+          "name": "Интерфейс",
+          "value": "PCI-E 2.0x16"
+        },
+        {
+          "name": "Разъемы",
+          "value": "HDMI х 1, DVI х 1, VGA х 1"
+        },
+        {
+          "name": "Питание",
+          "value": "без дополнительного питания, рекомендовано 300 Вт"
+        },
+        {
+          "name": "Охлаждение",
+          "value": "активное; с радиатором"
+        },
+        {
+          "name": "Особенности",
+          "value": "низкопрофильная"
+        }
+      ]
+    },
+    {
+      "id": "2103765",
+      "name": "Видеокарта Palit NVIDIA  GeForce RTX 5060TI 8ГБ,  GDDR7,  OC,  Ret [ne7506tt19p1-gb2062d]",
+      "shortName": "Видеокарта Palit NVIDIA  GeForce RTX 5060TI 8ГБ",
+      "slug": "videokarta-palit-pci-e-5-0-rtx5060ti-dual-oc-nv-rtx-5060ti-8gb-128bit",
+      "url": "https://www.citilink.ru/product/videokarta-palit-pci-e-5-0-rtx5060ti-dual-oc-nv-rtx-5060ti-8gb-128bit-2103765/",
+      "price": {
+        "price": 77300,
+        "old": 0,
+        "club": 0,
+        "clubPriceViewType": "SKIP",
+        "discount": 0
+      },
+      "stock": {
+        "countInStores": "0",
+        "maxCountInStock": "0"
+      },
+      "isAvailable": true,
+      "brand": {
+        "name": "PALIT"
+      },
+      "category": {
+        "id": "29",
+        "name": "Видеокарты"
+      },
+      "properties": [
+        {
+          "name": "Видеочипсет",
+          "value": "NVIDIA  GeForce RTX 5060TI, 2407 МГц (2632 МГц, в режиме Boost); 5 нм"
+        },
+        {
+          "name": "Память",
+          "value": "8 ГБ GDDR7, 28000 МГц; 128 bit"
+        },
+        {
+          "name": "Интерфейс",
+          "value": "PCI-E 5.0"
+        },
+        {
+          "name": "Разъемы",
+          "value": "Display Port х 3, HDMI х 1"
+        },
+        {
+          "name": "Питание",
+          "value": "8 pin, рекомендовано 600 Вт"
+        },
+        {
+          "name": "Охлаждение",
+          "value": "активное; с тепловыми трубками"
+        },
+        {
+          "name": "Особенности",
+          "value": "трассировка лучей; поддержка DLSS"
+        }
+      ]
+    }
+  ]
+}

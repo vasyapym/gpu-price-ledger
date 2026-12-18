@@ -1,0 +1,149 @@
+{
+  "fixture": "v1-watchlist",
+  "capturedAt": "2026-12-18T23:14:14Z",
+  "status": "draft expected normalized rows from 2026-12-19 capture spike; catalog identity rules not implemented yet",
+  "scopeNotes": "Observed regions differ: Citilink default spb_cl (Санкт-Петербург), Regard default Москва; align explicit region per source before public comparisons.",
+  "boards": [
+    {
+      "mpn": "NE63060U19K9-PG190L",
+      "family": "NVIDIA GeForce RTX 3060",
+      "brand": "Palit",
+      "variant": "Infinity 2 OC",
+      "config": {
+        "vramMiB": 12288,
+        "memoryType": "GDDR6",
+        "form": "desktop"
+      },
+      "sourceOffers": [
+        {
+          "source": "regard",
+          "sourceItemId": "795365",
+          "url": "https://www.regard.ru/product/795365/videokarta-nvidia-geforce-rtx-3060-palit-infinity-2-oc-12gb-ne63060u19k9-pg190l",
+          "observedName": "Видеокарта NVIDIA GeForce RTX 3060 Palit Infinity 2 OC 12GB (NE63060U19K9-PG190L)",
+          "priceMinor": "5199000",
+          "currency": "RUB",
+          "priceRaw": 51990,
+          "availabilityRaw": "https://schema.org/InStock",
+          "regionObserved": "Москва"
+        },
+        {
+          "source": "citilink",
+          "sourceItemId": "2192810",
+          "url": "https://www.citilink.ru/product/videokarta-palit-pci-e-4-0-pa-rtx3060-infinity-2-oc-nv-rtx3060-12gb-19-2192810/",
+          "observedName": "Видеокарта Palit NVIDIA  GeForce RTX 3060 Infinity 2 12ГБ,  GDDR6,  OC,  Ret [ne63060u19k9-pg190l]",
+          "priceMinor": "5630000",
+          "currency": "RUB",
+          "priceRaw": {
+            "price": 56300,
+            "old": 0,
+            "club": 0,
+            "clubPriceViewType": "SKIP",
+            "discount": 0
+          },
+          "availabilityRaw": {
+            "isAvailable": true,
+            "stock": {
+              "countInStores": "0",
+              "maxCountInStock": "0"
+            }
+          },
+          "regionObserved": "Санкт-Петербург"
+        }
+      ]
+    },
+    {
+      "mpn": "DUAL-RTX5060TI-O16G",
+      "family": "NVIDIA GeForce RTX 5060 Ti",
+      "brand": "ASUS",
+      "variant": "Dual OC 16GB",
+      "config": {
+        "vramMiB": 16384,
+        "memoryType": "GDDR7",
+        "form": "desktop"
+      },
+      "sourceOffers": [
+        {
+          "source": "regard",
+          "sourceItemId": "493607",
+          "url": "https://www.regard.ru/product/493607/videokarta-nvidia-geforce-rtx-5060-ti-asus-oc-16gb-dual-rtx5060ti-o16g",
+          "observedName": "Видеокарта NVIDIA GeForce RTX 5060 Ti ASUS OC 16GB (DUAL-RTX5060TI-O16G)",
+          "priceMinor": "11999000",
+          "currency": "RUB",
+          "priceRaw": 119990,
+          "availabilityRaw": "https://schema.org/InStock",
+          "regionObserved": "Москва"
+        },
+        {
+          "source": "citilink",
+          "sourceItemId": "2100619",
+          "url": "https://www.citilink.ru/product/videokarta-asus-pci-e-4-0-dual-rtx5060ti-o16g-nv-rtx-5060ti-16gb-128bi-2100619/",
+          "observedName": "Видеокарта ASUS NVIDIA  GeForce RTX 5060TI Dual 16ГБ,  GDDR7,  OC,  Ret [dual-rtx5060ti-o16g]",
+          "priceMinor": "12550000",
+          "currency": "RUB",
+          "priceRaw": {
+            "price": 125500,
+            "old": 0,
+            "club": 0,
+            "clubPriceViewType": "SKIP",
+            "discount": 0
+          },
+          "availabilityRaw": {
+            "isAvailable": true,
+            "stock": {
+              "countInStores": "0",
+              "maxCountInStock": "0"
+            }
+          },
+          "regionObserved": "Санкт-Петербург"
+        }
+      ]
+    },
+    {
+      "mpn": "GV-N507TGAMING OC-16GD",
+      "family": "NVIDIA GeForce RTX 5070 Ti",
+      "brand": "Gigabyte",
+      "variant": "Gaming OC 16GB",
+      "config": {
+        "vramMiB": 16384,
+        "memoryType": "GDDR7",
+        "form": "desktop"
+      },
+      "sourceOffers": [
+        {
+          "source": "regard",
+          "sourceItemId": "730436",
+          "url": "https://www.regard.ru/product/730436/videokarta-nvidia-geforce-rtx-5070-ti-gigabyte-gaming-oc-16gb-gv-n507tgaming-oc-16gd",
+          "observedName": "Видеокарта NVIDIA GeForce RTX 5070 Ti Gigabyte GAMING OC 16GB (GV-N507TGAMING OC-16GD)",
+          "priceMinor": "21999000",
+          "currency": "RUB",
+          "priceRaw": 219990,
+          "availabilityRaw": "https://schema.org/InStock",
+          "regionObserved": "Москва"
+        },
+        {
+          "source": "citilink",
+          "sourceItemId": "2083401",
+          "url": "https://www.citilink.ru/product/videokarta-gigabyte-pci-e-gv-n507tgaming-oc-16gd-1-0-nv-rtx5070ti-16gb-2083401/",
+          "observedName": "Видеокарта Gigabyte NVIDIA  GeForce RTX 5070TI Gaming 16ГБ,  GDDR7,  OC,  Ret [gv-n507tgaming oc-16gd]",
+          "priceMinor": "21600000",
+          "currency": "RUB",
+          "priceRaw": {
+            "price": 216000,
+            "old": 0,
+            "club": 0,
+            "clubPriceViewType": "SKIP",
+            "discount": 0
+          },
+          "availabilityRaw": {
+            "isAvailable": true,
+            "stock": {
+              "countInStores": "0",
+              "maxCountInStock": "0"
+            }
+          },
+          "regionObserved": "Санкт-Петербург"
+        }
+      ]
+    }
+  ]
+}

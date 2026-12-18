@@ -1,0 +1,182 @@
+{
+  "fixture": "regard/category-videokarty",
+  "capturedAt": "2026-12-18T23:12:41Z",
+  "source": "regard",
+  "pageUrl": "https://www.regard.ru/catalog/1013/videokarty",
+  "regionObserved": "Москва",
+  "rawPage": {
+    "bytes": 1334313,
+    "sha256": "e9c4bb1dcb8f1fb31373f9462ca999a137e685ed8c4fefe64a118a56bf13e10c"
+  },
+  "structure": "JSON-LD OfferCatalog itemListElement (24 offers on first page); page pagination includes ?page=2, ?page=3; page props report goods_count=305",
+  "offers": [
+    {
+      "name": "Видеокарта NVIDIA GeForce RTX 5060 Palit Dual 8GB (NE75060019P1-GB2063D)",
+      "price": 71990,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/500482/videokarta-nvidia-geforce-rtx-5060-palit-dual-8gb-ne75060019p1-gb2063d"
+    },
+    {
+      "name": "Видеокарта NVIDIA GeForce RTX 5060 Ti Palit Infinity 3 16GB (NE7506T019T1-GB2061S)",
+      "price": 128440,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/740923/videokarta-nvidia-geforce-rtx-5060-ti-palit-infinity-3-16gb-ne7506t019t1-gb2061s"
+    },
+    {
+      "name": "Видеокарта AMD Radeon RX 9060 XT Sapphire Pulse Gaming OC 16GB (11350-03-20G)",
+      "price": 94990,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/500978/videokarta-amd-radeon-rx-9060-xt-sapphire-pulse-gaming-oc-16gb-11350-03-20g"
+    },
+    {
+      "name": "Видеокарта NVIDIA GeForce RTX 5070 Ti Gigabyte GAMING OC 16GB (GV-N507TGAMING OC-16GD)",
+      "price": 219990,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/730436/videokarta-nvidia-geforce-rtx-5070-ti-gigabyte-gaming-oc-16gb-gv-n507tgaming-oc-16gd"
+    },
+    {
+      "name": "Видеокарта NVIDIA GeForce RTX 3060 Palit Infinity 2 OC 12GB (NE63060U19K9-PG190L)",
+      "price": 51990,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/795365/videokarta-nvidia-geforce-rtx-3060-palit-infinity-2-oc-12gb-ne63060u19k9-pg190l"
+    },
+    {
+      "name": "Видеокарта AMD Radeon RX 9070 XT Sapphire Nitro+ 16GB (11348-01-20G)",
+      "price": 159990,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/737763/videokarta-amd-radeon-rx-9070-xt-sapphire-nitro-16gb-11348-01-20g"
+    },
+    {
+      "name": "Видеокарта NVIDIA GeForce RTX 5060 Ti MSI OC 8GB (RTX 5060 Ti 8G GAMING OC)",
+      "price": 81990,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/741320/videokarta-nvidia-geforce-rtx-5060-ti-msi-oc-8gb-rtx-5060-ti-8g-gaming-oc"
+    },
+    {
+      "name": "Видеокарта NVIDIA GeForce RTX 5060 Ti MSI OC 16GB (RTX 5060 TI 16G SHADOW 2X OC PLUS)",
+      "price": 119990,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/746538/videokarta-nvidia-geforce-rtx-5060-ti-msi-oc-16gb-rtx-5060-ti-16g-shadow-2x-oc-plus"
+    },
+    {
+      "name": "Видеокарта NVIDIA GeForce RTX 5060 Ti ASUS PRIME OC 16GB (PRIME-RTX5060TI-O16G)",
+      "price": 119990,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/492711/videokarta-nvidia-geforce-rtx-5060-ti-asus-prime-oc-16gb-prime-rtx5060ti-o16g"
+    },
+    {
+      "name": "Видеокарта NVIDIA GeForce RTX 3060 Gigabyte 12GB LHR (GV-N3060GAMING OC-12GD 2.0)",
+      "price": 57990,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/390717/videokarta-nvidia-geforce-rtx-3060-gigabyte-12gb-lhr-gv-n3060gaming-oc-12gd-20"
+    },
+    {
+      "name": "Видеокарта NVIDIA GeForce RTX 5060 Ti Palit Infinity 3 OC 16GB (NE7506TS19T1-GB2061S)",
+      "price": 123990,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/740924/videokarta-nvidia-geforce-rtx-5060-ti-palit-infinity-3-oc-16gb-ne7506ts19t1-gb2061s"
+    },
+    {
+      "name": "Видеокарта AMD Radeon RX 9070 XT Sapphire Nitro+ PhantomLink Polar Edition OC 16GB (11348-09-20G)",
+      "price": 164990,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/799599/videokarta-amd-radeon-rx-9070-xt-sapphire-nitro-phantomlink-polar-edition-oc-16gb-11348-09-20g"
+    },
+    {
+      "name": "Видеокарта NVIDIA GeForce RTX 5070 Gigabyte WINDFORCE OC SFF 12GB (GV-N5070WF3OC-12GD)",
+      "price": 149990,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/725236/videokarta-nvidia-geforce-rtx-5070-gigabyte-windforce-oc-sff-12gb-gv-n5070wf3oc-12gd"
+    },
+    {
+      "name": "Видеокарта AMD Radeon RX 9070 XT Sapphire Pulse 16GB (11348-03-20G)",
+      "price": 157350,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/737761/videokarta-amd-radeon-rx-9070-xt-sapphire-pulse-16gb-11348-03-20g"
+    },
+    {
+      "name": "Видеокарта AMD Radeon RX 9060 XT Sapphire Pulse 8GB (11350-05-20G)",
+      "price": 63010,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/769916/videokarta-amd-radeon-rx-9060-xt-sapphire-pulse-8gb-11350-05-20g"
+    },
+    {
+      "name": "Видеокарта NVIDIA GeForce RTX 3060 MSI 12GB (RTX 3060 VENTUS 2X 12G OC)",
+      "price": 53990,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/381515/videokarta-nvidia-geforce-rtx-3060-msi-12gb-rtx-3060-ventus-2x-12g-oc"
+    },
+    {
+      "name": "Видеокарта AMD Radeon RX 9060 XT Sapphire Nitro+ OC 16GB (11350-01-20G)",
+      "price": 101490,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/754186/videokarta-amd-radeon-rx-9060-xt-sapphire-nitro-oc-16gb-11350-01-20g"
+    },
+    {
+      "name": "Видеокарта NVIDIA GeForce RTX 3050 Gigabyte WINDFORCE OC 6GB (GV-N3050WF2OCV2-6GD)",
+      "price": 33990,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/722472/videokarta-nvidia-geforce-rtx-3050-gigabyte-windforce-oc-6gb-gv-n3050wf2ocv2-6gd"
+    },
+    {
+      "name": "Видеокарта NVIDIA GeForce RTX 5060 Ti ASUS OC 16GB (DUAL-RTX5060TI-O16G)",
+      "price": 119990,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/493607/videokarta-nvidia-geforce-rtx-5060-ti-asus-oc-16gb-dual-rtx5060ti-o16g"
+    },
+    {
+      "name": "Видеокарта AMD Radeon RX 9070 XT Gigabyte AORUS ELITE OC 16GB (GV-R9070XTAORUS E-16GD)",
+      "price": 165600,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/731558/videokarta-amd-radeon-rx-9070-xt-gigabyte-aorus-elite-oc-16gb-gv-r9070xtaorus-e-16gd"
+    },
+    {
+      "name": "Видеокарта NVIDIA GeForce RTX 5060 Palit White OC 8GB (NE75060U19P1-GB2063M)",
+      "price": 72990,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/750236/videokarta-nvidia-geforce-rtx-5060-palit-white-oc-8gb-ne75060u19p1-gb2063m"
+    },
+    {
+      "name": "Видеокарта NVIDIA GeForce RTX 5080 Palit GamingPro OC 16GB (NE75080S19T2-GB2031A)",
+      "price": 274990,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/725972/videokarta-nvidia-geforce-rtx-5080-palit-gamingpro-oc-16gb-ne75080s19t2-gb2031a"
+    },
+    {
+      "name": "Видеокарта NVIDIA GeForce RTX 3060 CBR 12GB (VGA-STX3060-12G-SRTL)",
+      "price": 45720,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/1062770/videokarta-nvidia-geforce-rtx-3060-cbr-12gb-vga-stx3060-12g-srtl"
+    },
+    {
+      "name": "Видеокарта NVIDIA GeForce RTX 5060 Gigabyte WINDFORCE MAX OC V2 8GB (GV-N5060WF2MAX OCV2-8GD)",
+      "price": 76440,
+      "priceCurrency": "RUB",
+      "availability": "https://schema.org/InStock",
+      "url": "https://www.regard.ru/product/790924/videokarta-nvidia-geforce-rtx-5060-gigabyte-windforce-max-oc-v2-8gb-gv-n5060wf2max-ocv2-8gd"
+    }
+  ]
+}
