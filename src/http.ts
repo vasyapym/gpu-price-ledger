@@ -14,7 +14,11 @@ export class AppController {
 
   @Get('/')
   @Header('Content-Type', 'text/html; charset=utf-8')
-  async home(@Query('market') market?: string, @Query('config') config?: string): Promise<string> {
+  async home(
+    @Query('market') market?: string,
+    @Query('config') config?: string,
+    @Query('board') board?: string,
+  ): Promise<string> {
     const marketKey = market && market.length > 0 ? market : 'ru-moscow';
     let configSlug = config;
     if (!configSlug) {
@@ -22,7 +26,11 @@ export class AppController {
       configSlug = configs[0]?.slug;
       if (!configSlug) return '<!doctype html><html><body><h1>GPU Price Ledger</h1><p>No catalog configs.</p></body></html>';
     }
-    const dto = await getOffers(this.db, { marketKey, configSlug });
+    const dto = await getOffers(this.db, {
+      marketKey,
+      configSlug,
+      ...(board && board.length > 0 ? { boardSlug: board } : {}),
+    });
     return renderShoppingPage(dto);
   }
 
@@ -37,9 +45,17 @@ export class AppController {
   }
 
   @Get('/v1/configs/:slug/offers')
-  async offers(@Param('slug') slug: string, @Query('market') market?: string) {
+  async offers(
+    @Param('slug') slug: string,
+    @Query('market') market?: string,
+    @Query('board') board?: string,
+  ) {
     const marketKey = market && market.length > 0 ? market : 'ru-moscow';
-    return getOffers(this.db, { marketKey, configSlug: slug });
+    return getOffers(this.db, {
+      marketKey,
+      configSlug: slug,
+      ...(board && board.length > 0 ? { boardSlug: board } : {}),
+    });
   }
 
   @Get('/v1/coverage')

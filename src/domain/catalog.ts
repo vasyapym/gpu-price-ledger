@@ -4,15 +4,16 @@ import type { Db } from '../db.js';
 import { normalizeMpn } from './identity.js';
 
 export interface ResolvedIdentity {
-  boardId: string;
-  boardSlug: string;
+  via: 'board' | 'config';
+  boardId: string | null;
+  boardSlug: string | null;
   configId: string;
   configSlug: string;
   familySlug: string;
   vendor: string;
   model: string;
-  brand: string;
-  variant: string;
+  brand: string | null;
+  variant: string | null;
   vramMiB: number;
   memoryType: string;
   form: 'desktop' | 'mobile';
@@ -173,6 +174,7 @@ export async function resolveBoardByMpn(db: Db, mpn: string): Promise<ResolvedId
     .executeTakeFirst();
   if (!row) return null;
   return {
+    via: 'board',
     boardId: row.boardId,
     boardSlug: row.boardSlug,
     configId: row.configId,
@@ -230,4 +232,65 @@ export async function ensureBinding(
     .returning('id')
     .executeTakeFirstOrThrow();
   return { bindingId: inserted.id, decision: 'accepted' };
+}
+
+
+/**
+ * Configuration-only resolution: only when title gives a unique exact configuration
+ * (family model + VRAM + memory type + form) from the curated catalog; never guesses a board.
+ */
+export async function resolveConfigByIdentityEvidence(
+  db: Db,
+  title: string,
+): Promise<ResolvedIdentity | null> {
+  const normalizedTitle = title.normalize('NFKC').replace(/\s+/g, ' ').trim();
+  const vramMatch = /(\d{1,3})\s*(?:GB|ГБ|GiB)/i.exec(normalizedTitle);
+  const memoryMatch = /(GDDR\d[X]?|HBM\d?[A-Z]?)/i.exec(normalizedTitle);
+  if (!vramMatch?.[1] || !memoryMatch?.[1]) return null;
+  const vramMiB = Number(vramMatch[1]) * 1024;
+  if (!Number.isInteger(vramMiB) || vramMiB <= 0) return null;
+  const memoryType = memoryMatch[1].toUpperCase();
+  const form: 'desktop' | 'mobile' = /\b(laptop|notebook|mobile)\b|ноутбук/i.test(normalizedTitle)
+    ? 'mobile'
+    : 'desktop';
+  if (/\b(cooler|fan|bundle|вентилятор|кулер|комплект)\b/i.test(normalizedTitle)) return null;
+  const candidates = await db
+    .selectFrom('gpu_config')
+    .innerJoin('gpu_family', 'gpu_family.id', 'gpu_config.family_id')
+    .select([
+      'gpu_config.id as configId',
+      'gpu_config.slug as configSlug',
+      'gpu_config.vram_mib as vramMiB',
+      'gpu_config.memory_type as memoryType',
+      'gpu_config.form as form',
+      'gpu_family.slug as familySlug',
+      'gpu_family.vendor as vendor',
+      'gpu_family.model as model',
+    ])
+    .where('gpu_config.vram_mib', '=', vramMiB)
+    .where('gpu_config.memory_type', '=', memoryType)
+    .where('gpu_config.form', '=', form)
+    .execute();
+  const titleLower = normalizedTitle.toLowerCase();
+  const matchingFamilies = candidates.filter((row) =>
+    titleLower.includes(row.model.normalize('NFKC').toLowerCase()),
+  );
+  if (matchingFamilies.length !== 1) return null;
+  const row = matchingFamilies[0];
+  if (!row) return null;
+  return {
+    via: 'config',
+    boardId: null,
+    boardSlug: null,
+    configId: row.configId,
+    configSlug: row.configSlug,
+    familySlug: row.familySlug,
+    vendor: row.vendor,
+    model: row.model,
+    brand: null,
+    variant: null,
+    vramMiB: Number(row.vramMiB),
+    memoryType: row.memoryType,
+    form: row.form,
+  };
 }

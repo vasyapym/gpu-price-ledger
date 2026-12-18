@@ -1,0 +1,92 @@
+{
+  "fixture": "citilink/product-2192810",
+  "capturedAt": "2026-12-18T23:45:00Z",
+  "source": "citilink",
+  "pageUrl": "https://www.citilink.ru/product/videokarta-palit-pci-e-4-0-pa-rtx3060-infinity-2-oc-nv-rtx3060-12gb-19-2192810/",
+  "regionObserved": {
+    "id": "msk_cl",
+    "name": "Москва",
+    "region": "Москва",
+    "spaceId": "msk_cl"
+  },
+  "rawPage": {
+    "bytes": 579826,
+    "sha256": "071fd7e3ff5bb74074bed2eabfc9d190fa39737e6c9b2cea9f436b8a49faa33f"
+  },
+  "data": {
+    "id": "2192810",
+    "name": "Видеокарта Palit NVIDIA  GeForce RTX 3060 Infinity 2 12ГБ,  GDDR6,  OC,  Ret [ne63060u19k9-pg190l]",
+    "shortName": "Видеокарта Palit NVIDIA  GeForce RTX 3060 Infinity 2 12ГБ",
+    "slug": "videokarta-palit-pci-e-4-0-pa-rtx3060-infinity-2-oc-nv-rtx3060-12gb-19",
+    "isAvailable": true,
+    "multiplicity": 1,
+    "price": {
+      "current": "52160",
+      "old": "0",
+      "club": "0",
+      "isFairPrice": false,
+      "bonusPoints": "522",
+      "sbpBouns": 522,
+      "clubPriceViewType": "SKIP",
+      "discount": {
+        "percent": 0
+      },
+      "sbpBonus": 522
+    },
+    "maxCountInStock": "26",
+    "lastAvailable": "1970-01-01T00:00:00.000Z",
+    "isPreorderVAD": false,
+    "withFairMark": false,
+    "isDiscount": false,
+    "brand": {
+      "id": "PALIT",
+      "name": "PALIT",
+      "slug": "PALIT"
+    },
+    "category": {
+      "id": "29",
+      "name": "Видеокарты",
+      "slug": "videokarty",
+      "parents": [
+        {
+          "id": "25",
+          "name": "Комплектующие для ПК",
+          "slug": "komplektuyuschie-dlya-pk"
+        }
+      ],
+      "expert": {
+        "avatar": null
+      }
+    },
+    "properties": [
+      {
+        "name": "Видеочипсет",
+        "value": "NVIDIA  GeForce RTX 3060, 1320 МГц (1792 МГц, в режиме Boost); 8 нм"
+      },
+      {
+        "name": "Память",
+        "value": "12 ГБ GDDR6, 15000 МГц; 192 bit"
+      },
+      {
+        "name": "Интерфейс",
+        "value": "PCI-E 4.0"
+      },
+      {
+        "name": "Разъемы",
+        "value": "Display Port х 3, HDMI х 1"
+      },
+      {
+        "name": "Питание",
+        "value": "8 pin, рекомендовано 550 Вт"
+      },
+      {
+        "name": "Охлаждение",
+        "value": "активное; с тепловыми трубками"
+      },
+      {
+        "name": "Особенности",
+        "value": "трассировка лучей; поддержка DLSS"
+      }
+    ]
+  }
+}

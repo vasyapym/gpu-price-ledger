@@ -4,7 +4,7 @@ import path from 'node:path';
 import { sql } from 'kysely';
 import type { Db } from '../db.js';
 import type { Adapter, Capture, Issue, RequestSpec, SourceScope } from './adapter.js';
-import { ensureBinding, resolveBoardByMpn } from './catalog.js';
+import { ensureBinding, resolveBoardByMpn, resolveConfigByIdentityEvidence } from './catalog.js';
 import { saveEvidence } from './evidence.js';
 import { parseMoney } from './money.js';
 import {
@@ -297,19 +297,19 @@ async function processInterpretation(db: Db, params: ProcessParams): Promise<Pro
             reasons.push('PRICE_INVALID');
           }
         }
-        const identity = candidate.mpn ? await resolveBoardByMpn(trx, candidate.mpn) : null;
+        let identity = candidate.mpn ? await resolveBoardByMpn(trx, candidate.mpn) : null;
+        if (!identity) identity = await resolveConfigByIdentityEvidence(trx, candidate.title);
         let bindingId: string | null = null;
-        if (!candidate.mpn) {
-          reasons.push('MPN_MISSING');
-        } else if (!identity) {
+        if (!identity) {
           reasons.push('IDENTITY_UNRESOLVED');
         } else {
+          const via = identity.via === 'board' ? `MPN ${candidate.mpn ?? ''}`.trim() : 'unique configuration attributes';
           const binding = await ensureBinding(trx, {
             sourceId: params.sourceId,
             itemKey: candidate.itemKey,
             identity,
             actor: `adapter:${params.adapter.key}@${params.adapter.version}`,
-            reason: `catalog MPN match ${candidate.mpn}`,
+            reason: `catalog ${via} match`,
           });
           bindingId = binding.bindingId;
           if (binding.decision === 'conflict') reasons.push('IDENTITY_BINDING_CONFLICT');
@@ -383,7 +383,7 @@ async function processInterpretation(db: Db, params: ProcessParams): Promise<Pro
             currency: candidate.currency,
             tax: candidate.tax,
             shipping_minor: shippingMinor,
-            match_kind: 'board',
+            match_kind: identity.via === 'board' ? 'board' : 'config',
           });
         }
       }

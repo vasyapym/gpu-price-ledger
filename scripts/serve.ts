@@ -6,10 +6,9 @@ import { seedCatalog } from '../src/domain/catalog.js';
 import { ingestSyntheticFeed } from '../src/domain/ingest.js';
 import { createHttpApp } from '../src/http.js';
 import { ensureLocalDb } from './lib/embedded-db.js';
+import { ingestWatchlistFixtures } from './lib/watchlist-ingest.js';
 
 const migrationsDir = path.resolve('db/migrations');
-const catalogPath = path.resolve('fixtures/synthetic/step2/catalog.json');
-const feedPath = path.resolve('fixtures/synthetic/step2/feed.json');
 const evidenceDir = path.resolve('.local/evidence');
 const port = Number(process.env.PORT ?? '3000');
 
@@ -19,12 +18,13 @@ let app: Awaited<ReturnType<typeof createHttpApp>> | null = null;
 
 try {
   await migrateToLatest(db, migrationsDir);
-  if (process.env.LOAD_SYNTHETIC !== '0') {
-    const catalog = JSON.parse(await readFile(catalogPath, 'utf8')) as unknown;
+  if (process.env.LOAD_SYNTHETIC === '1') {
+    const catalog = JSON.parse(await readFile(path.resolve('fixtures/synthetic/step2/catalog.json'), 'utf8')) as unknown;
     await seedCatalog(db, catalog as never);
-    const raw = await readFile(feedPath);
-    const feed = JSON.parse(raw.toString('utf8')) as unknown;
-    await ingestSyntheticFeed(db, feed as never, { rawBytes: raw, evidenceDir });
+    const raw = await readFile(path.resolve('fixtures/synthetic/step2/feed.json'));
+    await ingestSyntheticFeed(db, JSON.parse(raw.toString('utf8')) as never, { rawBytes: raw, evidenceDir });
+  } else {
+    await ingestWatchlistFixtures(db, evidenceDir);
   }
   app = await createHttpApp(db);
   await app.listen(port, '127.0.0.1');

@@ -1,16 +1,17 @@
 {
   "fixture": "citilink/product-2100619",
-  "capturedAt": "2026-12-18T23:14:14Z",
+  "capturedAt": "2026-12-18T23:45:00Z",
   "source": "citilink",
-  "pageUrl": "https://www.citilink.ru/product/videokarta-asus-pci-e-4-0-dual-rtx5060ti-o16g-nv-rtx-5060-ti-16gb-128bi-2100619/",
+  "pageUrl": "https://www.citilink.ru/product/videokarta-asus-pci-e-4-0-dual-rtx5060ti-o16g-nv-rtx-5060ti-16gb-128bi-2100619/",
   "regionObserved": {
-    "id": "spb_cl",
-    "name": "Санкт-Петербург",
-    "spaceId": "spb_cl"
+    "id": "msk_cl",
+    "name": "Москва",
+    "region": "Москва",
+    "spaceId": "msk_cl"
   },
   "rawPage": {
-    "bytes": 626017,
-    "sha256": "cdf27b3bbf15ae6374a5513c779f74b01216c981d5510cc1a1101bcd7d24a358"
+    "bytes": 625936,
+    "sha256": "7a68757f48d4dc665a40e87fc4b46615b4041f6f02d9c10d270197e73852b255"
   },
   "data": {
     "id": "2100619",
@@ -20,17 +21,17 @@
     "isAvailable": true,
     "multiplicity": 1,
     "price": {
-      "current": "125500",
+      "current": "122820",
       "old": "0",
       "club": "0",
       "isFairPrice": false,
-      "bonusPoints": "1255",
-      "sbpBouns": 1255,
+      "bonusPoints": "1228",
+      "sbpBouns": 1228,
       "clubPriceViewType": "SKIP",
       "discount": {
         "percent": 0
       },
-      "sbpBonus": 1255
+      "sbpBonus": 1228
     },
     "maxCountInStock": "2",
     "lastAvailable": "1970-01-01T00:00:00.000Z",

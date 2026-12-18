@@ -273,7 +273,7 @@ export async function ingestSyntheticFeed(
             currency: offer.currency,
             tax: offer.tax,
             shipping_minor: shippingMinor,
-            match_kind: 'board',
+            match_kind: identity.via === 'board' ? 'board' : 'config',
           })
           .execute();
         evaluated.push({ decision: 'accepted', reasons: [], identity, bindingId, priceMinor, shippingMinor });

@@ -9,6 +9,7 @@ Long-term GPU price, seller/where-to-buy, and market-demand aggregator. The firs
 - **Coverage:** 3 exact-board watchlist overlaps captured across Citilink and Regard; regions currently differ (Citilink SPb default, Regard Moscow default) and must be aligned before public comparison. Synthetic fixtures and expected normalized rows are in `fixtures/sources/`.
 - **Delivery step 2 (walking vertical slice):** implemented — synthetic feed → one configuration → two merchant offers → PostgreSQL → API + SSR shopping page. See `docs/decisions/0005-step2-walking-vertical-slice.md`.
 - **Delivery step 3 (first real adapter):** implemented for Regard watchlist — Product JSON-LD decode, evidence archive, complete-snapshot publication, provenance CLI, idempotent rerun, partial/broken isolation, correction replay. See `docs/decisions/0006-step3-regard-real-adapter.md`.
+- **Delivery step 4 (second source + common RF scope):** implemented Citilink `__NEXT_DATA__` adapter, Moscow region alignment (Regard Москва + Citilink `_space=msk_cl`), config-level and exact-board comparisons, config-only lane isolation, and 36h freshness expiry. See `docs/decisions/0007-step4-second-source-common-scope.md`.
 
 ## Quick start
 
@@ -17,8 +18,9 @@ npm install
 npm test
 npm run typecheck
 npm run demo       # deterministic synthetic fixture; writes .local/demo-page.html
-npm run regard     # Regard real-adapter fixture snapshot + provenance + .local/regard-*.html
-npm run serve      # http://127.0.0.1:3000 (uses embedded PostgreSQL unless DATABASE_URL is set)
+npm run regard     # Regard-only real-adapter fixture snapshot + provenance + .local/regard-*.html
+npm run watchlist  # Regard + Citilink common Moscow comparison + .local/watchlist-*.html
+npm run serve      # http://127.0.0.1:3000 watchlist comparison (embeds PostgreSQL unless DATABASE_URL is set)
 ```
 
 `npm run demo` and `npm test` use an embedded local PostgreSQL 18.7 process; no external network is needed after dependencies are installed. Set `DATABASE_URL` to use an existing PostgreSQL 16+ instead. The demo data is **synthetic fixture data**, clearly labelled, not live market coverage.

@@ -137,7 +137,6 @@ export class RegardAdapter implements Adapter {
     if (!price) issues.push({ code: 'PRICE_MISSING', severity: 'row', locator: 'offers.price', detail: 'Offer.price missing' });
     if (!currency) issues.push({ code: 'CURRENCY_MISSING', severity: 'row', locator: 'offers.priceCurrency', detail: 'Offer.priceCurrency missing' });
     const mpn = title ? extractMpnFromTitle(title) : null;
-    if (title && !mpn) issues.push({ code: 'MPN_MISSING', severity: 'row', locator: 'name', detail: 'MPN token absent from title' });
     const condition = mapCondition(conditionRaw);
     const stock = mapStock(availability);
     if (condition === 'unknown') {

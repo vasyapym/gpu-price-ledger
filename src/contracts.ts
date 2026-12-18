@@ -120,6 +120,7 @@ const watchlistSourceSchema = z.object({
   assortment: z.string().min(1),
   boundaryVersion: z.number().int().positive(),
   region: z.string().min(1).nullable(),
+  requestHeaders: z.record(z.string(), z.string()).optional(),
   items: z.array(watchlistItemSchema).min(1),
 });
 

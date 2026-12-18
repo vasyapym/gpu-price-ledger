@@ -31,9 +31,13 @@ test('synthetic feed -> one config -> two merchant offers -> PostgreSQL -> shopp
     assert.equal(first.offersReview, 0);
     assert.equal(first.offersExcluded, 0);
 
-    const dto = await getOffers(db, { marketKey: 'ru-moscow', configSlug: 'rtx-5060-ti-16gb-gddr7-desktop' });
+    const dto = await getOffers(db, {
+      marketKey: 'ru-moscow',
+      configSlug: 'rtx-5060-ti-16gb-gddr7-desktop',
+      asOf: '2026-12-18T22:05:00.000Z',
+    });
     assert.equal(dto.market.key, 'ru-moscow');
-    assert.equal(dto.comparisonLevel, 'board');
+    assert.equal(dto.comparisonLevel, 'config');
     assert.equal(dto.coverage.eligibleSellers, 2);
     assert.deepEqual(dto.warnings, ['Synthetic fixture data — not live market offers.']);
     const offers = dto.groups.flatMap((group) => group.offers);
@@ -68,7 +72,11 @@ test('synthetic feed -> one config -> two merchant offers -> PostgreSQL -> shopp
     // Repeated ingestion of the same feed/slot is idempotent.
     const second = await ingestSyntheticFeed(db, feed, { rawBytes: feedRaw, evidenceDir });
     assert.equal(second.status, 'already_published');
-    const dtoAgain = await getOffers(db, { marketKey: 'ru-moscow', configSlug: 'rtx-5060-ti-16gb-gddr7-desktop' });
+    const dtoAgain = await getOffers(db, {
+      marketKey: 'ru-moscow',
+      configSlug: 'rtx-5060-ti-16gb-gddr7-desktop',
+      asOf: '2026-12-18T22:05:00.000Z',
+    });
     assert.equal(dtoAgain.groups.flatMap((group) => group.offers).length, 2);
   } finally {
     await closeDb(db);

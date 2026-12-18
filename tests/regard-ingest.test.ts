@@ -55,8 +55,9 @@ test('Regard real adapter: complete snapshot, provenance, idempotency, isolation
     const offer3060 = await getOffers(db, {
       marketKey: 'ru-moscow',
       configSlug: 'rtx-3060-12gb-gddr6-desktop',
+      asOf: '2026-12-18T22:35:00.000Z',
     });
-    assert.equal(offer3060.comparisonLevel, 'board');
+    assert.equal(offer3060.comparisonLevel, 'config');
     assert.deepEqual(offer3060.warnings, []);
     const flat3060 = offer3060.groups.flatMap((group) => group.offers);
     assert.equal(flat3060.length, 1);
@@ -154,6 +155,7 @@ test('Regard real adapter: complete snapshot, provenance, idempotency, isolation
     const afterBroken = await getOffers(db, {
       marketKey: 'ru-moscow',
       configSlug: 'rtx-3060-12gb-gddr6-desktop',
+      asOf: '2026-12-18T22:35:00.000Z',
     });
     assert.equal(afterBroken.groups.flatMap((group) => group.offers).length, 1);
     const countsAfterBroken = await sql<{ observations: string; publications: string }>`
@@ -193,6 +195,7 @@ test('Regard real adapter: complete snapshot, provenance, idempotency, isolation
     const afterReplay = await getOffers(db, {
       marketKey: 'ru-moscow',
       configSlug: 'rtx-3060-12gb-gddr6-desktop',
+      asOf: '2026-12-18T22:35:00.000Z',
     });
     const flatAfterReplay = afterReplay.groups.flatMap((group) => group.offers);
     assert.equal(flatAfterReplay[0]?.price.minor, '5299000');

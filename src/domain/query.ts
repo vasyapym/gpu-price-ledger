@@ -32,6 +32,7 @@ export interface OfferDto {
   condition: string;
   stock: string;
   verifiedAt: string;
+  freshUntil: string;
   match: 'config' | 'board';
 }
 
@@ -114,9 +115,17 @@ export async function listConfigs(db: Db): Promise<ConfigDto[]> {
   }));
 }
 
+export const DEFAULT_FRESHNESS_HOURS = 36;
+
 export async function getOffers(
   db: Db,
-  input: { marketKey: string; configSlug: string },
+  input: {
+    marketKey: string;
+    configSlug: string;
+    boardSlug?: string;
+    asOf?: string;
+    freshnessHours?: number;
+  },
 ): Promise<OffersResponseDto> {
   const marketRow = await db
     .selectFrom('market')
@@ -158,7 +167,7 @@ export async function getOffers(
     }),
   };
 
-  const rows = await db
+  let rowsQuery = db
     .selectFrom('current_observation as co')
     .innerJoin('scope as sc', 'sc.id', 'co.scope_id')
     .innerJoin('market as m', 'm.id', 'sc.market_id')
@@ -204,10 +213,16 @@ export async function getOffers(
     .where('co.condition', '=', 'new')
     .where('co.terms', '=', 'regular')
     .where('co.stock', '=', 'in_stock')
-    .where('co.price_minor', 'is not', null)
-    .orderBy('co.price_minor', 'asc')
-    .orderBy('sel.display_name', 'asc')
-    .execute();
+    .where('co.price_minor', 'is not', null);
+  if (input.boardSlug) {
+    rowsQuery = rowsQuery
+      .where('co.match_kind', '=', 'board')
+      .where('b.slug', '=', input.boardSlug);
+  }
+  const rows = await rowsQuery.orderBy('co.price_minor', 'asc').orderBy('sel.display_name', 'asc').execute();
+  const asOfDate = input.asOf ? new Date(input.asOf) : new Date();
+  if (Number.isNaN(asOfDate.getTime())) throw new Error(`invalid asOf: ${input.asOf ?? ''}`);
+  const freshnessHours = input.freshnessHours ?? DEFAULT_FRESHNESS_HOURS;
 
   const offers: OfferDto[] = rows.map((row) => {
     const title = configTitle({
@@ -242,12 +257,15 @@ export async function getOffers(
       condition: row.condition,
       stock: row.stock,
       verifiedAt: toIso(row.verified_at),
+      freshUntil: new Date(new Date(row.verified_at).getTime() + freshnessHours * 3600_000).toISOString(),
       match: row.match_kind,
     };
   });
+  const staleOffers = offers.filter((offer) => Date.parse(offer.freshUntil) < asOfDate.getTime());
+  const freshOffers = offers.filter((offer) => Date.parse(offer.freshUntil) >= asOfDate.getTime());
 
   const groupsByKey = new Map<string, OfferGroupDto>();
-  for (const offer of offers) {
+  for (const offer of freshOffers) {
     const key = `${offer.price.currency}|${offer.price.tax}|${offer.condition}|${offer.terms}`;
     let group = groupsByKey.get(key);
     if (!group) {
@@ -287,32 +305,25 @@ export async function getOffers(
     .where('m.key', '=', input.marketKey)
     .executeTakeFirst();
   const publishedSources = Number(publishedRow?.count ?? 0);
-  const eligibleSellers = new Set(offers.map((offer) => offer.seller.key)).size;
+  const freshSources = new Set(freshOffers.map((offer) => offer.store.key)).size;
+  const eligibleSellers = new Set(freshOffers.map((offer) => offer.seller.key)).size;
   const warnings: string[] = [];
   if (offers.some((offer) => offer.store.key.startsWith('demo-'))) {
     warnings.push('Synthetic fixture data — not live market offers.');
   }
-  if (offers.length === 0) warnings.push('No eligible offers for this market and configuration.');
-  if (warnings.length === 0 && offers.length > 0) {
-    // Any offer data later may need region/freshness warnings; keep explicit empty list otherwise.
+  if (staleOffers.length > 0) {
+    warnings.push(`Excluded ${staleOffers.length} stale offer(s) older than ${freshnessHours}h.`);
   }
-
-  const asOf =
-    offers.length > 0
-      ? offers
-          .map((offer) => offer.verifiedAt)
-          .sort()
-          .at(-1) ?? new Date().toISOString()
-      : new Date().toISOString();
+  if (freshOffers.length === 0) warnings.push('No eligible fresh offers for this market and configuration.');
 
   return {
-    asOf,
+    asOf: asOfDate.toISOString(),
     market,
-    comparisonLevel: offers.length > 0 && offers.every((offer) => offer.match === 'board') ? 'board' : 'config',
+    comparisonLevel: input.boardSlug ? 'board' : 'config',
     coverage: {
       configuredSources: Number(configuredRow?.count ?? 0),
       publishedSources,
-      freshSources: publishedSources,
+      freshSources,
       eligibleSellers,
     },
     groups,
