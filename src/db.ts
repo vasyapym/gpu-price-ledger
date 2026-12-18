@@ -217,6 +217,11 @@ export type Db = Kysely<Database>;
 
 export function createDb(databaseUrl: string): Db {
   const pool = new pg.Pool({ connectionString: databaseUrl, max: 5 });
+  // pg pools emit 'error' when the server terminates an idle connection (e.g. local shutdown).
+  pool.on('error', (error) => {
+    if (process.env.OPENCODE_DEBUG_PG !== '1') return;
+    console.error('postgres pool idle error:', error.message);
+  });
   return new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
 }
 
