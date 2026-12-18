@@ -1,6 +1,6 @@
 # ADR 0002 — Step 1 source gate: RF GPU market feasibility spike
 
-- **Status:** Accepted (feasibility spike complete; source gate **blocked**; no production source approved)
+- **Status:** Accepted as feasibility record; **permission-policy conclusion superseded by ADR 0003** (public-page parsing approved by owner). Technical blocks for DNS/OnlineTrade remain.
 - **Date:** 2026-12-19
 - **Decision owner:** project owner/orchestrator under adopted architecture `docs/decisions/0001-architecture.md`
 - **Related:** `docs/sources/register.md`, `docs/sources/evidence/2026-12-19-source-probe.md`, `docs/sources/evidence/2026-12-19/robots/`

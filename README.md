@@ -5,8 +5,8 @@ Long-term GPU price, seller/where-to-buy, and market-demand aggregator. The firs
 ## Current status
 
 - **Architecture:** adopted option B — snapshot ledger. See `docs/decisions/0001-architecture.md`.
-- **Delivery step 1 (source gate):** feasibility spike complete; **no production source is approved yet**. See `docs/decisions/0002-source-gate-step-1.md` and `docs/sources/register.md`.
-- **Coverage:** zero permitted live sources; no product/price content captured. Candidate leads and probes are recorded in `docs/sources/`.
+- **Delivery step 1 (source gate):** feasibility spike complete. Owner policy ADR 0003 approves polite public-page parsing; Citilink and Regard are approved public-HTML leads for onboarding, while DNS and OnlineTrade remain technically blocked by anti-bot challenges (no bypass). See `docs/decisions/0002-source-gate-step-1.md`, `docs/decisions/0003-public-source-policy.md`, and `docs/sources/register.md`.
+- **Coverage:** policy gate cleared; onboarding/capture spike pending. No product/price content captured yet. Candidate leads and probes are recorded in `docs/sources/`.
 
 ## Repository layout
 
