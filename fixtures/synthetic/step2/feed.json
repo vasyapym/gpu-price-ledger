@@ -1,0 +1,69 @@
+{
+  "synthetic": true,
+  "capturedAt": "2026-12-18T22:00:00.000Z",
+  "verifiedAt": "2026-12-18T22:00:00.000Z",
+  "scheduledFor": "2026-12-18T22:00:00.000Z",
+  "adapterBuild": "synthetic-feed@1.0.0",
+  "rulesVersion": "1",
+  "catalogVersion": "1",
+  "source": {
+    "key": "demo-mall",
+    "storeName": "Demo Mall (synthetic fixture)",
+    "homepage": "https://demo.example/",
+    "enabled": true,
+    "policyVersion": 1,
+    "rights": "synthetic fixture — no real store data",
+    "trustClass": "A"
+  },
+  "market": {
+    "key": "ru-moscow",
+    "country": "RU",
+    "region": "Moscow",
+    "displayName": "Москва",
+    "tz": "Europe/Moscow"
+  },
+  "scope": {
+    "locale": "ru-RU",
+    "channel": "web",
+    "assortment": "watchlist:rtx-5060-ti-16gb-desktop",
+    "boundaryVersion": 1
+  },
+  "offers": [
+    {
+      "itemKey": "demo-dual-rtx5060ti-o16g",
+      "listingKey": "listing-store-a",
+      "sellerKey": "demo-store-a",
+      "sellerName": "Demo Store A",
+      "url": "https://demo.example/store-a/asus-dual-rtx5060ti-o16g",
+      "title": "ASUS Dual GeForce RTX 5060 Ti OC 16GB GDDR7",
+      "brand": "ASUS",
+      "mpn": "DUAL-RTX5060TI-O16G",
+      "condition": "new",
+      "terms": "regular",
+      "stock": "in_stock",
+      "price": "119990.00",
+      "currency": "RUB",
+      "tax": "unknown",
+      "shipping": null,
+      "locator": "/offers/0"
+    },
+    {
+      "itemKey": "demo-dual-rtx5060ti-o16g",
+      "listingKey": "listing-store-b",
+      "sellerKey": "demo-store-b",
+      "sellerName": "Demo Store B",
+      "url": "https://demo.example/store-b/asus-dual-rtx5060ti-o16g",
+      "title": "ASUS Dual GeForce RTX 5060 Ti OC 16GB GDDR7",
+      "brand": "ASUS",
+      "mpn": "DUAL-RTX5060TI-O16G",
+      "condition": "new",
+      "terms": "regular",
+      "stock": "in_stock",
+      "price": "125500.00",
+      "currency": "RUB",
+      "tax": "unknown",
+      "shipping": null,
+      "locator": "/offers/1"
+    }
+  ]
+}

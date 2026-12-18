@@ -1,0 +1,35 @@
+{
+  "version": "1",
+  "families": [
+    {
+      "slug": "nvidia-geforce-rtx-5060-ti",
+      "vendor": "NVIDIA",
+      "model": "GeForce RTX 5060 Ti"
+    }
+  ],
+  "configs": [
+    {
+      "slug": "rtx-5060-ti-16gb-gddr7-desktop",
+      "familySlug": "nvidia-geforce-rtx-5060-ti",
+      "vramMiB": 16384,
+      "memoryType": "GDDR7",
+      "form": "desktop"
+    }
+  ],
+  "boards": [
+    {
+      "slug": "asus-dual-rtx5060ti-o16g",
+      "configSlug": "rtx-5060-ti-16gb-gddr7-desktop",
+      "brand": "ASUS",
+      "variant": "Dual OC 16GB",
+      "revision": "",
+      "identifiers": [
+        {
+          "kind": "mpn",
+          "namespace": "global",
+          "value": "DUAL-RTX5060TI-O16G"
+        }
+      ]
+    }
+  ]
+}

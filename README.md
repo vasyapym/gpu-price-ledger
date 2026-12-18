@@ -7,13 +7,31 @@ Long-term GPU price, seller/where-to-buy, and market-demand aggregator. The firs
 - **Architecture:** adopted option B — snapshot ledger. See `docs/decisions/0001-architecture.md`.
 - **Delivery step 1 (source gate):** policy approved (ADR 0003) and capture spike complete (ADR 0004). Citilink and Regard are approved public-HTML sources for a **v1 curated watchlist of exact boards** (3 overlapping MPNs found). DNS and OnlineTrade remain technically blocked by anti-bot challenges (no bypass). Regard's `/api/site/pricelist` returned 403 and is not used.
 - **Coverage:** 3 exact-board watchlist overlaps captured across Citilink and Regard; regions currently differ (Citilink SPb default, Regard Moscow default) and must be aligned before public comparison. Synthetic fixtures and expected normalized rows are in `fixtures/sources/`.
+- **Delivery step 2 (walking vertical slice):** implemented — synthetic feed → one configuration → two merchant offers → PostgreSQL → API + SSR shopping page. See `docs/decisions/0005-step2-walking-vertical-slice.md`.
+
+## Quick start (Step 2 slice)
+
+```sh
+npm install
+npm test
+npm run typecheck
+npm run demo       # deterministic synthetic fixture; writes .local/demo-page.html
+npm run serve      # http://127.0.0.1:3000 (uses embedded PostgreSQL unless DATABASE_URL is set)
+```
+
+`npm run demo` and `npm test` use an embedded local PostgreSQL 18.7 process; no external network is needed after dependencies are installed. Set `DATABASE_URL` to use an existing PostgreSQL 16+ instead. The demo data is **synthetic fixture data**, clearly labelled, not live market coverage.
 
 ## Repository layout
 
-- `docs/decisions/` — architecture and other ADRs.
-- `docs/sources/` — source register, permission review notes, and probe evidence.
-- `docs/sources/evidence/2026-12-19/` — read-only feasibility probe evidence (public robots.txt snapshots and probe log).
+- `src/` — contract/schema validation, PostgreSQL/Kysely layer, domain modules (`money`, `identity`, `catalog`, `ingest`, `evidence`, `query`, `render`), NestJS HTTP composition.
+- `db/migrations/` — SQL-first PostgreSQL schema (`0001_init.sql`).
+- `scripts/` — `demo.ts`, `serve.ts`, `cli.ts`, embedded PostgreSQL helper.
+- `tests/` — node:test unit + embedded-PostgreSQL integration tests.
+- `fixtures/synthetic/step2/` — deterministic synthetic catalog and feed for the vertical slice.
+- `fixtures/sources/` — compact capture-spike fixtures from Regard/Citilink and the draft v1 watchlist.
+- `docs/decisions/` — ADRs 0001–0005.
+- `docs/sources/` — source register, probe evidence, capture-spike evidence.
 
 ## Next gate
 
-Acquisition relationships and permission review: obtain two permitted, independently operated RF sources with overlapping GPU configurations and complete-snapshot semantics. Until then, do not build collectors around assumed free production feeds; a fixture-backed vertical slice can proceed separately.
+Real adapter work on the v1 watchlist: Regard product-page JSON-LD first, then Citilink product-page state; align region scope per source; keep synthetic fixtures separate from any live statistics.
