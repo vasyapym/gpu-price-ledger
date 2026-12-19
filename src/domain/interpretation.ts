@@ -201,7 +201,10 @@ export async function stageInterpretationTx(
     };
     let page: Page;
     try {
-      page = input.adapter.decode(input.scopeSpec, adapterCapture);
+      page =
+        input.daily && required && input.adapter.decodeRequired
+          ? input.adapter.decodeRequired(input.scopeSpec, adapterCapture, required)
+          : input.adapter.decode(input.scopeSpec, adapterCapture);
     } catch {
       issues.push({
         code: 'INVALID_BODY',
@@ -292,10 +295,16 @@ export async function stageInterpretationTx(
           if (candidate.listingKey !== `product:${req.productId}`) reasons.push('PRODUCT_MISMATCH');
           if (candidate.sellerKey !== req.sellerKey) reasons.push('PRODUCT_MISMATCH');
           if (candidate.url !== req.url) reasons.push('PRODUCT_MISMATCH');
-          if (candidate.regionEvidence !== input.scopeSpec.region) reasons.push('REGION_MISMATCH');
+          if (candidate.regionEvidence !== input.scopeSpec.region) {
+            reasons.push(
+              candidate.attrs.regionStatus === 'REGION_EVIDENCE_UNVERIFIED'
+                ? 'REGION_EVIDENCE_UNVERIFIED'
+                : 'REGION_MISMATCH',
+            );
+          }
           if (candidate.currency !== 'RUB') reasons.push('PRICE_INVALID');
           if (candidate.condition !== 'new' || candidate.terms !== 'regular') reasons.push('PRODUCT_MISMATCH');
-          if (candidate.stock !== 'in_stock') reasons.push('STOCK_NOT_IN_STOCK');
+          if (candidate.stock === 'unknown') reasons.push('AVAILABILITY_UNKNOWN');
           if (!candidate.mpn) {
             reasons.push('PRODUCT_MISMATCH');
           } else {

@@ -1,5 +1,5 @@
 import type { Adapter, SourceScope } from './adapter.js';
-import type { DailyContext } from './daily-clock.js';
+import { resolveDailyAdapter, type DailyContext } from './daily-clock.js';
 import { DailyError } from './errors.js';
 import { readVerifiedEvidence } from './evidence.js';
 import type { Tx } from './executor.js';
@@ -560,11 +560,10 @@ export async function reviewInterpretation(
       ) {
         throw new DailyError('REVIEW_INPUT_CHANGED', 'interpretation versions changed; use replay');
       }
-      adapter = createReviewedAdapter(adapterBuild);
+      adapter = resolveDailyAdapter(ctx, adapterBuild, sourceKey, { review: true });
     } else {
-      const override = ctx.reviewAdapters?.[sourceKey];
-      adapter = override ?? createReviewedAdapter(currentBoundary.adapterBuild);
-      adapterBuild = override ? `${adapter.key}@${adapter.version}` : currentBoundary.adapterBuild;
+      adapter = resolveDailyAdapter(ctx, currentBoundary.adapterBuild, sourceKey, { review: true });
+      adapterBuild = currentBoundary.adapterBuild;
       rulesVersion = currentBoundary.rulesVersion;
       catalogVersion = currentBoundary.catalogVersion;
     }

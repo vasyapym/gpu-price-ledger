@@ -18,7 +18,7 @@ test('synthetic feed -> one config -> two merchant offers -> PostgreSQL -> shopp
   const evidenceDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-evidence-'));
   try {
     const applied = await migrateFixtureDatabase(db, path.resolve('db/migrations'));
-    assert.deepEqual(applied, ['0001_init.sql', '0002_daily_ledger.sql']);
+    assert.deepEqual(applied, ['0001_init.sql', '0002_daily_ledger.sql', '0003_live_watchlist.sql']);
 
     const catalogRaw = await readFile(path.resolve('fixtures/synthetic/step2/catalog.json'), 'utf8');
     await seedCatalog(db, JSON.parse(catalogRaw) as never);

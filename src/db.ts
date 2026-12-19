@@ -26,11 +26,13 @@ export type DecisionAction =
   | 'disable'
   | 'enable'
   | 'approve'
+  | 'reject'
   | 'correct'
   | 'replay'
   | 'origin_block'
   | 'origin_clear'
-  | 'policy_change';
+  | 'policy_change'
+  | 'evidence_init';
 
 export interface Database {
   ledger_identity: {

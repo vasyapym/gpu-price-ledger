@@ -7,6 +7,8 @@ import { sql, type Transaction } from 'kysely';
 import { closeDb, createDb, type Database } from '../src/db.ts';
 import { migrateToLatest } from '../src/db/migrate.ts';
 import { createSessionClock, type DailyContext } from '../src/domain/daily-clock.ts';
+import { RegardAdapter } from '../src/sources/regard/adapter.ts';
+import { CitilinkAdapter } from '../src/sources/citilink/adapter.ts';
 import {
   addDaysIso,
   getDailyStatus,
@@ -97,7 +99,13 @@ async function setupSim(options: {
       options.safetyPolicy ? { safetyPolicy: options.safetyPolicy } : {},
     );
     const clock = new SimulationClock(options.start ?? '2026-12-19T06:30:00.000Z');
-    const ctx: DailyContext = { profile: 'simulation', clock, config, evidenceDir };
+    const ctx: DailyContext = {
+      profile: 'simulation',
+      clock,
+      config,
+      evidenceDir,
+      simulationAdapters: { regard: new RegardAdapter(), citilink: new CitilinkAdapter() },
+    };
     const opened = await runWithWriterSession(
       target.url,
       { requireSchema: true, verifyClock: false },
@@ -953,7 +961,7 @@ const FAST_SAFETY: SafetyPolicy = {
 test('failure isolation, explicit retry, internal transient retry and quota edge', async () => {
   const setup = await setupSim({
     start: '2026-12-19T06:30:00.000Z',
-    safetyPolicy: { ...FAST_SAFETY, maxDispatchesPerKey: 1, maxReservations24h: 20 },
+    safetyPolicy: { ...FAST_SAFETY, maxDispatchesPerKey: 1, maxReservationsPerMoscowDate: 20 },
   });
   try {
     await enrollBoth(setup);
@@ -1055,7 +1063,7 @@ test('failure isolation, explicit retry, internal transient retry and quota edge
   // Internal transient retry consumes an extra reservation and still captures once.
   const internal = await setupSim({
     start: '2026-12-19T06:30:27.000Z',
-    safetyPolicy: { ...FAST_SAFETY, maxDispatchesPerKey: 2, maxReservations24h: 20 },
+    safetyPolicy: { ...FAST_SAFETY, maxDispatchesPerKey: 2, maxReservationsPerMoscowDate: 20 },
   });
   try {
     await enrollBoth(internal);
@@ -1103,7 +1111,7 @@ test('failure isolation, explicit retry, internal transient retry and quota edge
   // that would consume the last unit needed by an untouched key.
   const noRetry = await setupSim({
     start: '2026-12-19T06:30:54.000Z',
-    safetyPolicy: { ...FAST_SAFETY, maxDispatchesPerKey: 2, maxReservations24h: 3 },
+    safetyPolicy: { ...FAST_SAFETY, maxDispatchesPerKey: 2, maxReservationsPerMoscowDate: 3 },
   });
   try {
     await enrollBoth(noRetry);

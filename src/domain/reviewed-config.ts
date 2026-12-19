@@ -4,8 +4,8 @@ import path from 'node:path';
 import { catalogFixtureSchema, watchlistSchema, type CatalogFixture, type WatchlistSourceFixture } from '../contracts.js';
 import type { Adapter, RequestSpec, SourceScope } from './adapter.js';
 import { normalizeMpn } from './identity.js';
-import { CitilinkAdapter } from '../sources/citilink/adapter.js';
-import { RegardAdapter } from '../sources/regard/adapter.js';
+import { StrictCitilinkDailyAdapter } from '../sources/citilink/daily-adapter.js';
+import { StrictRegardDailyAdapter } from '../sources/regard/daily-adapter.js';
 
 export const REVIEWED_SOURCE_KEYS = ['regard', 'citilink'] as const;
 export type ReviewedSourceKey = (typeof REVIEWED_SOURCE_KEYS)[number];
@@ -18,10 +18,11 @@ export const REVIEWED_SELLER_KEYS: Record<ReviewedSourceKey, string> = {
 export type SafetyPolicy = {
   version: string;
   minSpacingMs: number;
-  maxReservations24h: number;
+  maxReservationsPerMoscowDate: number;
   maxDispatchesPerKey: number;
   requestTimeoutMs: number;
   maxResponseBytes: number;
+  scopeTimeoutMs: number;
   endMarginMs: number;
 };
 
@@ -43,7 +44,7 @@ export type ReviewedRequiredRequest = RequestSpec & {
 };
 
 export type ReviewedBoundary = {
-  format: 1;
+  format: 1 | 2;
   marketKey: string;
   scope: SourceScope;
   sourceHomepage: string;
@@ -55,10 +56,12 @@ export type ReviewedBoundary = {
   rulesVersion: string;
   catalogVersion: string;
   catalogDigest: string;
+  acquisitionContractDigest?: string;
+  interpretationContractDigest?: string;
 };
 
 export type DailyManifest = {
-  format: 1;
+  format: 1 | 2;
   boundaryDigest: string;
   expectedRequests: ReviewedRequiredRequest[];
   adapterBuild: string;
@@ -70,24 +73,30 @@ export type DailyManifest = {
   opensAt: string;
   closesAt: string;
   retryOfRunId: string | null;
+  acquisitionContractDigest?: string;
+  interpretationContractDigest?: string;
 };
 
-export const REVIEWED_RULES_VERSION = '1';
+export const REVIEWED_RULES_VERSION = '2';
 export const REVIEWED_CATALOG_VERSION = '1';
-export const ACQUISITION_POLICY_VERSION = 'daily-safety-v1';
-export const ACQUISITION_READY = false;
+export const ACQUISITION_POLICY_VERSION = 'daily-safety-v2';
+/** True means the worker code is implemented; it does NOT certify source semantics or commissioning. */
+export const LIVE_WORKER_IMPLEMENTED = true;
+/** Backwards-compatible alias for callers that still read the old readiness constant. */
+export const ACQUISITION_READY = LIVE_WORKER_IMPLEMENTED;
 
 /**
  * Concrete conservative safety settings pinned into every reviewed boundary.
- * Real live HTTP collection is not implemented in this head; collect/retry return NOT_IMPLEMENTED.
+ * The worker is one-shot and sequential; quotas are per exact origin per Moscow date.
  */
 export const REVIEWED_SAFETY_POLICY: SafetyPolicy = {
   version: ACQUISITION_POLICY_VERSION,
-  minSpacingMs: 1500,
-  maxReservations24h: 120,
+  minSpacingMs: 1200,
+  maxReservationsPerMoscowDate: 6,
   maxDispatchesPerKey: 2,
-  requestTimeoutMs: 15000,
-  maxResponseBytes: 2_000_000,
+  requestTimeoutMs: 20000,
+  maxResponseBytes: 4_194_304,
+  scopeTimeoutMs: 180000,
   endMarginMs: 15000,
 };
 
@@ -100,17 +109,18 @@ export const REVIEWED_REQUEST_CONTEXT: Record<
 };
 
 export const REVIEWED_ADAPTER_BUILDS: Record<ReviewedSourceKey, string> = {
-  regard: 'regard@1.0.0',
-  citilink: 'citilink@1.0.0',
+  regard: 'regard@2.0.0',
+  citilink: 'citilink@2.0.0',
 };
 
 export function validateSafetyPolicy(policy: SafetyPolicy): void {
   const ints = [
     policy.minSpacingMs,
-    policy.maxReservations24h,
+    policy.maxReservationsPerMoscowDate,
     policy.maxDispatchesPerKey,
     policy.requestTimeoutMs,
     policy.maxResponseBytes,
+    policy.scopeTimeoutMs,
     policy.endMarginMs,
   ];
   if (typeof policy.version !== 'string' || policy.version.trim().length === 0) {
@@ -121,13 +131,16 @@ export function validateSafetyPolicy(policy: SafetyPolicy): void {
   }
   if (
     policy.minSpacingMs <= 0 ||
-    policy.maxReservations24h <= 0 ||
+    policy.maxReservationsPerMoscowDate <= 0 ||
     policy.maxDispatchesPerKey <= 0 ||
     policy.requestTimeoutMs <= 0 ||
     policy.maxResponseBytes <= 0 ||
-    policy.endMarginMs < 0
+    policy.scopeTimeoutMs <= 0 ||
+    policy.endMarginMs < 0 ||
+    policy.scopeTimeoutMs < policy.requestTimeoutMs ||
+    policy.maxReservationsPerMoscowDate < policy.maxDispatchesPerKey
   ) {
-    throw new Error('safety policy limits must be positive where applicable');
+    throw new Error('safety policy limits must be positive and internally consistent');
   }
 }
 
@@ -291,8 +304,8 @@ export const REVIEWED_PINS = {
   catalogDigest: '42c989e4ffe1b9bed6fd64122c26b280b16a97ae3055a2258d96c73e295b8378',
   semanticConfigDigest: '0e0a55ba4bf9ffb64baaac6ec7fa10e2442985439a9d372618538fb0ceb06ce7',
   boundaryDigests: {
-    regard: '1937e7430f7cb502bb5643a3e9b757f06a307e2e6b3dd1fa8ae71db058349a5d',
-    citilink: '16d004899355622742a11fb6631d5c711fae6cb0bdcaf398496c0d110d37fa08',
+    regard: '1a3b696d5259ee8752ca14cb3f666ade86d4b0fb4511f29570482bddfb89501a',
+    citilink: '861cdbde91dc63e839d422d80890b97c0c08320bab7f1f839b7360d6caa922cc',
   },
 } as const;
 
@@ -510,8 +523,27 @@ function buildReviewedConfig(
       sellerKey: REVIEWED_SELLER_KEYS[key],
       requestContextId: recipe.id,
     }));
+    const acquisitionContractDigest = digestValue({
+      market: watchlist.market,
+      scope: sourceScope,
+      expectedRequests,
+      contextDigest,
+      physicalResponseContract: {
+        status: 200,
+        mediaType: 'text/html',
+        charset: 'utf-8',
+        maxBytes: safetyPolicy.maxResponseBytes,
+      },
+      acquisitionPolicyVersion: safetyPolicy.version,
+    });
+    const interpretationContractDigest = digestValue({
+      adapterBuild: REVIEWED_ADAPTER_BUILDS[key],
+      rulesVersion: REVIEWED_RULES_VERSION,
+      catalogDigest,
+      comparisonDigest,
+    });
     const boundary: ReviewedBoundary = {
-      format: 1,
+      format: 2,
       marketKey: watchlist.market.key,
       scope: sourceScope,
       sourceHomepage: source.homepage,
@@ -528,6 +560,8 @@ function buildReviewedConfig(
       rulesVersion: REVIEWED_RULES_VERSION,
       catalogVersion: REVIEWED_CATALOG_VERSION,
       catalogDigest,
+      acquisitionContractDigest,
+      interpretationContractDigest,
     };
     const boundaryDigest = digestValue(boundary);
     if (
@@ -559,7 +593,7 @@ function buildReviewedConfig(
   }
 
   const provisionDigest = digestValue({
-    format: 1,
+    format: 2,
     catalogDigest,
     semanticConfigDigest,
     safetyPolicy,
@@ -616,7 +650,7 @@ export function buildManifest(
   retryOfRunId: string | null = null,
 ): DailyManifest {
   return {
-    format: 1,
+    format: 2,
     boundaryDigest,
     expectedRequests: boundary.expectedRequests,
     adapterBuild: boundary.adapterBuild,
@@ -628,12 +662,18 @@ export function buildManifest(
     opensAt: slot.opensAt.toISOString(),
     closesAt: slot.closesAt.toISOString(),
     retryOfRunId,
+    ...(boundary.acquisitionContractDigest
+      ? { acquisitionContractDigest: boundary.acquisitionContractDigest }
+      : {}),
+    ...(boundary.interpretationContractDigest
+      ? { interpretationContractDigest: boundary.interpretationContractDigest }
+      : {}),
   };
 }
 
 export function createReviewedAdapter(build: string): Adapter {
-  if (build === REVIEWED_ADAPTER_BUILDS.regard) return new RegardAdapter('1.0.0');
-  if (build === REVIEWED_ADAPTER_BUILDS.citilink) return new CitilinkAdapter('1.0.0');
+  if (build === REVIEWED_ADAPTER_BUILDS.regard) return new StrictRegardDailyAdapter('2.0.0');
+  if (build === REVIEWED_ADAPTER_BUILDS.citilink) return new StrictCitilinkDailyAdapter('2.0.0');
   throw new Error(`CONFIG_DRIFT: unknown reviewed adapter build ${build}`);
 }
 

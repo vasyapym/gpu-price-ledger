@@ -67,8 +67,27 @@ export interface Page {
   issues: Issue[];
 }
 
+export interface DailyRequiredRequest {
+  key: string;
+  url: string;
+  origin: string;
+  productId: string;
+  mpn: string;
+  boardSlug: string;
+  configSlug: string;
+  sellerKey: string;
+  requestContextId: string;
+  purpose: 'product' | 'index' | 'feed';
+}
+
 export interface Adapter {
   readonly key: string;
   readonly version: string;
   decode(scope: SourceScope, capture: Capture): Page;
+  /** Strict live/daily decoders receive the authoritative reviewed request map. */
+  decodeRequired?(
+    scope: SourceScope,
+    capture: Capture,
+    required: DailyRequiredRequest,
+  ): Page;
 }

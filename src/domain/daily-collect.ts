@@ -1,5 +1,5 @@
 import { sql } from 'kysely';
-import type { DailyContext } from './daily-clock.js';
+import { resolveDailyAdapter, type DailyContext } from './daily-clock.js';
 import type { Acquisition, DispatchInput, Reservation, WireResult } from './daily-acquisition.js';
 import { addDaysIso, listExpectedSlots, localDateAt, slotGeometry, type CalendarSlot } from './daily-calendar.js';
 import { DailyError } from './errors.js';
@@ -129,12 +129,16 @@ async function countReservations(
   db: Tx | WriterSession['db'],
   origin: string,
   now: Date,
+  timezone: string,
 ): Promise<number> {
   const result = await sql<{ count: number }>`
-    select count(*)::int as count from dispatch_event
+    with bounds as (
+      select (date_trunc('day', ${now.toISOString()}::timestamptz at time zone ${timezone}) at time zone ${timezone}) as lo,
+             ((date_trunc('day', ${now.toISOString()}::timestamptz at time zone ${timezone}) + interval '1 day') at time zone ${timezone}) as hi
+    )
+    select count(*)::int as count from dispatch_event, bounds
     where phase = 'reserved' and origin = ${origin}
-      and event_at > ${now.toISOString()}::timestamptz - interval '24 hours'
-      and event_at <= ${now.toISOString()}::timestamptz
+      and event_at >= bounds.lo and event_at < bounds.hi
   `.execute(db);
   return Number(result.rows[0]?.count ?? 0);
 }
@@ -164,6 +168,7 @@ async function preflightOrigin(
     closingAt: Date;
     now: Date;
     policy: SafetyPolicy;
+    timezone: string;
   },
 ): Promise<{ allowed: boolean; reasonCode: string | null; nextAllowedAt: Date | null }> {
   void ctx;
@@ -171,8 +176,8 @@ async function preflightOrigin(
   if (safety.blockedAt !== null) {
     return { allowed: false, reasonCode: 'ORIGIN_BLOCKED', nextAllowedAt: null };
   }
-  const count = await countReservations(session.db, input.origin, input.now);
-  if (count + input.remainingCount > input.policy.maxReservations24h) {
+  const count = await countReservations(session.db, input.origin, input.now, input.timezone);
+  if (count + input.remainingCount > input.policy.maxReservationsPerMoscowDate) {
     return { allowed: false, reasonCode: 'QUOTA_EXHAUSTED', nextAllowedAt: null };
   }
   const nextMs = safety.nextAllowedAt ? safety.nextAllowedAt.getTime() : input.now.getTime();
@@ -842,7 +847,7 @@ async function finishQuarantinedAttempt(
         publicationId: null,
       };
     }
-    const adapter = createReviewedAdapter(input.boundary.adapterBuild);
+    const adapter = resolveDailyAdapter(ctx, input.boundary.adapterBuild, input.slot.sourceKey as ReviewedSourceKey);
     const staged = await stageInterpretationTx(trx, {
       runId: input.runId,
       scopeId: input.slot.scopeId,
@@ -969,6 +974,7 @@ async function executeDailyRun(
         closingAt: slot.closesAt,
         now: input.initialNow,
         policy,
+        timezone: slot.timezone,
       });
       if (!pre.allowed) {
         return finishStoppedAttempt(session, ctx, {
@@ -1085,9 +1091,9 @@ async function executeDailyRun(
               return { kind: 'stop' as const, reasonCode: 'RETRY_INELIGIBLE', retryable: false };
             }
           }
-          const count = await countReservations(trx, request.origin, nowTx);
+          const count = await countReservations(trx, request.origin, nowTx, slot.timezone);
           const remaining = expected.slice(index);
-          if (count + remaining.length > policy.maxReservations24h) {
+          if (count + remaining.length > policy.maxReservationsPerMoscowDate) {
             return { kind: 'stop' as const, reasonCode: 'QUOTA_EXHAUSTED', retryable: false };
           }
           if (ordinal > 1) {
@@ -1486,6 +1492,7 @@ async function executeDailyRun(
               closingAt: slot.closesAt,
               now: nowCheck,
               policy,
+              timezone: slot.timezone,
             });
             canRetry = pre.allowed;
           }
@@ -1603,7 +1610,7 @@ async function executeDailyRun(
             slotKey: slot.slotKey,
             comparisonDigest: boundary.comparisonDigest,
           });
-          const adapter = createReviewedAdapter(boundary.adapterBuild);
+          const adapter = resolveDailyAdapter(ctx, boundary.adapterBuild, slot.sourceKey as ReviewedSourceKey);
           const staged = await stageInterpretationTx(trx, {
             runId,
             scopeId: slot.scopeId,
@@ -2195,6 +2202,7 @@ export async function retryFailedDailyRun(
       closingAt: geometry.closesAt,
       now,
       policy,
+      timezone: prior.timezone,
     });
     if (!pre.allowed) {
       return skippedResult({ ...prior, localDate: priorLocalDate }, pre.reasonCode ?? 'WINDOW_INSUFFICIENT');
