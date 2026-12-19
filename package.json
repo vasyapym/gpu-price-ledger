@@ -16,7 +16,9 @@
     "migrate": "tsx scripts/cli.ts migrate",
     "ingest": "tsx scripts/cli.ts ingest",
     "regard": "tsx scripts/regard.ts",
-    "watchlist": "tsx scripts/watchlist.ts"
+    "watchlist": "tsx scripts/watchlist.ts",
+    "records:check": "node scripts/records-check.mjs",
+    "validate": "npm run typecheck && npm test && npm run records:check"
   },
   "dependencies": {
     "@nestjs/common": "12.7.3",

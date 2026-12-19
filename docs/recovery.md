@@ -1,150 +1,55 @@
 # Logical backup and recovery runbook
 
-This document is the detailed operator procedure for the PostgreSQL logical checkpoint produced by
-`npm run backup` and the explicit disposable proof `npm run restore:rehearse`. See
-[operations.md](./operations.md) for the daily command card, scheduling, retention summary and
-commissioning checklist. See
-[decisions/0011-step5-recovery-and-commissioning.md](./decisions/0011-step5-recovery-and-commissioning.md)
-for the implementation and actual observed gate record.
+Authoritative PostgreSQL logical-checkpoint (`npm run backup`) and disposable-proof (`npm run restore:rehearse`) procedure. Prerequisites/command card/scheduling/setup: [operations](operations.md). Dated situation: [STATE](STATE.md). Historic implementation gate: [ADR 0011](decisions/0011-step5-recovery-and-commissioning.md).
 
-**Current local tool status:** at the implementation gate on this machine `pg_dump`, `pg_restore`
-and `psql` were not installed (only the embedded PostgreSQL 18.7 server is present). The explicit
-rehearsal therefore reports exactly **`restore not rehearsed`**, code `PG_CLIENTS_UNAVAILABLE`,
-exit `4`, and the restore subgate remains **OPEN**. Supply executable compatible PostgreSQL 18
-`pg_dump` and `pg_restore` on `PATH` or in an absolute `GPU_LEDGER_PG_BIN` directory and rerun
-`npm run restore:rehearse`; do not treat a manifest test, migration, file copy or version probe as a
-successful restore. No system package installation, Homebrew, Docker, unsigned binary or security
-override is performed by this repository.
+Genuine restore proof = exit `0` from `npm run restore:rehearse` only after actual major-18 `pg_dump`/`pg_restore` and populated semantic/evidence/negative-replay/new-slot/live-binding checks below; manifest check, migration, file copy, component/fixture test or version probe is not proof. Needs executable `pg_dump`/`pg_restore` major 18 (same major, patch difference allowed) on inherited `PATH` or absolute `GPU_LEDGER_PG_BIN`; invalid configured directory refused, never fallback; no PostgreSQL server install needed. Missing/incompatible clients = exactly `restore not rehearsed`, code `PG_CLIENTS_UNAVAILABLE`, exit `4`, restore subgate **OPEN**; actual failure exit `1`. No system package installation, Homebrew, Docker, unsigned binary or security override. Latest observation: [STATE](STATE.md).
+
+## Task index
+
+- **Make checkpoint:** [What a checkpoint contains](#what-a-checkpoint-contains), [Retention and permission semantics](#retention-and-permission-semantics); timing/handoff: [operations](operations.md#backup-handoff-to-recovery).
+- **Prove recovery works:** [Explicit disposable restore rehearsal](#explicit-disposable-restore-rehearsal) — isolated loopback clusters; never restores real operator checkpoint/live target.
+- **Actual loss/new target:** [Manual recovery procedure](#manual-recovery-procedure-actual-loss-or-new-target) — stop/preserve first, restore only to new empty target, switch deliberately after review; not casual on live target.
+- **Retire data:** [Manual retention, rotation and removal](#manual-retention-rotation-and-removal).
+- **Private record:** [Backup operating record](#backup-operating-record-private-maintenance-log).
 
 ## What a checkpoint contains
 
-`npm run backup` takes a direct-session writer lock `(1196444748, 5)`, validates the live ledger
-identity/profile/config/enrollment/manifest pins and evidence binding, reconciles stale attempts
-with the existing recovery service, then exports one PostgreSQL `REPEATABLE READ` read-only
-snapshot shared with `pg_dump --snapshot`. The independent emergency disable path is not blocked by
-this lock or snapshot; a disable committed after the snapshot cut is intentionally absent from both
-the dump and manifest. The resulting private checkpoint directory contains:
+`npm run backup` takes direct-session writer lock `(1196444748, 5)`, validates live ledger identity/profile/config/enrollment/manifest pins + evidence binding, reconciles stale attempts via existing recovery service, exports one PostgreSQL `REPEATABLE READ` read-only snapshot shared with `pg_dump --snapshot`. Emergency disable not blocked; disable committed after snapshot cut intentionally absent from dump+manifest. Private checkpoint directory:
 
-- `ledger.dump` — full custom-format archive of the dedicated database
-  (`pg_dump --format=custom --no-owner --no-privileges --no-password --lock-wait-timeout=10s
-  --snapshot=... --file=...`); no `--clean`, `--create`, filters or parallel flags;
-- `manifest.json` — format 1 private manifest: checkpoint/profile/ledger identity, timestamps,
-  database cut and evaluation clock, server/`pg_dump`/Node/app versions (commit when available),
-  sorted `schema_migrations`, archive byte count and SHA-256, reviewed config file hashes and
-  digests/pins, policy/schedule projection, row counts at the cut, reconciliation summary, full
-  per-reference evidence inventory and explicit completeness flags;
-- `reviewed/watchlist-v1.json` and `reviewed/catalog/watchlist-v1.json` — exact reviewed bytes from
-  the configuration validated by this invocation;
-- `evidence/.ledger-evidence.json` for live ledgers — exact private evidence identity binding;
-- `evidence/HASH.bin` — one private copy for each distinct hash that has at least one currently
-  permitted reference.
+- `ledger.dump` — full custom archive of dedicated DB (`pg_dump --format=custom --no-owner --no-privileges --no-password --lock-wait-timeout=10s --snapshot=... --file=...`); no `--clean`/`--create`/filters/parallel flags.
+- `manifest.json` — format 1 private manifest: checkpoint/profile/ledger identity, timestamps, DB cut + evaluation clock, server/`pg_dump`/Node/app versions (commit when available), sorted `schema_migrations`, archive bytes/SHA-256, reviewed config hashes + digests/pins, policy/schedule projection, row counts at cut, reconciliation summary, full per-reference evidence inventory, explicit completeness flags.
+- `reviewed/watchlist-v1.json`, `reviewed/catalog/watchlist-v1.json` — exact reviewed bytes from validated invocation.
+- `evidence/.ledger-evidence.json` for live ledgers — exact private evidence identity binding.
+- `evidence/HASH.bin` — one private copy per distinct hash with at least one currently permitted reference.
 
-Checkpoint directories are built under a hidden `.partial-*` name in `GPU_LEDGER_BACKUP_DIR` with
-directory modes `0700` and file modes `0600` (umask `077`). Copied bodies use a complete-write
-primitive that advances through short writes and rejects zero progress; destination open/write/
-sync/close failures are checkpoint I/O failures, not source-evidence defects. Before the final
-ownership check and rename, `verifyCheckpoint` validates the completed staged directory (and format
-1 requires the evidence section, unique hashes, supported statuses, consistent per-entry fields,
-recomputable counts/summary and regular non-symlink archive/config/body/dotfile files). Only then
-is it renamed to the final UTC-timestamp name. A failed invocation
-removes only its own unfinished partial directory; it never overwrites or deletes a previous good
-checkpoint. `GPU_LEDGER_BACKUP_DIR` must already exist, be an absolute owner-only private
-directory outside the repository and be distinct from (not inside/containing) the evidence root.
-The source evidence root is verified private and outside the whole repository.
+Built under hidden `.partial-*` in `GPU_LEDGER_BACKUP_DIR`, directory `0700`, files `0600` (umask `077`). Copied bodies use complete-write primitive advancing short writes, rejecting zero progress; destination open/write/sync/close failures = checkpoint I/O failures, not source-evidence defects. Before final ownership check/rename, `verifyCheckpoint` validates completed staged dir (format 1: evidence section, unique hashes, supported statuses, consistent per-entry fields, recomputable counts/summary, regular non-symlink archive/config/body/dotfile files); only then rename to final UTC-timestamp name. Failed invocation removes only own unfinished partial; never overwrites/deletes prior good checkpoint. `GPU_LEDGER_BACKUP_DIR` must pre-exist, absolute owner-only private outside repo, distinct from (not inside/containing) evidence root; source evidence root verified private outside whole repo.
 
 ### Retention and permission semantics
 
-- A permitted reference is copied once per physical hash. Permission comes from the reviewed
-  source policy matching the pinned run policy; unknown/withered policy is not a grant. Inventory
-  retains the full per-reference historical record; live checkpoint copy and finalization recheck
-  current deadlines, earlier `retain_until` and current policy rows at the operation clock, dropping
-  a body that is no longer permitted and recording it truthfully as expired/excluded. Simulation
-  retains its explicit scenario clock.
-- Initial ceilings: ordinary retained evidence **30 × 24 h** after original capture/fetch;
-  failed-only diagnostic raw bodies (no interpretation ever produced for a failed run) **7 × 24 h**.
-  An earlier `blob.retain_until` is an additional ceiling, never an extension or grant.
-- A hash shared by an expired old reference and a still-permitted fresh reference is physically
-  `backed_up` once; the old reference remains `expired` and must not be replayed as if fresh. A
-  still-authorized newer reference is not banned because an older reference expired.
-- Dispatch fingerprints that never retained bytes are recorded as diagnostic exclusions, not
-  missing required bodies. Missing/corrupt permitted bodies or unresolved authorization are
-  evidence incidents (exit `2`); deliberate expiry/exclusion produces an explicit
-  `policy_limited` checkpoint (exit `0`) when all currently permitted requirements are met.
-- Live restore gates body copying on reference permission at restoration time (simulation uses the
-  checkpoint's explicit scenario evaluation time): currently unpermitted bodies are reported as
-  withheld, distinctly from recorded missing/corrupt entries, and are not written to the new root.
-- `retain_until` is nullable metadata only. There is **no** automated expiry/pruning command, no
-  `evidence_expired` DB state and no replay waiver.
-- The private manifest and SHA-256 checks detect accidental loss/mismatch; a digest stored beside
-  its own data is not authentication against a malicious party who can replace both. A PostgreSQL
-  custom archive is not encryption: use private storage or an existing protected/encrypted volume.
+- Permitted reference copied once per physical hash. Permission from reviewed source policy matching pinned run policy; unknown/withered policy is not grant. Inventory retains full per-reference history; live checkpoint copy/finalization recheck current deadlines, earlier `retain_until`, policy rows at operation clock; drop no-longer-permitted body truthfully as expired/excluded. Simulation retains scenario clock.
+- Initial ceilings: ordinary retained evidence **30 × 24 h** after original capture/fetch; failed-only diagnostic raw bodies (no interpretation for failed run) **7 × 24 h**. Shorter applicable policy wins; earlier `blob.retain_until` is additional ceiling, never extension/grant.
+- Hash shared by expired old reference and still-permitted fresh reference physically `backed_up` once; old stays `expired`, never replayed as fresh. Still-authorized newer reference not banned because older expired.
+- Dispatch fingerprints never retaining bytes are diagnostic exclusions, not missing required bodies. Missing/corrupt permitted bodies or unresolved authorization = evidence incidents (exit `2`); deliberate expiry/exclusion = explicit `policy_limited` checkpoint (exit `0`) when all permitted requirements met.
+- Live restore gates body copying on permission at restoration time (simulation uses scenario clock): unpermitted bodies reported withheld, distinct from missing/corrupt, not written to new root.
+- `retain_until` nullable metadata only. No automated expiry/pruning command, no `evidence_expired` DB state, no replay waiver.
+- Manifest/SHA-256 detect accidental loss/mismatch; digest beside own data is not authentication against malicious replacement. PostgreSQL custom archive is not encryption: use private storage or existing protected/encrypted volume.
 
 ## Explicit disposable restore rehearsal
 
-`npm run restore:rehearse` accepts **no** URL/target flags and ignores ambient `DATABASE_URL`,
-`GPU_LEDGER_EVIDENCE_DIR` and `GPU_LEDGER_BACKUP_DIR`. It creates its own private temporary
-directory, fresh disjoint loopback source/target embedded PostgreSQL 18.7 clusters and evidence
-roots, and uses real client binaries from `GPU_LEDGER_PG_BIN` (absolute directory when set) or the
-inherited search `PATH`. A configured but invalid `GPU_LEDGER_PG_BIN` is a refusal, never a
-fallback. It requires `pg_dump` and `pg_restore` major 18 (same major; patch difference allowed),
-and checks each `--version` result and actual execution errors. `psql` is useful for manual checks
-but is not required by this Node rehearsal. Operational backup preflights `pg_dump` and rejects a
-`pg_dump` older than the server; prefer a client pair matching the operational server major. A newer
-`pg_dump` archive is not thereby guaranteed to restore into an older server major — use a compatible
-same/newer target and prove that combination. No PostgreSQL server installation is required.
+`npm run restore:rehearse` accepts **no** flags, ignores ambient `DATABASE_URL`/`GPU_LEDGER_EVIDENCE_DIR`/`GPU_LEDGER_BACKUP_DIR`, creates own private temp dir, fresh disjoint loopback source/target embedded PostgreSQL 18.7 clusters + evidence roots, uses clients selected above, checks each `--version` result and actual execution errors. `psql` useful for manual checks, not needed by Node rehearsal. Operational backup preflights `pg_dump` and rejects older than server; prefer pair matching server major. Newer `pg_dump` archive not guaranteed to restore into older server major — use compatible same/newer target and prove combination.
 
-Preflight failures produce a safe JSON record such as:
+Preflight failures emit safe blocked JSON (`status: blocked`, `code: PG_CLIENTS_UNAVAILABLE`, `result: restore not rehearsed`, `requiredMajor: 18`, unavailable/observed details). Exit `4` = blocked prerequisites/invalid usage; if dump/restore/assertion starts and fails, reports `failed` with safe stage/code, exits `1`, never converts failure to success. Exit `0` only after:
 
-```json
-{"status":"blocked","code":"PG_CLIENTS_UNAVAILABLE","result":"restore not rehearsed","requiredMajor":18,"unavailable":[{"name":"pg_dump","reason":"missing","errorCode":"ENOENT"},{"name":"pg_restore","reason":"missing","errorCode":"ENOENT"}],"observed":{"dumpMajor":null,"restoreMajor":null},"command":"npm run restore:rehearse"}
-```
+1. Populated four-date simulation scenario via existing simulation services (`D0` valid baselines + approved original/changed-price correction, `D1` good scope + isolated quarantined scope with retained bodies, `D2` genuine no-attempt gap, `D3` fresh valid publications, fixed evaluation `2031-03-06T05:30:00Z`; eight closed cells, five published cells, two gaps, one quarantined cell).
+2. Genuine `pg_dump` custom archive with verified SHA-256/size and all currently permitted bodies copied/verified; original source evidence root removed; source cluster closed.
+3. Different fresh empty embedded target restored with genuine `pg_restore --no-owner --no-privileges --exit-on-error --single-transaction --no-password --dbname=<plain name>`; target emptiness verified before restore (no drop/clean/truncate/repair).
+4. Restored semantic equality before append: migrations/schema/identity, every public base table row count/views, working integrity joins, full historical publication/correction chain with original verification times + decision links, current two-source shopping projections at fixed evaluation time and ≥1 exact-board and historical slot projection, operator coverage DTO/calendar counts, evidence reference closure with independent body hash/size checks, identity-sequence membership/state safety; `migrateToLatest` on restored target reports `[]` without state change.
+5. Negative + positive replay proof using only restored evidence root with archive evidence subdir temporarily hidden: missing required body refused (`EVIDENCE_MISSING`), same-length corrupt body refused (`EVIDENCE_CORRUPT`), neither changes publication/current market/dispatch counts; restoring valid bytes allows genuine offline replay with original run/verification times and no new acquisition/dispatch; DB checks confirm replay links expected D3 capture IDs, supersedes predecessor publication, is sole active publication for slot with returned interpretation. Ordinary D4 collection returns exactly one result per expected source, publishes one active D4 publication per expected source, appends new slot/publication and genuinely new physical body file, preserves history; same-slot rerun returns both expected sources as `already_published` with zero acquisition calls and unchanged complete append-count object. Final frozen-time comparison also requires stable historical closed-slot accounting per source/local date, not only aggregate counts.
+6. Separate live-profile binding leg: genuinely provisioned live ledger with `provisionReviewedLedger` + `initializeLiveEvidenceRoot`, real `scripts/backup.ts` child through isolated embedded URL/private roots (empty ledger, zero body references), logical restore to fresh target, dotfile restored into different private root, matching `ledgerId`/`storeId`/`evidence_init` decision via `verifyLiveEvidenceRoot`, refusal of wrong root/dotfile. Proves binding round trip only — no live store bytes.
 
-Exit `4` means blocked prerequisites or invalid usage. If a dump/restore/assertion actually starts
-and fails, the command reports `failed` with a safe stage/code and exits `1`; it never converts a
-failed proof into success. Exit `0` is returned only after:
+Terminal result emitted only after disposable targets/temp dir cleaned; sanitized cleanup warning separate from semantic result. Rehearsal is **not** a Neon recovery test, doesn't require/reveal operator credentials, doesn't prove live adapter semantics or independent disaster protection.
 
-1. A populated four-date simulation scenario built through the existing simulation services
-   (`D0` valid baselines + approved original and changed-price correction, `D1` good scope plus
-   isolated quarantined scope with retained bodies, `D2` genuine no-attempt gap, `D3` fresh valid
-   publications, fixed evaluation time `2031-03-06T05:30:00Z`; eight closed cells, five published
-   cells, two gaps, one quarantined cell).
-2. A genuine `pg_dump` custom archive with verified SHA-256/size and all currently permitted bodies
-   copied/verified; original source evidence root removed; source cluster closed.
-3. A different fresh empty embedded target restored with genuine `pg_restore --no-owner
-   --no-privileges --exit-on-error --single-transaction --no-password --dbname=<plain name>`; target
-   emptiness is verified before restore (no drop/clean/truncate/repair).
-4. Restored semantic equality before append: migrations/schema/identity, every public base table
-   row count and views, working integrity joins, full historical publication/correction chain with
-   original verification times and decision links, current two-source shopping projections at the
-   fixed evaluation time and at least one exact-board and historical slot projection, operator
-   coverage DTO/calendar counts, evidence reference closure with independent body hash/size checks,
-   and actual identity-sequence membership/state safety; `migrateToLatest` on the restored target
-   reports `[]` without changing state.
-5. Negative and positive replay proof using only the restored evidence root with the archive
-   evidence subdirectory temporarily hidden: missing required body is refused (`EVIDENCE_MISSING`),
-   same-length corrupt body is refused (`EVIDENCE_CORRUPT`), neither changes publication/current
-   market/dispatch counts; restoring valid bytes then allows a genuine offline replay with original
-   run/verification times and no new acquisition/dispatch, and database checks confirm the replay
-   links the expected D3 capture IDs, supersedes the predecessor publication and is the sole active
-   publication for that slot with the returned interpretation. Ordinary D4 collection must return
-   exactly one result per expected source, publish one active D4 publication per expected source,
-   append a new slot/publication and genuinely new physical body file, preserve history, and on a
-   same-slot rerun return both expected sources as `already_published` with zero acquisition calls
-   and no change in the complete append-count object. A final frozen-time comparison also requires
-   stable historical closed-slot accounting per source/local date, not only aggregate counts.
-6. A separate live-profile binding leg: genuinely provisioned live ledger with
-   `provisionReviewedLedger` + `initializeLiveEvidenceRoot`, real `scripts/backup.ts` child through
-   an isolated embedded URL/private roots (empty ledger, zero body references), logical restore to
-   a fresh target, dotfile restored into a different private root, matching `ledgerId`/`storeId`/
-   `evidence_init` decision via `verifyLiveEvidenceRoot`, and refusal of a wrong root/dotfile. This
-   proves the binding round trip only — it contains no live store bytes.
-
-The terminal rehearsal result is emitted only after disposable targets and the temporary directory
-have been cleaned up; any sanitized cleanup warning is reported separately from the semantic result.
-The rehearsal is **not** a Neon recovery test, does not require or reveal operator credentials, and
-does not prove live adapter semantics or independent disaster protection.
-
-## Manual recovery procedure (actual loss / new target)
+## Manual recovery procedure: actual loss or new target
 
 1. **Stop and preserve.** Pause the owner-machine launch agent and all manual writers. Preserve the
    damaged original DB/root and surviving operator logs. Identify the last trusted usable checkpoint,
@@ -271,34 +176,13 @@ does not prove live adapter semantics or independent disaster protection.
 
 ## Manual retention, rotation and removal
 
-No automated prune/expiry exists. At least daily during commissioning, review each permitted
-deadline across the working store and **every** backup/quarantine copy:
+No automated prune/expiry exists. At least daily during commissioning review each permitted deadline across working store and **every** backup/quarantine copy:
 
-- Recompute authorization from live references and historical manifest records; never delete shared
-  working bytes while a permitted reference needs them. A newer copy does not reset an earlier
-  capture's deadline. Expected expiration is not an infrastructure fault; an absent still-authorized
-  body is an incident.
-- Remove or retire copies **before** the applicable upper bound, allowing for the next planned
-  maintenance opportunity and host sleep; once-per-day review does not add an extra 24 hours. If an
-  intermittent machine cannot meet the deadline, shorten the operational retention interval or stop
-  accumulating that class. An in-flight grace period cannot override a hard policy ceiling.
-- Coordinate maintenance with stopped writers/backup activity or a held direct advisory writer
-  session. Check no running attempt; investigate unreferenced and temporary files before removal.
-  Do not delete the identity dotfile, normalized history, evidence links or hashes to make health
-  look green.
-- Lean archive rotation: retire a whole old checkpoint when its earliest applicable raw deadline is
-  reached and a newer verified checkpoint covers the necessary recovery point, **or** remove only the
-  expired raw membership while preserving the database dump and original manifest. Record subsequent
-  removals in private maintenance notes keyed by checkpoint/hash/deadline. Preserve the original
-  manifest inventory as evidence of what was actually backed up; do not edit it to imply a missing
-  file was never archived. Recovery distinguishes recorded expiry from unexplained disappearance.
-  If the only independent DB copy would otherwise be lost, preserve its DB/config/manifest separately
-  from expired raw bytes.
-- After expiry original facts/verification/history may remain, but replay, reinspection or full
-  evidence recovery may no longer be possible. A missing body without an authorized expiration
-  record is an incident. Never silently rehydrate from a store or treat a newer capture as the old
-  evidence. If manual policy cannot be honoured, pause accumulation and make that a blocker rather
-  than an indefinite-retention exception.
+- Recompute authorization from live references and historical manifest records; never delete shared working bytes while permitted reference needs them. Newer copy does not reset earlier capture deadline. Expected expiration not infrastructure fault; absent still-authorized body is incident.
+- Remove/retire copies **before** applicable upper bound, allowing next planned maintenance opportunity and host sleep; once-per-day review adds no extra 24 hours. If intermittent machine cannot meet deadline, shorten operational retention interval or stop accumulating that class. In-flight grace cannot override hard policy ceiling.
+- Coordinate maintenance with stopped writers/backup activity or held direct advisory writer session. Check no running attempt; investigate unreferenced/temporary files before removal. Do not delete identity dotfile, normalized history, evidence links or hashes to make health look green.
+- Lean archive rotation: retire whole old checkpoint when earliest applicable raw deadline reached and newer verified checkpoint covers necessary recovery point, **or** remove only expired raw membership preserving database dump/original manifest. Record subsequent removals in private maintenance notes keyed by checkpoint/hash/deadline. Preserve original manifest inventory as evidence of what was backed up; never edit it to imply missing file was never archived. Recovery distinguishes recorded expiry from unexplained disappearance. If only independent DB copy would otherwise be lost, preserve its DB/config/manifest separately from expired raw bytes.
+- After expiry original facts/verification/history may remain, but replay, reinspection or full evidence recovery may no longer be possible. Missing body without authorized expiration record is incident. Never silently rehydrate from store or treat newer capture as old evidence. If manual policy cannot be honoured, pause accumulation and make that blocker rather than indefinite-retention exception.
 
 ## Backup operating record (private maintenance log)
 
