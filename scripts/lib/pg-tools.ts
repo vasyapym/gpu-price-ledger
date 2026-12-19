@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { chmod, lstat, mkdtemp, open, rm } from 'node:fs/promises';
+import { chmod, lstat, mkdtemp, open, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -176,6 +176,12 @@ export function parseOperationalConnection(raw: string): ParsedPostgresConnectio
   if (sslmode === 'disable' && (rootCert || cert || key)) {
     reject('CONFLICTING_CONNECTION_OPTION', 'TLS files conflict with sslmode=disable');
   }
+  if (sslmode === 'verify-full' && !isLoopbackHost(host) && rootCert === undefined) {
+    reject(
+      'TLS_ROOT_CERT_REQUIRED',
+      'remote sslmode=verify-full requires explicit absolute sslrootcert shared by Node and libpq',
+    );
+  }
 
   return {
     host,
@@ -222,18 +228,24 @@ export function formatPgPassLine(connection: Pick<ParsedPostgresConnection, 'hos
 
 function isPathInside(parent: string, child: string): boolean {
   const relative = path.relative(parent, child);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+  return (
+    relative === '' ||
+    (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+  );
 }
 
 export async function withTemporaryPgPass<T>(
   connection: ParsedPostgresConnection,
   body: (passfilePath: string) => Promise<T>,
 ): Promise<T> {
-  const repoRoot = path.resolve('.');
+  const repoRoot = await realpath(path.resolve('.')).catch(() => path.resolve('.'));
   const dir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-pgpass-'));
+  let primaryError: unknown = null;
+  let result: T | undefined;
   try {
     await chmod(dir, 0o700);
-    if (isPathInside(repoRoot, dir)) {
+    const canonicalDir = await realpath(dir);
+    if (isPathInside(repoRoot, canonicalDir)) {
       reject('PGPASS_LOCATION_REFUSED', 'temporary credential directory must be outside the repository');
     }
     const passfilePath = path.join(dir, 'pgpass');
@@ -246,10 +258,30 @@ export async function withTemporaryPgPass<T>(
       await handle.close();
     }
     await chmod(passfilePath, 0o600);
-    return await body(passfilePath);
-  } finally {
-    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    result = await body(passfilePath);
+  } catch (error) {
+    primaryError = error;
   }
+  let cleanupFailed = false;
+  try {
+    await rm(dir, { recursive: true, force: true });
+  } catch {
+    cleanupFailed = true;
+  }
+  if (cleanupFailed) {
+    if (primaryError !== null) {
+      console.error('PGPASS_CLEANUP_FAILED');
+      throw primaryError;
+    }
+    throw new RecoveryError('PGPASS_CLEANUP_FAILED', {
+      status: 'error',
+      exitCode: 1,
+      stage: 'preflight',
+      message: 'temporary credential directory cleanup failed',
+    });
+  }
+  if (primaryError !== null) throw primaryError;
+  return result as T;
 }
 
 /** Deliberately constructed libpq environment; never spreads process.env and never includes a URI. */
@@ -267,6 +299,7 @@ export function buildPgEnvironment(
     PGCONNECT_TIMEOUT: '10',
     PGSSLMODE: connection.sslmode,
   };
+  if (connection.sslmode === 'verify-full') env['PGGSSENCMODE'] = 'disable';
   if (connection.sslrootcert) env['PGSSLROOTCERT'] = connection.sslrootcert;
   if (connection.sslcert) env['PGSSLCERT'] = connection.sslcert;
   if (connection.sslkey) env['PGSSLKEY'] = connection.sslkey;

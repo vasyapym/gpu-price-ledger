@@ -71,9 +71,15 @@ export interface ConnectWriterClientOptions {
   attempts?: number;
   delaysMs?: readonly number[];
   connectTimeoutMs?: number;
-  statementTimeoutMs?: number;
   createClient?: (config: pg.ClientConfig) => ConnectablePgClient;
   wait?: (ms: number) => Promise<void>;
+}
+
+export function effectiveStartupStatementTimeoutMs(existingTimeoutMs: number): number {
+  if (Number.isFinite(existingTimeoutMs) && existingTimeoutMs > 0) {
+    return Math.min(Math.trunc(existingTimeoutMs), WRITER_STARTUP_STATEMENT_TIMEOUT_MS);
+  }
+  return WRITER_STARTUP_STATEMENT_TIMEOUT_MS;
 }
 
 const TRANSIENT_CONNECT_CODES = new Set([
@@ -120,7 +126,6 @@ export async function connectWriterClient<T extends ConnectablePgClient = pg.Cli
   const attempts = Math.max(1, Math.trunc(options.attempts ?? 1));
   const delays = options.delaysMs ?? [];
   const connectTimeoutMs = Math.max(100, Math.trunc(options.connectTimeoutMs ?? 10_000));
-  const statementTimeoutMs = Math.max(1, Math.trunc(options.statementTimeoutMs ?? WRITER_STARTUP_STATEMENT_TIMEOUT_MS));
   const wait = options.wait ?? defaultColdStartWait;
   const createClient =
     options.createClient ??
@@ -132,7 +137,6 @@ export async function connectWriterClient<T extends ConnectablePgClient = pg.Cli
       client = createClient({
         connectionString,
         connectionTimeoutMillis: connectTimeoutMs,
-        statement_timeout: statementTimeoutMs,
       });
       // Avoid unhandled 'error' events on a failed connection attempt; ownership listeners are
       // attached only after connect succeeds.
@@ -197,7 +201,6 @@ export async function runWithWriterSession<T>(
     attempts: coldStart ? COLD_START_CONNECT_ATTEMPTS : 1,
     delaysMs: coldStart ? COLD_START_RETRY_DELAYS_MS : [],
     connectTimeoutMs: options.connectTimeoutMs ?? 10000,
-    statementTimeoutMs: WRITER_STARTUP_STATEMENT_TIMEOUT_MS,
   });
   const client = connected.client;
   const abortController = new AbortController();
@@ -304,6 +307,17 @@ export async function runWithWriterSession<T>(
   };
 
   try {
+    const baselineTimeoutRow = await rawQuery<{ timeout_ms: string }>(
+      `select setting as timeout_ms from pg_settings where name = 'statement_timeout'`,
+    );
+    const baselineTimeoutMs = Number(baselineTimeoutRow.rows[0]?.timeout_ms ?? '0');
+    if (!Number.isSafeInteger(baselineTimeoutMs) || baselineTimeoutMs < 0) {
+      throw new Error('could not determine baseline statement_timeout');
+    }
+    const startupTimeoutMs = effectiveStartupStatementTimeoutMs(baselineTimeoutMs);
+    if (startupTimeoutMs !== baselineTimeoutMs) {
+      await rawQuery(`set statement_timeout = ${startupTimeoutMs}`);
+    }
     await rawQuery(`set application_name = 'gpu-price-ledger-daily'`);
     // Operational DML resolves public first and falls back to pg_catalog.
     await rawQuery(`set search_path = public, pg_catalog`);
@@ -334,9 +348,11 @@ export async function runWithWriterSession<T>(
       ledgerId = identity.ledgerId;
     }
 
-    // Startup lock/identity/clock/readiness queries are bounded; command bodies (including
-    // long maintenance work) run without this startup deadline.
-    await rawQuery(`set statement_timeout = 0`);
+    // Restore the operator/session baseline before the body: startup checks were bounded by the
+    // tighter of that finite baseline and the startup deadline; command bodies keep their policy.
+    if (startupTimeoutMs !== baselineTimeoutMs) {
+      await rawQuery(`set statement_timeout = ${baselineTimeoutMs}`);
+    }
 
     let bodyCompleted = false;
     const session: WriterSession = {

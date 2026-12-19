@@ -40,8 +40,13 @@ the dump and manifest. The resulting private checkpoint directory contains:
   permitted reference.
 
 Checkpoint directories are built under a hidden `.partial-*` name in `GPU_LEDGER_BACKUP_DIR` with
-directory modes `0700` and file modes `0600` (umask `077`), then renamed to the final UTC-timestamp
-name only after dump, inventory, manifest and writer-ownership checks succeed. A failed invocation
+directory modes `0700` and file modes `0600` (umask `077`). Copied bodies use a complete-write
+primitive that advances through short writes and rejects zero progress; destination open/write/
+sync/close failures are checkpoint I/O failures, not source-evidence defects. Before the final
+ownership check and rename, `verifyCheckpoint` validates the completed staged directory (and format
+1 requires the evidence section, unique hashes, supported statuses, consistent per-entry fields,
+recomputable counts/summary and regular non-symlink archive/config/body/dotfile files). Only then
+is it renamed to the final UTC-timestamp name. A failed invocation
 removes only its own unfinished partial directory; it never overwrites or deletes a previous good
 checkpoint. `GPU_LEDGER_BACKUP_DIR` must already exist, be an absolute owner-only private
 directory outside the repository and be distinct from (not inside/containing) the evidence root.
@@ -50,7 +55,11 @@ The source evidence root is verified private and outside the whole repository.
 ### Retention and permission semantics
 
 - A permitted reference is copied once per physical hash. Permission comes from the reviewed
-  source policy matching the pinned run policy; unknown/withered policy is not a grant.
+  source policy matching the pinned run policy; unknown/withered policy is not a grant. Inventory
+  retains the full per-reference historical record; live checkpoint copy and finalization recheck
+  current deadlines, earlier `retain_until` and current policy rows at the operation clock, dropping
+  a body that is no longer permitted and recording it truthfully as expired/excluded. Simulation
+  retains its explicit scenario clock.
 - Initial ceilings: ordinary retained evidence **30 × 24 h** after original capture/fetch;
   failed-only diagnostic raw bodies (no interpretation ever produced for a failed run) **7 × 24 h**.
   An earlier `blob.retain_until` is an additional ceiling, never an extension or grant.
@@ -61,6 +70,9 @@ The source evidence root is verified private and outside the whole repository.
   missing required bodies. Missing/corrupt permitted bodies or unresolved authorization are
   evidence incidents (exit `2`); deliberate expiry/exclusion produces an explicit
   `policy_limited` checkpoint (exit `0`) when all currently permitted requirements are met.
+- Live restore gates body copying on reference permission at restoration time (simulation uses the
+  checkpoint's explicit scenario evaluation time): currently unpermitted bodies are reported as
+  withheld, distinctly from recorded missing/corrupt entries, and are not written to the new root.
 - `retain_until` is nullable metadata only. There is **no** automated expiry/pruning command, no
   `evidence_expired` DB state and no replay waiver.
 - The private manifest and SHA-256 checks detect accidental loss/mismatch; a digest stored beside
@@ -112,9 +124,14 @@ failed proof into success. Exit `0` is returned only after:
    evidence subdirectory temporarily hidden: missing required body is refused (`EVIDENCE_MISSING`),
    same-length corrupt body is refused (`EVIDENCE_CORRUPT`), neither changes publication/current
    market/dispatch counts; restoring valid bytes then allows a genuine offline replay with original
-   run/verification times and no new acquisition/dispatch; ordinary D4 collection appends a new
-   slot/publication and a genuinely new physical body file, preserves history and is a no-work
-   no-op on same-slot rerun.
+   run/verification times and no new acquisition/dispatch, and database checks confirm the replay
+   links the expected D3 capture IDs, supersedes the predecessor publication and is the sole active
+   publication for that slot with the returned interpretation. Ordinary D4 collection must return
+   exactly one result per expected source, publish one active D4 publication per expected source,
+   append a new slot/publication and genuinely new physical body file, preserve history, and on a
+   same-slot rerun return both expected sources as `already_published` with zero acquisition calls
+   and no change in the complete append-count object. A final frozen-time comparison also requires
+   stable historical closed-slot accounting per source/local date, not only aggregate counts.
 6. A separate live-profile binding leg: genuinely provisioned live ledger with
    `provisionReviewedLedger` + `initializeLiveEvidenceRoot`, real `scripts/backup.ts` child through
    an isolated embedded URL/private roots (empty ledger, zero body references), logical restore to
@@ -122,6 +139,8 @@ failed proof into success. Exit `0` is returned only after:
    `evidence_init` decision via `verifyLiveEvidenceRoot`, and refusal of a wrong root/dotfile. This
    proves the binding round trip only — it contains no live store bytes.
 
+The terminal rehearsal result is emitted only after disposable targets and the temporary directory
+have been cleaned up; any sanitized cleanup warning is reported separately from the semantic result.
 The rehearsal is **not** a Neon recovery test, does not require or reveal operator credentials, and
 does not prove live adapter semantics or independent disaster protection.
 
@@ -199,9 +218,12 @@ does not prove live adapter semantics or independent disaster protection.
    node --import tsx --input-type=module -e "import { verifyCheckpoint } from './scripts/lib/logical-backup.ts'; const r = await verifyCheckpoint(process.argv[1]); console.log(JSON.stringify({ ok: true, checkpointId: r.manifest.checkpointId, profile: r.manifest.profile, ledgerId: r.manifest.ledgerId, dumpBytes: r.dumpBytes, verifiedBodyCount: r.verifiedBodyCount, verifiedBodyBytes: r.verifiedBodyBytes }));" "$CHECKPOINT"
    ```
 
-   For an explicit size/hash comparison of the chosen restored evidence directory, also use the
-   manifest's `evidence.entries` (each `backed_up` entry must have a matching `${sha256}.bin` with
-   the recorded `sizeBytes`, `verifiedSha256` and SHA-256 digest) and check
+   The verifier requires the format-1 evidence section, unique hashes, supported statuses,
+   consistent counts/summary and regular non-symlink archive/config/body/dotfile files; a symlink to
+   a surviving original does not verify as an independent copy. For an explicit size/hash comparison
+   of the chosen restored evidence directory, also use the manifest's `evidence.entries` (each
+   `backed_up` entry must have a matching `${sha256}.bin` with the recorded `sizeBytes`,
+   `verifiedSha256` and SHA-256 digest) and check
    `.ledger-evidence.json` against `manifest.liveIdentity.{sha256,bytes,storeId}` for live. Do not
    invent a second configuration language or trust `D storage` (metadata only) as byte verification.
 8. **Configure the application for the recovered pair.** Configure the application privately for

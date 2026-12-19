@@ -12,7 +12,6 @@ import {
   realpath,
   rename,
   rm,
-  stat,
 } from 'node:fs/promises';
 import path from 'node:path';
 import pg from 'pg';
@@ -65,8 +64,7 @@ export interface EvidenceReference {
     | 'ordinary'
     | 'failed_diagnostic'
     | 'retained_capture_link'
-    | 'diagnostic_fingerprint'
-    | 'prior_capture';
+    | 'diagnostic_fingerprint';
   permission: RefPermission;
   permittedUntil: string | null;
   reason: string | null;
@@ -246,57 +244,76 @@ async function assertEnrollmentAndManifestPins(
   }
 }
 
+function attachReconciliation(error: unknown, reconciledAttempts: number, newOriginStops: number): void {
+  if (!error || typeof error !== 'object') return;
+  try {
+    (error as { reconciledAttempts?: number }).reconciledAttempts = reconciledAttempts;
+    (error as { newOriginStops?: number }).newOriginStops = newOriginStops;
+  } catch {
+    // ignore frozen error objects
+  }
+}
+
 export async function prepareCheckpoint(
   session: WriterSession,
   ctx: DailyContext,
 ): Promise<ReconciledCheckpointPreparation> {
-  const identity = await getLedgerIdentity(session.db);
-  if (identity.profile !== ctx.profile) {
-    throw new DailyError('WRONG_PROFILE', `ledger profile is '${identity.profile}', expected '${ctx.profile}'`);
-  }
-  if (identity.ledgerId !== session.ledgerId) {
-    throw new DailyError('STORE_IDENTITY_MISMATCH', 'writer ledger identity mismatch');
-  }
-  if (!identity.provisionDigest || identity.provisionDigest !== ctx.config.provisionDigest) {
-    throw new DailyError('CONFIG_DRIFT', 'ledger provision digest differs from reviewed config');
-  }
-  await assertReviewedDatabaseProjection(session.db, ctx.config);
-  await assertEnrollmentAndManifestPins(session.db, ctx);
-  let storeId: string | null = null;
-  if (ctx.profile === 'live') {
-    if (!ctx.evidenceDir) throw new DailyError('EVIDENCE_DIR_REQUIRED', 'explicit GPU_LEDGER_EVIDENCE_DIR is required');
-    try {
-      await createInitialDatabaseProfileGuard().assertOperationalDatabase(session.db);
-    } catch {
-      throw new DailyError('CONFIG_DRIFT', 'live ledger projection differs from reviewed config');
+  let recovered: RecoveredRunSummary[] | null = null;
+  try {
+    const identity = await getLedgerIdentity(session.db);
+    if (identity.profile !== ctx.profile) {
+      throw new DailyError('WRONG_PROFILE', `ledger profile is '${identity.profile}', expected '${ctx.profile}'`);
     }
-    const verified = await verifyLiveEvidenceRoot(session, ctx, {
-      probe: false,
-      requireReferencedBody: false,
-    });
-    storeId = verified.manifest.storeId;
-  }
+    if (identity.ledgerId !== session.ledgerId) {
+      throw new DailyError('STORE_IDENTITY_MISMATCH', 'writer ledger identity mismatch');
+    }
+    if (!identity.provisionDigest || identity.provisionDigest !== ctx.config.provisionDigest) {
+      throw new DailyError('CONFIG_DRIFT', 'ledger provision digest differs from reviewed config');
+    }
+    await assertReviewedDatabaseProjection(session.db, ctx.config);
+    await assertEnrollmentAndManifestPins(session.db, ctx);
+    let storeId: string | null = null;
+    if (ctx.profile === 'live') {
+      if (!ctx.evidenceDir) throw new DailyError('EVIDENCE_DIR_REQUIRED', 'explicit GPU_LEDGER_EVIDENCE_DIR is required');
+      try {
+        await createInitialDatabaseProfileGuard().assertOperationalDatabase(session.db);
+      } catch {
+        throw new DailyError('CONFIG_DRIFT', 'live ledger projection differs from reviewed config');
+      }
+      const verified = await verifyLiveEvidenceRoot(session, ctx, {
+        probe: false,
+        requireReferencedBody: false,
+      });
+      storeId = verified.manifest.storeId;
+    }
 
-  const recovered = await recoverStaleDailyAttempts(session, ctx);
-  const newOriginStops = recovered.reduce((sum, item) => sum + item.blockedOrigins.length, 0);
-  const origin = ctx.profile === 'live' ? 'live_http' : 'simulation';
-  const running = await sql<{ count: string }>`
-    select count(*)::text as count from run
-    where acquisition_origin = ${origin} and status = 'running'
-  `.execute(session.db);
-  if (BigInt(running.rows[0]?.count ?? '0') > 0n) {
-    throw new DailyError('ATTEMPTS_UNRESOLVED', 'running attempt remains after stale-attempt reconciliation');
+    recovered = await recoverStaleDailyAttempts(session, ctx);
+    const newOriginStops = recovered.reduce((sum, item) => sum + item.blockedOrigins.length, 0);
+    const origin = ctx.profile === 'live' ? 'live_http' : 'simulation';
+    const running = await sql<{ count: string }>`
+      select count(*)::text as count from run
+      where acquisition_origin = ${origin} and status = 'running'
+    `.execute(session.db);
+    if (BigInt(running.rows[0]?.count ?? '0') > 0n) {
+      throw new DailyError('ATTEMPTS_UNRESOLVED', 'running attempt remains after stale-attempt reconciliation');
+    }
+    const evaluationTime = await ctx.clock.wall();
+    return {
+      identity,
+      evaluationTime,
+      clockMode: ctx.profile === 'simulation' ? 'simulation' : 'database',
+      recovered,
+      reconciledAttempts: recovered.length,
+      newOriginStops,
+      storeId,
+    };
+  } catch (error) {
+    if (recovered !== null) {
+      const newOriginStops = recovered.reduce((sum, item) => sum + item.blockedOrigins.length, 0);
+      attachReconciliation(error, recovered.length, newOriginStops);
+    }
+    throw error;
   }
-  const evaluationTime = await ctx.clock.wall();
-  return {
-    identity,
-    evaluationTime,
-    clockMode: ctx.profile === 'simulation' ? 'simulation' : 'database',
-    recovered,
-    reconciledAttempts: recovered.length,
-    newOriginStops,
-    storeId,
-  };
 }
 
 interface BlobRow {
@@ -326,12 +343,18 @@ function reviewedPolicyMatches(
   return { ok: true, reason: null };
 }
 
+const UNRESOLVED_AUTHORIZATION_REASONS = new Set([
+  'POLICY_NOT_REVIEWED',
+  'SOURCE_NOT_REVIEWED',
+  'INVALID_RETENTION_METADATA',
+]);
+
 function referencePermission(input: {
   config: ReviewedConfig;
   evaluationTime: Date;
   sourceKey: string;
   policy: { version: number; rights: string; trust_class: string } | null;
-  classification: 'ordinary' | 'failed_diagnostic' | 'prior_capture';
+  classification: 'ordinary' | 'failed_diagnostic';
   capturedAt: Date;
   retainUntil: Date | null;
 }): { permission: RefPermission; permittedUntil: string | null; reason: string | null } {
@@ -357,6 +380,172 @@ function referencePermission(input: {
     return { permission: 'expired', permittedUntil, reason };
   }
   return { permission: 'permitted', permittedUntil, reason: null };
+}
+
+function reevaluateReference(
+  ref: EvidenceReference,
+  evaluationTime: Date,
+  options: {
+    policyCheck?: { ok: boolean; reason: string | null };
+    freshRetainUntil?: Date | null;
+  } = {},
+): EvidenceReference {
+  if (ref.classification === 'diagnostic_fingerprint') {
+    return {
+      ...ref,
+      permission: 'excluded',
+      permittedUntil: null,
+      reason: 'DISPATCH_FINGERPRINT_NOT_RETAINED',
+    };
+  }
+  if (ref.permission === 'excluded') return ref;
+  if (options.policyCheck && !options.policyCheck.ok) {
+    return {
+      ...ref,
+      permission: 'excluded',
+      permittedUntil: null,
+      reason: options.policyCheck.reason,
+    };
+  }
+  if (!ref.permittedUntil) return ref;
+  const originalDeadlineMs = Date.parse(ref.permittedUntil);
+  if (!Number.isFinite(originalDeadlineMs)) {
+    return {
+      ...ref,
+      permission: 'excluded',
+      permittedUntil: null,
+      reason: 'INVALID_RETENTION_METADATA',
+    };
+  }
+  let deadlineMs = originalDeadlineMs;
+  let freshRetainMs: number | null = null;
+  if (options.freshRetainUntil) {
+    freshRetainMs = options.freshRetainUntil.getTime();
+    if (Number.isFinite(freshRetainMs)) deadlineMs = Math.min(deadlineMs, freshRetainMs);
+  }
+  const permittedUntil = new Date(deadlineMs).toISOString();
+  if (evaluationTime.getTime() >= deadlineMs) {
+    const originalReason = ref.permission === 'expired' ? ref.reason : null;
+    const reason =
+      freshRetainMs !== null && freshRetainMs < originalDeadlineMs
+        ? 'BLOB_RETAIN_UNTIL_REACHED'
+        : originalReason ??
+          (ref.classification === 'failed_diagnostic'
+            ? 'DIAGNOSTIC_RETENTION_EXPIRED'
+            : 'RETENTION_EXPIRED');
+    return { ...ref, permission: 'expired', permittedUntil, reason };
+  }
+  return {
+    ...ref,
+    permission: 'permitted',
+    permittedUntil,
+    reason: ref.permission === 'permitted' ? ref.reason : null,
+  };
+}
+
+export function entryHasPermittedReferenceAt(
+  refs: readonly EvidenceReference[],
+  evaluationTime: Date,
+): boolean {
+  return refs.some((ref) => reevaluateReference(ref, evaluationTime).permission === 'permitted');
+}
+
+function recountInventory(entries: EvidenceInventoryEntry[], base: EvidenceInventoryCounts): EvidenceInventoryCounts {
+  let captureReferenceCount = 0;
+  let dispatchHashReferenceCount = 0;
+  let diagnosticFingerprints = 0;
+  let requiredRetainedReferences = 0;
+  let distinctRequiredHashes = 0;
+  let expiredReferences = 0;
+  let excludedReferences = 0;
+  let unresolvedAuthorization = 0;
+  for (const entry of entries) {
+    if (entry.refs.some((ref) => ref.permission === 'permitted')) distinctRequiredHashes += 1;
+    for (const ref of entry.refs) {
+      if (ref.kind === 'capture') {
+        captureReferenceCount += 1;
+        if (ref.reason !== null && UNRESOLVED_AUTHORIZATION_REASONS.has(ref.reason)) {
+          unresolvedAuthorization += 1;
+        }
+      } else {
+        dispatchHashReferenceCount += 1;
+      }
+      if (ref.classification === 'diagnostic_fingerprint') diagnosticFingerprints += 1;
+      if (ref.permission === 'permitted') requiredRetainedReferences += 1;
+      else if (ref.permission === 'expired') expiredReferences += 1;
+      else excludedReferences += 1;
+    }
+  }
+  return {
+    rawHashCaptureCount: captureReferenceCount,
+    captureReferenceCount,
+    dispatchHashReferenceCount,
+    bodylessCaptureCount: base.bodylessCaptureCount,
+    bodylessOutcomeCount: base.bodylessOutcomeCount,
+    diagnosticFingerprints,
+    requiredRetainedReferences,
+    distinctRequiredHashes,
+    expiredReferences,
+    excludedReferences,
+    unresolvedAuthorization,
+    unreferencedBlobCount: base.unreferencedBlobCount,
+    unreferencedPhysicalFileCount: base.unreferencedPhysicalFileCount,
+  };
+}
+
+export async function recheckEvidenceInventory(
+  db: Executor,
+  ctx: DailyContext,
+  inventory: EvidenceInventory,
+  evaluationTime: Date,
+): Promise<EvidenceInventory> {
+  const blobsResult = await sql<{ sha256: string; retain_until: Date | null }>`
+    select sha256, retain_until from blob order by sha256
+  `.execute(db);
+  const retainByHash = new Map(blobsResult.rows.map((row) => [row.sha256, row.retain_until]));
+  const policiesResult = await sql<{
+    id: string;
+    version: number;
+    rights: string;
+    trust_class: string;
+  }>`
+    select p.id::text as id, p.version, p.rights, p.trust_class from source_policy p order by p.id
+  `.execute(db);
+  const policiesById = new Map(
+    policiesResult.rows.map((row) => [
+      row.id,
+      { version: row.version, rights: row.rights, trust_class: row.trust_class },
+    ]),
+  );
+  const entries: EvidenceInventoryEntry[] = [];
+  for (const entry of inventory.entries) {
+    const refs = entry.refs.map((ref) => {
+      const freshPolicy = ref.policyId !== null ? policiesById.get(ref.policyId) ?? null : null;
+      return reevaluateReference(ref, evaluationTime, {
+        policyCheck: reviewedPolicyMatches(ctx.config, ref.sourceKey, freshPolicy),
+        freshRetainUntil: retainByHash.get(entry.sha256) ?? null,
+      });
+    });
+    const permittedRefs = refs.filter((ref) => ref.permission === 'permitted');
+    if (permittedRefs.length === 0) {
+      const allExpired = refs.length > 0 && refs.every((ref) => ref.permission === 'expired');
+      const excluded = refs.find((ref) => ref.permission === 'excluded');
+      entries.push({
+        ...entry,
+        refs,
+        status: allExpired ? 'expired' : 'excluded',
+        reason: allExpired ? 'RETENTION_EXPIRED' : excluded?.reason ?? 'POLICY_EXCLUDED',
+        archivedBytes: '0',
+        verifiedSha256: null,
+      });
+    } else {
+      entries.push({ ...entry, refs });
+    }
+  }
+  return {
+    entries,
+    counts: recountInventory(entries, inventory.counts),
+  };
 }
 
 async function hashRegularFile(filePath: string): Promise<{ sha256: string; sizeBytes: string }> {
@@ -426,16 +615,8 @@ export async function inspectEvidenceInventory(
     fetched_at: Date;
     verified_at: Date;
     body_hash: string | null;
-    effective_hash: string | null;
     has_interpretation: boolean;
   }>`
-    with recursive resolved(capture_id, effective_hash, depth) as (
-      select c.id, c.body_hash, 0 from capture c where c.body_hash is not null
-      union all
-      select c.id, resolved.effective_hash, resolved.depth + 1
-      from capture c join resolved on c.prior_capture_id = resolved.capture_id
-      where c.body_hash is null and resolved.depth < 16
-    )
     select
       c.id::text as capture_id,
       c.run_id::text as run_id,
@@ -448,14 +629,12 @@ export async function inspectEvidenceInventory(
       c.fetched_at,
       c.verified_at,
       c.body_hash,
-      resolved.effective_hash,
       exists(select 1 from interpretation i where i.run_id = r.id) as has_interpretation
     from capture c
     join run r on r.id = c.run_id
     join scope sc on sc.id = r.scope_id
     join source s on s.id = sc.source_id
     left join source_policy sp on sp.id = r.policy_id
-    left join resolved on resolved.capture_id = c.id
     order by c.id
   `.execute(db);
 
@@ -519,18 +698,14 @@ export async function inspectEvidenceInventory(
   };
 
   for (const row of captureRows.rows) {
-    if (row.body_hash !== null) rawHashCaptureCount += 1;
-    const effectiveHash = row.effective_hash ?? row.body_hash;
-    if (!effectiveHash) {
+    if (row.body_hash === null) {
       bodylessCaptureCount += 1;
       continue;
     }
-    const classification: 'ordinary' | 'failed_diagnostic' | 'prior_capture' =
-      row.body_hash === null
-        ? 'prior_capture'
-        : row.run_status === 'failed' && !row.has_interpretation
-          ? 'failed_diagnostic'
-          : 'ordinary';
+    rawHashCaptureCount += 1;
+    const effectiveHash = row.body_hash;
+    const classification: 'ordinary' | 'failed_diagnostic' =
+      row.run_status === 'failed' && !row.has_interpretation ? 'failed_diagnostic' : 'ordinary';
     const policy =
       row.policy_id !== null && row.policy_version !== null && row.policy_rights !== null && row.policy_trust_class !== null
         ? { version: row.policy_version, rights: row.policy_rights, trust_class: row.policy_trust_class }
@@ -540,11 +715,11 @@ export async function inspectEvidenceInventory(
       evaluationTime,
       sourceKey: row.source_key,
       policy,
-      classification: classification === 'prior_capture' ? 'ordinary' : classification,
+      classification,
       capturedAt: new Date(row.fetched_at),
       retainUntil: blobByHash.get(effectiveHash)?.retain_until ?? null,
     });
-    if (permission.reason === 'POLICY_NOT_REVIEWED' || permission.reason === 'SOURCE_NOT_REVIEWED' || permission.reason === 'INVALID_RETENTION_METADATA') {
+    if (permission.reason !== null && UNRESOLVED_AUTHORIZATION_REASONS.has(permission.reason)) {
       unresolvedAuthorization += 1;
     }
     captureReferenceCount += 1;
@@ -686,7 +861,12 @@ export async function inspectEvidenceInventory(
       if (!referencedHashes.has(name.slice(0, -4))) unreferencedPhysicalFileCount += 1;
     }
   } catch {
-    // Caller's live binding/private root checks own root availability; inventory only scans files.
+    throw new RecoveryError('EVIDENCE_INVENTORY_IO', {
+      status: 'error',
+      exitCode: 1,
+      stage: 'evidence',
+      message: 'could not enumerate evidence root',
+    });
   }
 
   return {
@@ -709,13 +889,53 @@ export async function inspectEvidenceInventory(
   };
 }
 
+export interface CompleteWriteHandle {
+  write(
+    buffer: Buffer,
+    offset?: number,
+    length?: number,
+    position?: number | null,
+  ): Promise<{ bytesWritten: number }>;
+}
+
+export async function writeBufferCompletely(
+  handle: CompleteWriteHandle,
+  buffer: Buffer,
+  length: number,
+): Promise<void> {
+  let offset = 0;
+  while (offset < length) {
+    const result = await handle.write(buffer, offset, length - offset, null);
+    if (!result || !Number.isFinite(result.bytesWritten) || result.bytesWritten <= 0) {
+      throw new Error('WRITE_NO_PROGRESS');
+    }
+    if (result.bytesWritten > length - offset) {
+      throw new Error('WRITE_INVALID_PROGRESS');
+    }
+    offset += result.bytesWritten;
+  }
+}
+
+function checkpointIoError(message: string): RecoveryError {
+  return new RecoveryError('CHECKPOINT_IO', {
+    status: 'error',
+    exitCode: 1,
+    stage: 'checkpoint',
+    message,
+  });
+}
+
 export async function copyEvidenceInventory(
   inventory: EvidenceInventory,
   sourceRoot: string,
   destRoot: string,
 ): Promise<EvidenceInventoryEntry[]> {
-  await mkdir(destRoot, { recursive: true, mode: 0o700 });
-  await chmod(destRoot, 0o700);
+  try {
+    await mkdir(destRoot, { recursive: true, mode: 0o700 });
+    await chmod(destRoot, 0o700);
+  } catch {
+    throw checkpointIoError('could not prepare checkpoint evidence directory');
+  }
   const updated: EvidenceInventoryEntry[] = [];
   for (const entry of inventory.entries) {
     if (entry.status !== 'backed_up') {
@@ -772,12 +992,7 @@ export async function copyEvidenceInventory(
       try {
         destHandle = await open(destPath, 'wx', 0o600);
       } catch {
-        throw new RecoveryError('EVIDENCE_COPY_IO', {
-          status: 'error',
-          exitCode: 1,
-          stage: 'evidence-copy',
-          message: 'could not create copied evidence file',
-        });
+        throw checkpointIoError('could not create copied evidence file');
       }
       const hash = createHash('sha256');
       const buffer = Buffer.alloc(64 * 1024);
@@ -787,51 +1002,71 @@ export async function copyEvidenceInventory(
         try {
           read = await sourceHandle.read(buffer, 0, buffer.length, null);
         } catch {
-          await destHandle.close().catch(() => {});
-          await rm(destPath, { force: true }).catch(() => {});
-          updated.push({ ...entry, status: 'corrupt', reason: 'BODY_UNREADABLE', archivedBytes: '0', verifiedSha256: null });
+          let closeFailed = false;
+          try {
+            await destHandle.close();
+          } catch {
+            closeFailed = true;
+          }
           destHandle = undefined;
+          if (closeFailed) throw checkpointIoError('could not close copied evidence file');
+          try {
+            await rm(destPath, { force: true });
+          } catch {
+            throw checkpointIoError('could not remove failed copied evidence file');
+          }
+          updated.push({ ...entry, status: 'corrupt', reason: 'BODY_UNREADABLE', archivedBytes: '0', verifiedSha256: null });
           break;
         }
         if (read.bytesRead === 0) break;
         total += BigInt(read.bytesRead);
         hash.update(buffer.subarray(0, read.bytesRead));
         try {
-          await destHandle.write(buffer, 0, read.bytesRead);
-        } catch {
-          throw new RecoveryError('EVIDENCE_COPY_IO', {
-            status: 'error',
-            exitCode: 1,
-            stage: 'evidence-copy',
-            message: 'could not write copied evidence file',
-          });
+          await writeBufferCompletely(destHandle, buffer, read.bytesRead);
+        } catch (error) {
+          throw checkpointIoError(
+            error instanceof Error && error.message === 'WRITE_NO_PROGRESS'
+              ? 'copied evidence write made no progress'
+              : 'could not write copied evidence file',
+          );
         }
       }
       if (!destHandle) continue;
       try {
         await destHandle.sync();
       } catch {
-        throw new RecoveryError('EVIDENCE_COPY_IO', {
-          status: 'error',
-          exitCode: 1,
-          stage: 'evidence-copy',
-          message: 'could not sync copied evidence file',
-        });
+        throw checkpointIoError('could not sync copied evidence file');
       }
-      await destHandle.close().catch(() => {});
+      try {
+        await destHandle.close();
+      } catch {
+        throw checkpointIoError('could not close copied evidence file');
+      }
       destHandle = undefined;
       if (total.toString() !== entry.sizeBytes) {
-        await rm(destPath, { force: true }).catch(() => {});
+        try {
+          await rm(destPath, { force: true });
+        } catch {
+          throw checkpointIoError('could not remove mismatched copied evidence file');
+        }
         updated.push({ ...entry, status: 'corrupt', reason: 'BODY_SIZE_MISMATCH', archivedBytes: '0', verifiedSha256: null });
         continue;
       }
       const digest = hash.digest('hex');
       if (digest !== entry.sha256) {
-        await rm(destPath, { force: true }).catch(() => {});
+        try {
+          await rm(destPath, { force: true });
+        } catch {
+          throw checkpointIoError('could not remove mismatched copied evidence file');
+        }
         updated.push({ ...entry, status: 'corrupt', reason: 'BODY_HASH_MISMATCH', archivedBytes: '0', verifiedSha256: null });
         continue;
       }
-      await chmod(destPath, 0o600);
+      try {
+        await chmod(destPath, 0o600);
+      } catch {
+        throw checkpointIoError('could not set copied evidence file permissions');
+      }
       updated.push({
         ...entry,
         status: 'backed_up',
@@ -854,8 +1089,14 @@ export function summarizeEvidenceInventory(inventory: EvidenceInventory): Eviden
     statuses.missing === 0 &&
     statuses.corrupt === 0 &&
     inventory.counts.unresolvedAuthorization === 0;
-  const allReferencedBodiesBackedUp = permittedEvidenceComplete;
-  const policyLimited = statuses.expired > 0 || statuses.excluded > 0;
+  const referencedEntries = inventory.entries.filter((entry) =>
+    entry.refs.some((ref) => ref.classification !== 'diagnostic_fingerprint'),
+  );
+  const allReferencedBodiesBackedUp = referencedEntries.every((entry) => entry.status === 'backed_up');
+  const policyLimited =
+    statuses.expired > 0 ||
+    statuses.excluded > 0 ||
+    inventory.entries.some((entry) => entry.refs.some((ref) => ref.permission !== 'permitted'));
   return {
     statuses,
     permittedEvidenceComplete,
@@ -1053,26 +1294,6 @@ export async function readPolicyScheduleProjection(
   };
 }
 
-async function hashFileWithSize(filePath: string): Promise<{ sha256: string; sizeBytes: string }> {
-  const info = await stat(filePath, { bigint: true });
-  if (!info.isFile()) throw new Error('NOT_FILE');
-  const handle = await open(filePath, 'r');
-  try {
-    const hash = createHash('sha256');
-    const buffer = Buffer.alloc(64 * 1024);
-    let total = 0n;
-    for (;;) {
-      const read = await handle.read(buffer, 0, buffer.length, null);
-      if (read.bytesRead === 0) break;
-      total += BigInt(read.bytesRead);
-      hash.update(buffer.subarray(0, read.bytesRead));
-    }
-    return { sha256: hash.digest('hex'), sizeBytes: total.toString() };
-  } finally {
-    await handle.close().catch(() => {});
-  }
-}
-
 async function writeExclusive(filePath: string, bytes: Uint8Array | string, mode = 0o600): Promise<void> {
   const handle = await open(filePath, 'wx', mode);
   try {
@@ -1172,16 +1393,6 @@ export interface CheckpointResult {
   checkpointDir: string;
 }
 
-function attachReconciliation(error: unknown, reconciledAttempts: number, newOriginStops: number): void {
-  if (!error || typeof error !== 'object') return;
-  try {
-    (error as { reconciledAttempts?: number }).reconciledAttempts = reconciledAttempts;
-    (error as { newOriginStops?: number }).newOriginStops = newOriginStops;
-  } catch {
-    // ignore frozen error objects
-  }
-}
-
 function makeCheckpointId(startedAt: Date): string {
   const stamp = startedAt.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
   return `${stamp}-${randomBytes(4).toString('hex')}`;
@@ -1263,20 +1474,7 @@ export async function checkpoint(
     });
   }
 
-  const connectionIdentity = await sql<{ database: string; user: string }>`
-    select current_database() as database, session_user as user
-  `.execute(session.db);
-  if (
-    connectionIdentity.rows[0]?.database !== options.connection.database ||
-    connectionIdentity.rows[0]?.user !== options.connection.user
-  ) {
-    throw new RecoveryError('CONNECTION_IDENTITY_MISMATCH', {
-      status: 'refused',
-      exitCode: 4,
-      stage: 'preflight',
-      message: 'writer connection does not match intended connection mapping',
-    });
-  }
+  await assertWriterConnectionIdentity(session, options.connection);
   const serverVersionRow = await sql<{ server_version_num: string; server_version: string }>`
     select current_setting('server_version_num') as server_version_num,
            current_setting('server_version') as server_version
@@ -1301,10 +1499,12 @@ export async function checkpoint(
     });
   }
 
-  const preparation = await prepareCheckpoint(session, ctx);
+  let preparation: ReconciledCheckpointPreparation | null = null;
   let partialDir: string | null = null;
   let promoted = false;
   try {
+    preparation = await prepareCheckpoint(session, ctx);
+    const prep = preparation;
     partialDir = await createPartialDirectory(options.backupParent, checkpointId);
     const dumpPath = path.join(partialDir, 'ledger.dump');
     const snapshotResult = await session.transaction(
@@ -1324,7 +1524,7 @@ export async function checkpoint(
         const identity = await getLedgerIdentity(trx);
         const policySchedule = await readPolicyScheduleProjection(trx, ctx.config);
         const tableRowCounts = await readPublicTableCounts(trx);
-        const inventory = await inspectEvidenceInventory(trx, ctx, preparation.evaluationTime, options.evidenceDir);
+        const inventory = await inspectEvidenceInventory(trx, ctx, prep.evaluationTime, options.evidenceDir);
         const dump = await withTemporaryPgPass(options.connection, (passfilePath) =>
           runPgTool({
             program: options.pgDump.program,
@@ -1368,7 +1568,7 @@ export async function checkpoint(
     await session.assertOwned();
     await chmod(dumpPath, 0o600);
 
-    const dumpInfo = await hashFileWithSize(dumpPath);
+    const dumpInfo = await hashRegularFile(dumpPath);
     if (BigInt(dumpInfo.sizeBytes) <= 0n) {
       throw new RecoveryError('PG_DUMP_EMPTY', {
         status: 'error',
@@ -1390,16 +1590,18 @@ export async function checkpoint(
     const evidenceDir = path.join(partialDir, 'evidence');
     await mkdir(evidenceDir, { mode: 0o700 });
     await chmod(evidenceDir, 0o700);
-    const copiedEntries = await copyEvidenceInventory(
+    const copyEvaluationTime = await ctx.clock.wall();
+    const copyInventory = await recheckEvidenceInventory(
+      session.db,
+      ctx,
       snapshotResult.inventory,
-      options.evidenceDir,
-      evidenceDir,
+      copyEvaluationTime,
     );
-    const finalInventory: EvidenceInventory = {
+    const copiedEntries = await copyEvidenceInventory(copyInventory, options.evidenceDir, evidenceDir);
+    let finalInventory: EvidenceInventory = {
       entries: copiedEntries,
-      counts: snapshotResult.inventory.counts,
+      counts: copyInventory.counts,
     };
-    const evidenceSummary = summarizeEvidenceInventory(finalInventory);
 
     let liveIdentity: Record<string, unknown> | null = null;
     let storeId: string | null = null;
@@ -1436,8 +1638,8 @@ export async function checkpoint(
           message: 'live evidence identity dotfile is not valid JSON',
         });
       }
-      storeId = preparation.storeId;
-      if (parsed.ledgerId !== preparation.identity.ledgerId || parsed.storeId !== storeId) {
+      storeId = prep.storeId;
+      if (parsed.ledgerId !== prep.identity.ledgerId || parsed.storeId !== storeId) {
         throw new RecoveryError('STORE_IDENTITY_MISMATCH', {
           status: 'refused',
           exitCode: 4,
@@ -1454,6 +1656,28 @@ export async function checkpoint(
       };
     }
 
+    const finalEvaluationTime = await ctx.clock.wall();
+    const finalRecheck = await recheckEvidenceInventory(
+      session.db,
+      ctx,
+      finalInventory,
+      finalEvaluationTime,
+    );
+    const backedUpBeforeFinal = new Set(
+      finalInventory.entries.filter((entry) => entry.status === 'backed_up').map((entry) => entry.sha256),
+    );
+    for (const entry of finalRecheck.entries) {
+      if (backedUpBeforeFinal.has(entry.sha256) && entry.status !== 'backed_up') {
+        try {
+          await rm(path.join(evidenceDir, `${entry.sha256}.bin`), { force: true });
+        } catch {
+          throw checkpointIoError('could not remove expired staged evidence file');
+        }
+      }
+    }
+    finalInventory = finalRecheck;
+    const evidenceSummary = summarizeEvidenceInventory(finalInventory);
+
     const finishedAt = new Date();
     const manifest = {
       format: 1,
@@ -1465,8 +1689,8 @@ export async function checkpoint(
       startedAt: startedAt.toISOString(),
       checkpointAt: snapshotResult.checkpointAt.toISOString(),
       finishedAt: finishedAt.toISOString(),
-      evaluatedAt: preparation.evaluationTime.toISOString(),
-      clockMode: preparation.clockMode,
+      evaluatedAt: finalEvaluationTime.toISOString(),
+      clockMode: prep.clockMode,
       server: {
         serverVersion: serverVersionRow.rows[0]?.server_version ?? '',
         serverVersionNum,
@@ -1511,12 +1735,13 @@ export async function checkpoint(
         evidence: evidenceSummary.evidenceState,
       },
       reconciliation: {
-        attempts: preparation.recovered,
-        reconciledAttempts: preparation.reconciledAttempts,
-        newOriginStops: preparation.newOriginStops,
+        attempts: prep.recovered,
+        reconciledAttempts: prep.reconciledAttempts,
+        newOriginStops: prep.newOriginStops,
       },
     };
     await writeJsonExclusive(path.join(partialDir, 'manifest.json'), manifest);
+    await verifyCheckpoint(partialDir);
     await session.assertOwned();
 
     const finalDir = path.join(options.backupParent, checkpointId);
@@ -1550,8 +1775,8 @@ export async function checkpoint(
     const outcome = classifyCheckpointOutcome({
       permittedEvidenceComplete: evidenceSummary.permittedEvidenceComplete,
       evidenceState: evidenceSummary.evidenceState,
-      reconciledAttempts: preparation.reconciledAttempts,
-      newOriginStops: preparation.newOriginStops,
+      reconciledAttempts: prep.reconciledAttempts,
+      newOriginStops: prep.newOriginStops,
     });
     const summary: CheckpointSummary = {
       status: outcome.status,
@@ -1563,8 +1788,8 @@ export async function checkpoint(
       evidence: evidenceSummary.evidenceState,
       permittedEvidenceComplete: evidenceSummary.permittedEvidenceComplete,
       allReferencedBodiesBackedUp: evidenceSummary.allReferencedBodiesBackedUp,
-      reconciledAttempts: preparation.reconciledAttempts,
-      newOriginStops: preparation.newOriginStops,
+      reconciledAttempts: prep.reconciledAttempts,
+      newOriginStops: prep.newOriginStops,
       referencedHashes: finalInventory.entries.length,
       backedUpHashes: statuses.backed_up,
       expiredHashes: statuses.expired,
@@ -1582,18 +1807,24 @@ export async function checkpoint(
       checkpointDir: finalDir,
     };
   } catch (error) {
-    attachReconciliation(error, preparation.reconciledAttempts, preparation.newOriginStops);
+    if (preparation !== null) {
+      attachReconciliation(error, preparation.reconciledAttempts, preparation.newOriginStops);
+    }
     if (error instanceof SessionError) throw error;
     if (error instanceof RecoveryError) throw error;
     if (error instanceof DailyError) throw error;
     const code = (error as NodeJS.ErrnoException | undefined)?.code;
     if (code === 'EACCES' || code === 'EPERM' || code === 'ENOENT') {
-      throw new RecoveryError('CHECKPOINT_IO', {
+      const translated = new RecoveryError('CHECKPOINT_IO', {
         status: 'error',
         exitCode: 1,
         stage: 'checkpoint',
         message: 'checkpoint file operation failed',
       });
+      if (preparation !== null) {
+        attachReconciliation(translated, preparation.reconciledAttempts, preparation.newOriginStops);
+      }
+      throw translated;
     }
     throw error;
   } finally {
@@ -1613,138 +1844,205 @@ export interface VerifiedCheckpoint {
 
 export async function verifyCheckpoint(checkpointDir: string): Promise<VerifiedCheckpoint> {
   const root = path.resolve(checkpointDir);
+  function fail(message: string): never {
+    throw new RecoveryError('CHECKPOINT_VERIFY_FAILED', {
+      status: 'error',
+      exitCode: 1,
+      stage: 'verify',
+      message,
+    });
+  }
+  async function assertRealDirectory(dir: string, message: string): Promise<void> {
+    let info;
+    try {
+      info = await lstat(dir);
+    } catch {
+      fail(message);
+    }
+    if (!info.isDirectory() || info.isSymbolicLink()) fail(message);
+  }
+  await assertRealDirectory(root, 'checkpoint directory missing or not a real directory');
   let manifestInfo;
   try {
     manifestInfo = await lstat(path.join(root, 'manifest.json'));
   } catch {
-    throw new RecoveryError('CHECKPOINT_VERIFY_FAILED', {
-      status: 'error',
-      exitCode: 1,
-      stage: 'verify',
-      message: 'checkpoint manifest missing',
-    });
+    fail('checkpoint manifest missing');
   }
   if (!manifestInfo.isFile() || manifestInfo.isSymbolicLink()) {
-    throw new RecoveryError('CHECKPOINT_VERIFY_FAILED', {
-      status: 'error',
-      exitCode: 1,
-      stage: 'verify',
-      message: 'checkpoint manifest is not a regular file',
-    });
+    fail('checkpoint manifest is not a regular file');
   }
   let manifest: Record<string, any>;
   try {
     manifest = JSON.parse(await readFile(path.join(root, 'manifest.json'), 'utf8')) as Record<string, any>;
   } catch {
-    throw new RecoveryError('CHECKPOINT_VERIFY_FAILED', {
-      status: 'error',
-      exitCode: 1,
-      stage: 'verify',
-      message: 'checkpoint manifest is not valid JSON',
-    });
+    fail('checkpoint manifest is not valid JSON');
   }
   if (
+    !manifest ||
+    typeof manifest !== 'object' ||
     manifest.format !== 1 ||
     (manifest.profile !== 'live' && manifest.profile !== 'simulation') ||
     typeof manifest.checkpointId !== 'string' ||
     typeof manifest.ledgerId !== 'string'
   ) {
-    throw new RecoveryError('CHECKPOINT_VERIFY_FAILED', {
-      status: 'error',
-      exitCode: 1,
-      stage: 'verify',
-      message: 'checkpoint manifest format is invalid',
-    });
+    fail('checkpoint manifest format is invalid');
   }
   const dumpPath = path.join(root, 'ledger.dump');
   let dumpInfo;
   try {
-    dumpInfo = await hashFileWithSize(dumpPath);
+    dumpInfo = await hashRegularFile(dumpPath);
   } catch {
-    throw new RecoveryError('CHECKPOINT_VERIFY_FAILED', {
-      status: 'error',
-      exitCode: 1,
-      stage: 'verify',
-      message: 'checkpoint archive missing or unreadable',
-    });
+    fail('checkpoint archive missing or unreadable');
   }
   if (
     dumpInfo.sizeBytes !== manifest.databaseArchive?.bytes ||
     dumpInfo.sha256 !== manifest.databaseArchive?.sha256 ||
     BigInt(dumpInfo.sizeBytes) <= 0n
   ) {
-    throw new RecoveryError('CHECKPOINT_VERIFY_FAILED', {
-      status: 'error',
-      exitCode: 1,
-      stage: 'verify',
-      message: 'checkpoint archive size or hash differs from manifest',
-    });
+    fail('checkpoint archive size or hash differs from manifest');
   }
   const reviewedFiles: Array<[string, string]> = [
     ['watchlist', 'reviewed/watchlist-v1.json'],
     ['catalog', 'reviewed/catalog/watchlist-v1.json'],
   ];
+  await assertRealDirectory(path.join(root, 'reviewed'), 'checkpoint reviewed directory missing or not a real directory');
+  await assertRealDirectory(
+    path.join(root, 'reviewed', 'catalog'),
+    'checkpoint reviewed directory missing or not a real directory',
+  );
   for (const [key, relative] of reviewedFiles) {
     const expected = manifest.reviewedFiles?.[key];
     let info;
     try {
-      info = await hashFileWithSize(path.join(root, relative));
+      info = await hashRegularFile(path.join(root, relative));
     } catch {
-      throw new RecoveryError('CHECKPOINT_VERIFY_FAILED', {
-        status: 'error',
-        exitCode: 1,
-        stage: 'verify',
-        message: 'reviewed config file missing',
-      });
+      fail('reviewed config file missing');
     }
     if (
       !expected ||
       info.sha256 !== expected.sha256 ||
       info.sizeBytes !== expected.bytes
     ) {
-      throw new RecoveryError('CHECKPOINT_VERIFY_FAILED', {
-        status: 'error',
-        exitCode: 1,
-        stage: 'verify',
-        message: 'reviewed config file differs from manifest',
-      });
+      fail('reviewed config file differs from manifest');
     }
   }
+
   const evidenceDir = path.join(root, 'evidence');
-  const entries: any[] = Array.isArray(manifest.evidence?.entries) ? manifest.evidence.entries : [];
+  await assertRealDirectory(evidenceDir, 'checkpoint evidence directory missing');
+  const evidenceSection = manifest.evidence;
+  if (
+    !evidenceSection ||
+    typeof evidenceSection !== 'object' ||
+    !Array.isArray(evidenceSection.entries)
+  ) {
+    fail('checkpoint evidence section missing or invalid');
+  }
+  const entries: any[] = evidenceSection.entries;
   const allowedEvidenceNames = new Set<string>();
+  const seenHashes = new Set<string>();
+  const statuses = emptyStatuses();
   let verifiedBodyCount = 0;
   let verifiedBodyBytes = 0n;
+  const refKinds = new Set(['capture', 'dispatch']);
+  const refClassifications = new Set([
+    'ordinary',
+    'failed_diagnostic',
+    'retained_capture_link',
+    'diagnostic_fingerprint',
+  ]);
+  const refPermissions = new Set(['permitted', 'expired', 'excluded']);
+  const bodyStatuses = new Set(['backed_up', 'expired', 'excluded', 'missing', 'corrupt']);
+  let captureReferenceCount = 0;
+  let dispatchHashReferenceCount = 0;
+  let diagnosticFingerprints = 0;
+  let requiredRetainedReferences = 0;
+  let distinctRequiredHashes = 0;
+  let expiredReferences = 0;
+  let excludedReferences = 0;
+  let unresolvedAuthorization = 0;
   for (const entry of entries) {
-    if (!entry || typeof entry.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(entry.sha256)) {
-      throw new RecoveryError('CHECKPOINT_VERIFY_FAILED', {
-        status: 'error',
-        exitCode: 1,
-        stage: 'verify',
-        message: 'checkpoint evidence entry invalid',
-      });
+    if (!entry || typeof entry !== 'object') fail('checkpoint evidence entry invalid');
+    if (typeof entry.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(entry.sha256)) {
+      fail('checkpoint evidence entry invalid');
     }
-    if (entry.status !== 'backed_up') continue;
+    if (seenHashes.has(entry.sha256)) fail('checkpoint evidence entry duplicated');
+    seenHashes.add(entry.sha256);
+    if (!bodyStatuses.has(entry.status)) fail('checkpoint evidence entry status invalid');
+    statuses[entry.status as BodyStatus] += 1;
+    if (!Array.isArray(entry.refs) || entry.refs.length === 0) fail('checkpoint evidence references missing');
+    for (const ref of entry.refs) {
+      if (!ref || typeof ref !== 'object') fail('checkpoint evidence reference invalid');
+      if (!refKinds.has(ref.kind)) fail('checkpoint evidence reference invalid');
+      if (typeof ref.id !== 'string' || ref.id.length === 0) fail('checkpoint evidence reference invalid');
+      if (typeof ref.runId !== 'string' || ref.runId.length === 0) fail('checkpoint evidence reference invalid');
+      if (typeof ref.sourceKey !== 'string' || ref.sourceKey.length === 0) fail('checkpoint evidence reference invalid');
+      if (!(ref.policyId === null || typeof ref.policyId === 'string')) fail('checkpoint evidence reference invalid');
+      if (typeof ref.capturedAt !== 'string' || Number.isNaN(Date.parse(ref.capturedAt))) {
+        fail('checkpoint evidence reference invalid');
+      }
+      if (!refClassifications.has(ref.classification)) fail('checkpoint evidence reference invalid');
+      if (!refPermissions.has(ref.permission)) fail('checkpoint evidence reference invalid');
+      if (!(ref.reason === null || typeof ref.reason === 'string')) fail('checkpoint evidence reference invalid');
+      if (ref.permission === 'excluded') {
+        if (ref.permittedUntil !== null) fail('checkpoint evidence reference invalid');
+      } else if (typeof ref.permittedUntil !== 'string' || Number.isNaN(Date.parse(ref.permittedUntil))) {
+        fail('checkpoint evidence reference invalid');
+      }
+      if (ref.kind === 'capture') {
+        captureReferenceCount += 1;
+        if (ref.reason !== null && UNRESOLVED_AUTHORIZATION_REASONS.has(ref.reason)) {
+          unresolvedAuthorization += 1;
+        }
+      } else {
+        dispatchHashReferenceCount += 1;
+      }
+      if (ref.classification === 'diagnostic_fingerprint') diagnosticFingerprints += 1;
+      if (ref.permission === 'permitted') requiredRetainedReferences += 1;
+      else if (ref.permission === 'expired') expiredReferences += 1;
+      else excludedReferences += 1;
+    }
+    if (entry.refs.some((ref: any) => ref.permission === 'permitted')) distinctRequiredHashes += 1;
+    if (typeof entry.sizeBytes !== 'string' && entry.sizeBytes !== null) {
+      fail('checkpoint evidence entry invalid');
+    }
+    if (typeof entry.archivedBytes !== 'string' || !/^\d+$/.test(entry.archivedBytes)) {
+      fail('checkpoint evidence entry invalid');
+    }
+    if (!(entry.verifiedSha256 === null || (typeof entry.verifiedSha256 === 'string' && /^[0-9a-f]{64}$/.test(entry.verifiedSha256)))) {
+      fail('checkpoint evidence entry invalid');
+    }
+    if (!(entry.storageKey === null || typeof entry.storageKey === 'string')) {
+      fail('checkpoint evidence entry invalid');
+    }
+    if (!(entry.blobRetainUntil === null || (typeof entry.blobRetainUntil === 'string' && !Number.isNaN(Date.parse(entry.blobRetainUntil))))) {
+      fail('checkpoint evidence entry invalid');
+    }
+    if (entry.status !== 'backed_up') {
+      if (entry.archivedBytes !== '0' || entry.verifiedSha256 !== null || typeof entry.reason !== 'string') {
+        fail('checkpoint evidence entry is inconsistent with its status');
+      }
+      continue;
+    }
+    if (
+      entry.reason !== null ||
+      typeof entry.sizeBytes !== 'string' ||
+      !/^\d+$/.test(entry.sizeBytes) ||
+      entry.archivedBytes !== entry.sizeBytes ||
+      entry.verifiedSha256 !== entry.sha256 ||
+      entry.storageKey !== `${entry.sha256}.bin`
+    ) {
+      fail('checkpoint evidence entry is inconsistent with its status');
+    }
     const name = `${entry.sha256}.bin`;
     allowedEvidenceNames.add(name);
     let info;
     try {
-      info = await hashFileWithSize(path.join(evidenceDir, name));
+      info = await hashRegularFile(path.join(evidenceDir, name));
     } catch {
-      throw new RecoveryError('CHECKPOINT_VERIFY_FAILED', {
-        status: 'error',
-        exitCode: 1,
-        stage: 'verify',
-        message: 'checkpoint evidence body missing or unreadable',
-      });
+      fail('checkpoint evidence body missing or unreadable');
     }
-    if (info.sha256 !== entry.sha256 || info.sizeBytes !== entry.sizeBytes || entry.verifiedSha256 !== entry.sha256) {
-      throw new RecoveryError('CHECKPOINT_VERIFY_FAILED', {
-        status: 'error',
-        exitCode: 1,
-        stage: 'verify',
-        message: 'checkpoint evidence body differs from manifest',
-      });
+    if (info.sha256 !== entry.sha256 || info.sizeBytes !== entry.sizeBytes) {
+      fail('checkpoint evidence body differs from manifest');
     }
     verifiedBodyCount += 1;
     verifiedBodyBytes += BigInt(info.sizeBytes);
@@ -1754,14 +2052,9 @@ export async function verifyCheckpoint(checkpointDir: string): Promise<VerifiedC
     const dotPath = path.join(evidenceDir, EVIDENCE_MANIFEST_NAME);
     let dotInfo;
     try {
-      dotInfo = await hashFileWithSize(dotPath);
+      dotInfo = await hashRegularFile(dotPath);
     } catch {
-      throw new RecoveryError('CHECKPOINT_VERIFY_FAILED', {
-        status: 'error',
-        exitCode: 1,
-        stage: 'verify',
-        message: 'checkpoint live identity dotfile missing',
-      });
+      fail('checkpoint live identity dotfile missing');
     }
     if (
       !live ||
@@ -1769,40 +2062,91 @@ export async function verifyCheckpoint(checkpointDir: string): Promise<VerifiedC
       dotInfo.sizeBytes !== live.bytes ||
       live.storeId !== manifest.storeId
     ) {
-      throw new RecoveryError('CHECKPOINT_VERIFY_FAILED', {
-        status: 'error',
-        exitCode: 1,
-        stage: 'verify',
-        message: 'checkpoint live identity dotfile differs from manifest',
-      });
+      fail('checkpoint live identity dotfile differs from manifest');
     }
     allowedEvidenceNames.add(EVIDENCE_MANIFEST_NAME);
   } else if (await lstat(path.join(evidenceDir, EVIDENCE_MANIFEST_NAME)).then(() => true).catch(() => false)) {
-    throw new RecoveryError('CHECKPOINT_VERIFY_FAILED', {
-      status: 'error',
-      exitCode: 1,
-      stage: 'verify',
-      message: 'simulation checkpoint unexpectedly contains a live identity dotfile',
-    });
+    fail('simulation checkpoint unexpectedly contains a live identity dotfile');
   }
   let actualNames: string[];
   try {
     actualNames = await readdir(evidenceDir);
   } catch {
-    throw new RecoveryError('CHECKPOINT_VERIFY_FAILED', {
-      status: 'error',
-      exitCode: 1,
-      stage: 'verify',
-      message: 'checkpoint evidence directory missing',
-    });
+    fail('checkpoint evidence directory missing');
   }
-  if (actualNames.some((name) => !allowedEvidenceNames.has(name))) {
-    throw new RecoveryError('CHECKPOINT_VERIFY_FAILED', {
-      status: 'error',
-      exitCode: 1,
-      stage: 'verify',
-      message: 'checkpoint contains unexpected evidence files',
-    });
+  if (
+    actualNames.some((name) => !allowedEvidenceNames.has(name)) ||
+    [...allowedEvidenceNames].some((name) => !actualNames.includes(name))
+  ) {
+    fail('checkpoint contains unexpected evidence files');
+  }
+
+  const counts = evidenceSection.counts;
+  if (!counts || typeof counts !== 'object') fail('checkpoint evidence counts missing');
+  const countFields: Array<keyof EvidenceInventoryCounts> = [
+    'rawHashCaptureCount',
+    'captureReferenceCount',
+    'dispatchHashReferenceCount',
+    'bodylessCaptureCount',
+    'bodylessOutcomeCount',
+    'diagnosticFingerprints',
+    'requiredRetainedReferences',
+    'distinctRequiredHashes',
+    'expiredReferences',
+    'excludedReferences',
+    'unresolvedAuthorization',
+    'unreferencedBlobCount',
+    'unreferencedPhysicalFileCount',
+  ];
+  for (const field of countFields) {
+    const value = counts[field];
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+      fail('checkpoint evidence counts invalid');
+    }
+  }
+  if (
+    counts.captureReferenceCount !== captureReferenceCount ||
+    counts.rawHashCaptureCount !== captureReferenceCount ||
+    counts.dispatchHashReferenceCount !== dispatchHashReferenceCount ||
+    counts.diagnosticFingerprints !== diagnosticFingerprints ||
+    counts.requiredRetainedReferences !== requiredRetainedReferences ||
+    counts.distinctRequiredHashes !== distinctRequiredHashes ||
+    counts.expiredReferences !== expiredReferences ||
+    counts.excludedReferences !== excludedReferences ||
+    counts.unresolvedAuthorization !== unresolvedAuthorization
+  ) {
+    fail('checkpoint evidence counts differ from entries');
+  }
+  const manifestStatuses = evidenceSection.statuses;
+  if (
+    !manifestStatuses ||
+    typeof manifestStatuses !== 'object' ||
+    Object.keys(manifestStatuses).length !== 5 ||
+    (['backed_up', 'expired', 'excluded', 'missing', 'corrupt'] as BodyStatus[]).some(
+      (status) => manifestStatuses[status] !== statuses[status],
+    )
+  ) {
+    fail('checkpoint evidence summary differs from entries');
+  }
+  const permittedEvidenceComplete =
+    statuses.missing === 0 &&
+    statuses.corrupt === 0 &&
+    unresolvedAuthorization === 0;
+  const referencedEntries = entries.filter((entry) =>
+    entry.refs.some((ref: any) => ref.classification !== 'diagnostic_fingerprint'),
+  );
+  const allReferencedBodiesBackedUp = referencedEntries.every((entry) => entry.status === 'backed_up');
+  const policyLimited =
+    statuses.expired > 0 ||
+    statuses.excluded > 0 ||
+    entries.some((entry) => entry.refs.some((ref: any) => ref.permission !== 'permitted'));
+  const evidenceState = !permittedEvidenceComplete ? 'partial' : policyLimited ? 'policy_limited' : 'complete';
+  if (
+    evidenceSection.permittedEvidenceComplete !== permittedEvidenceComplete ||
+    evidenceSection.allReferencedBodiesBackedUp !== allReferencedBodiesBackedUp ||
+    evidenceSection.evidence !== evidenceState
+  ) {
+    fail('checkpoint evidence summary differs from entries');
   }
   return {
     manifest,
@@ -1813,12 +2157,16 @@ export async function verifyCheckpoint(checkpointDir: string): Promise<VerifiedC
   };
 }
 
+function pathContains(parent: string, child: string): boolean {
+  const relative = path.relative(parent, child);
+  return (
+    relative === '' ||
+    (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+  );
+}
+
 export function pathsOverlap(left: string, right: string): boolean {
-  const relativeLeft = path.relative(left, right);
-  const relativeRight = path.relative(right, left);
-  const leftContainsRight = relativeLeft === '' || (!relativeLeft.startsWith('..') && !path.isAbsolute(relativeLeft));
-  const rightContainsLeft = relativeRight === '' || (!relativeRight.startsWith('..') && !path.isAbsolute(relativeRight));
-  return leftContainsRight || rightContainsLeft;
+  return pathContains(left, right) || pathContains(right, left);
 }
 
 export function assertPathOutsideRepository(root: string, repoRoot: string, code = 'PATH_IN_REPOSITORY'): string {
@@ -1948,8 +2296,7 @@ export function assertRestoreTargetsDistinct(input: {
   if (
     input.source.host === input.target.host &&
     input.source.port === input.target.port &&
-    input.source.database === input.target.database &&
-    input.source.user === input.target.user
+    input.source.database === input.target.database
   ) {
     throw new RecoveryError('TARGET_EQUALS_SOURCE', {
       status: 'refused',
@@ -1985,6 +2332,9 @@ export interface RestoredCheckpoint {
   bodyCount: number;
   bodyBytes: string;
   dotfileRestored: boolean;
+  withheldBodies: string[];
+  missingBodyCount: number;
+  corruptBodyCount: number;
 }
 
 export async function assertFreshRestoreTarget(connection: ParsedPostgresConnection): Promise<void> {
@@ -2147,9 +2497,11 @@ export async function restoreCheckpointIntoFreshTarget(input: {
   targetConnection: ParsedPostgresConnection;
   targetEvidenceDir: string;
   pgRestore: { program: string; version?: string };
+  evaluationTime?: Date;
 }): Promise<RestoredCheckpoint> {
   const verified = await verifyCheckpoint(input.checkpointDir);
   await assertFreshRestoreTarget(input.targetConnection);
+  await prepareRestoreEvidenceDirectory(input.targetEvidenceDir);
   const databaseName = safeDatabaseIdentifier(input.targetConnection.database);
   const dumpPath = path.join(verified.checkpointDir, 'ledger.dump');
   await withTemporaryPgPass(input.targetConnection, async (passfilePath) => {
@@ -2171,8 +2523,19 @@ export async function restoreCheckpointIntoFreshTarget(input: {
     });
   });
 
-  await prepareRestoreEvidenceDirectory(input.targetEvidenceDir);
   const manifest = verified.manifest;
+  const evaluationTime =
+    input.evaluationTime ??
+    (manifest.profile === 'simulation' && typeof manifest.evaluatedAt === 'string'
+      ? new Date(manifest.evaluatedAt)
+      : new Date());
+  if (Number.isNaN(evaluationTime.getTime())) {
+    throw new RecoveryError('RESTORE_EVIDENCE_FAILED', {
+      status: 'error',
+      exitCode: 1,
+      stage: 'restore-evidence',
+    });
+  }
   let dotfileRestored = false;
   if (manifest.profile === 'live') {
     const sourceDot = path.join(verified.checkpointDir, 'evidence', EVIDENCE_MANIFEST_NAME);
@@ -2182,8 +2545,21 @@ export async function restoreCheckpointIntoFreshTarget(input: {
   }
   let bodyCount = 0;
   let bodyBytes = 0n;
+  const withheldBodies: string[] = [];
+  let missingBodyCount = 0;
+  let corruptBodyCount = 0;
   for (const entry of manifest.evidence?.entries ?? []) {
-    if (!entry || entry.status !== 'backed_up') continue;
+    if (!entry || typeof entry !== 'object') continue;
+    if (entry.status === 'missing') missingBodyCount += 1;
+    if (entry.status === 'corrupt') corruptBodyCount += 1;
+    if (entry.status !== 'backed_up') continue;
+    const permittedNow =
+      Array.isArray(entry.refs) &&
+      entryHasPermittedReferenceAt(entry.refs as EvidenceReference[], evaluationTime);
+    if (!permittedNow) {
+      withheldBodies.push(entry.sha256);
+      continue;
+    }
     const sourcePath = path.join(verified.checkpointDir, 'evidence', `${entry.sha256}.bin`);
     const destPath = path.join(input.targetEvidenceDir, `${entry.sha256}.bin`);
     const sourceInfo = await lstat(sourcePath);
@@ -2217,10 +2593,34 @@ export async function restoreCheckpointIntoFreshTarget(input: {
         if (read.bytesRead === 0) break;
         total += BigInt(read.bytesRead);
         hash.update(buffer.subarray(0, read.bytesRead));
-        await destHandle.write(buffer, 0, read.bytesRead);
+        try {
+          await writeBufferCompletely(destHandle, buffer, read.bytesRead);
+        } catch {
+          throw new RecoveryError('RESTORE_EVIDENCE_FAILED', {
+            status: 'error',
+            exitCode: 1,
+            stage: 'restore-evidence',
+          });
+        }
       }
-      await destHandle.sync();
-      await destHandle.close();
+      try {
+        await destHandle.sync();
+      } catch {
+        throw new RecoveryError('RESTORE_EVIDENCE_FAILED', {
+          status: 'error',
+          exitCode: 1,
+          stage: 'restore-evidence',
+        });
+      }
+      try {
+        await destHandle.close();
+      } catch {
+        throw new RecoveryError('RESTORE_EVIDENCE_FAILED', {
+          status: 'error',
+          exitCode: 1,
+          stage: 'restore-evidence',
+        });
+      }
       destHandle = undefined;
       if (total.toString() !== entry.sizeBytes || hash.digest('hex') !== entry.sha256) {
         await rm(destPath, { force: true }).catch(() => {});
@@ -2231,7 +2631,17 @@ export async function restoreCheckpointIntoFreshTarget(input: {
         });
       }
       await chmod(destPath, 0o600);
-      const copiedInfo = await hashFileWithSize(destPath);
+      let copiedInfo;
+      try {
+        copiedInfo = await hashRegularFile(destPath);
+      } catch {
+        await rm(destPath, { force: true }).catch(() => {});
+        throw new RecoveryError('RESTORE_EVIDENCE_FAILED', {
+          status: 'error',
+          exitCode: 1,
+          stage: 'restore-evidence',
+        });
+      }
       if (copiedInfo.sizeBytes !== entry.sizeBytes || copiedInfo.sha256 !== entry.sha256) {
         await rm(destPath, { force: true }).catch(() => {});
         throw new RecoveryError('RESTORE_EVIDENCE_FAILED', {
@@ -2252,6 +2662,9 @@ export async function restoreCheckpointIntoFreshTarget(input: {
     bodyCount,
     bodyBytes: bodyBytes.toString(),
     dotfileRestored,
+    withheldBodies,
+    missingBodyCount,
+    corruptBodyCount,
   };
 }
 

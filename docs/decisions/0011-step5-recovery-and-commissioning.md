@@ -37,30 +37,48 @@ model.
   `pg_dump --format=custom --no-owner --no-privileges --no-password --lock-wait-timeout=10s
   --snapshot=... --file=...`; the exporter transaction stays open until the dump finishes. An
   independent disable commits outside the writer lock and is consistently absent from both cut
-  representations. No table lock blocks the kill switch. A failed dump/session never promotes the
-  `.partial-*` directory; reconciliation commits independently and is reported if a later stage
-  fails.
+  representations. No table lock blocks the kill switch. Staged bodies use a complete-write
+  primitive with short-write/zero-progress refusal and propagated destination close errors;
+  destination I/O is classified as checkpoint I/O rather than source-evidence failure, and the
+  completed `.partial-*` directory is validated by `verifyCheckpoint` before the final ownership
+  check and rename. A failed dump/session never promotes the directory; committed reconciliation
+  counts/new origin stops are captured immediately and preserved across later preparation,
+  checkpoint-I/O and CLI error branches (unknown reconciliation never fabricates zero).
 - **Connection/credential safety:** a deliberately narrow URL parser accepts one direct
   PostgreSQL target with explicit host/user/password/database, port/default 5432 and explicit
-  `sslmode=disable` (loopback only) or `sslmode=verify-full` (remote; root cert supported via
-  `sslrootcert`, passed as `PGSSLROOTCERT` to libpq). Pooler hosts, duplicate/unknown options,
-  host/port/database/user overrides, `require`/`verify-ca` shortcuts and ambient connection
-  overrides are refused. Child libpq environment is built from a whitelist, never spreads
-  `process.env`, never receives a URI/password argument, and uses a `0600` transient `PGPASSFILE` in
-  a fresh `0700` temp directory removed in `finally`; fields escape `\`/`:` and reject raw CR/LF/NUL
-  and wildcard match fields. Remote TLS requires genuine server identity verification for both Node
-  and libpq; loopback disposable targets may disable TLS. The writer connection is normalized with
-  explicit SSL settings and checked with `current_database()`/`session_user` against the parsed
-  mapping.
+  `sslmode=disable` (loopback only) or `sslmode=verify-full` (remote; an explicit absolute
+  `sslrootcert` is required and passed to both Node and `PGSSLROOTCERT` for libpq; missing remote
+  root is refused as `TLS_ROOT_CERT_REQUIRED`, never downgraded). Child libpq environment sets
+  `PGGSSENCMODE=disable` under `verify-full` so GSS encryption cannot replace verified TLS. Pooler
+  hosts, duplicate/unknown options, host/port/database/user overrides, `require`/`verify-ca`
+  shortcuts and ambient connection overrides are refused. Child libpq environment is built from a
+  whitelist, never spreads `process.env`, never receives a URI/password argument, and uses a `0600`
+  transient `PGPASSFILE` in a fresh canonical `0700` temp directory verified outside the repository;
+  cleanup failure is surfaced sanitized without secrets/paths or masking the body error. Fields
+  escape `\`/`:` and reject raw CR/LF/NUL and wildcard match fields. Remote TLS requires genuine
+  server identity verification for both Node and libpq; loopback disposable targets may disable TLS.
+  The writer connection is normalized with explicit SSL settings and checked with the shared
+  `current_database()`/`session_user` helper against the parsed mapping.
 - **Evidence inventory and retention:** inventory starts from logical references (`capture`
-  non-null `body_hash`, including prior-capture resolution, and every non-null
-  `dispatch_event.body_hash`), joins blob metadata, then groups distinct physical hashes. Dispatch
-  fingerprints that were never captured are explicit `diagnostic_fingerprint` exclusions, not
-  missing required bodies; captured dispatch rows link to the capture without extending its grant.
-  Failed runs that never produced an interpretation contribute failed-only diagnostic bodies with a
-  **7-day** ceiling; ordinary bodies have a **30-day** ceiling; an earlier `blob.retain_until` is a
-  ceiling, never a grant. Permission requires matching reviewed source/policy; mixed-reference
-  hashes copy once while preserving expired reference-level states. **Enforcement limitation:** the
+  non-null `body_hash` and every non-null `dispatch_event.body_hash`), joins blob metadata, then
+  groups distinct physical hashes. The daily ingestion schema trigger requires `body_hash` and
+  rejects `prior_capture_id` for `live_http`/`simulation` captures and all insertion paths write
+  null, so linked prior-capture chains are not a supported acquisition contract; the inventory no
+  longer generalizes recursive resolving and treats genuinely null-body captures as bodyless.
+  Dispatch fingerprints that were never captured are explicit `diagnostic_fingerprint` exclusions,
+  not missing required bodies; captured dispatch rows link to the capture without extending its
+  grant. Failed runs that never produced an interpretation contribute failed-only diagnostic bodies
+  with a **7-day** ceiling; ordinary bodies have a **30-day** ceiling; an earlier `blob.retain_until`
+  is a ceiling, never a grant. Permission requires matching reviewed source/policy; mixed-reference
+  hashes copy once while preserving expired reference-level states. Live checkpoint copy and
+  finalization recheck current deadlines/earlier `retain_until`/policy restrictions and drop a body
+  that is no longer permitted; live restore gates body copying at restoration time (simulation keeps
+  its explicit scenario clock) and reports withheld bodies distinctly from recorded missing/corrupt
+  entries. Aggregate summary fields are literal: `permittedEvidenceComplete` drives exit decisions,
+  `allReferencedBodiesBackedUp` excludes diagnostic-only references, and reference-level
+  restrictions surface as `policy_limited` even on a shared physically backed-up hash. Orphan scan
+  failure propagates as a classified inventory I/O failure instead of a measured zero. **Enforcement
+  limitation:** the
   existing evidence reader/replay service does not consult the checkpoint manifest or retention
   metadata at runtime; the manifest reports per-reference permissions honestly, and an operator must
   not invoke replay for an expired/withdrawn reference merely because identical bytes were archived
@@ -81,8 +99,12 @@ model.
   when available, sorted `schema_migrations`, archive bytes/SHA-256, reviewed file hashes, checked-in
   config digests/pins/boundary digests/adapter builds/rules/catalog/safety policy, policy/schedule
   projection from the snapshot, public table row counts at the cut, reconciliation summaries/counts
-  and evidence inventory. No signing/key-management scheme was added; same-directory SHA-256
-  detects accidental loss/mismatch, not a malicious party who can replace both.
+  and evidence inventory. Format-1 verification requires the evidence section/array, unique hashes,
+  supported statuses, status-consistent size/hash/ref fields, recomputed counts/statuses/summary,
+  regular non-symlink archive/reviewed/body/dotfile files and real expected internal directories,
+  while accepting honestly declared partial/policy-limited checkpoints. No signing/key-management
+  scheme was added; same-directory SHA-256 detects accidental loss/mismatch, not a malicious party
+  who can replace both.
 - **Audit payload retention inspection:** actual `stage.payload` uses normalized
   `safeCandidateProjection` (candidate attrs/locator/price etc.), `run.manifest` holds reviewed
   request/policy metadata, `quality_report` holds normalized issues/comparisons/digests, and
@@ -106,8 +128,13 @@ model.
   actual identity-sequence state/safety; then verifies `migrateToLatest` is a no-op. With the
   archive evidence subdirectory hidden and only the restored root configured, missing/corrupt body
   negative cases must refuse without changing publication/acquisition facts before a valid restored
-  replay, an ordinary new D4 slot append (new physical file/hash), preserved history and a no-work
-  same-slot rerun. A separate live leg provisions a genuine live ledger with `evidence_init`,
+  replay (database-verified expected D3 capture links, predecessor supersession and sole active slot
+  publication), an ordinary new D4 slot append (exact one result and one active publication per
+  expected source, new physical file/hash), preserved frozen-time historical closed-slot accounting
+  and a no-work same-slot rerun (both expected sources `already_published`, zero acquisition calls,
+  entire append-count object unchanged). Restore destination preflight happens before `pg_restore`;
+  target distinctness ignores username; terminal cleanup finishes before emitting the result with
+  sanitized cleanup warnings. A separate live leg provisions a genuine live ledger with `evidence_init`,
   invokes the real `scripts/backup.ts` child through an isolated embedded URL/private roots, restores
   into another fresh target/root, verifies matching `ledgerId`/`storeId`/`evidence_init` via
   `verifyLiveEvidenceRoot`, and requires wrong/missing dotfile refusal; it proves live binding round
@@ -126,8 +153,10 @@ model.
   (`ECONNREFUSED`, `ECONNRESET`, `ETIMEDOUT`, `EAI_AGAIN`, `ENETUNREACH`, `EHOSTUNREACH`,
   `SQLSTATE 57P03`, and pg's exact connect-timeout `timeout expired`). Authentication, TLS,
   malformed config, `ENOTFOUND`, pooler refusal, BUSY and source errors never retry; a failed client
-  is discarded. Startup lock/clock/identity queries run with a 10 s `statement_timeout`, reset to 0
-  before command bodies so maintenance dumps/acquires keep their own lifetimes. The retry boundary
+  is discarded. No startup-packet `statement_timeout` override is sent; the session captures the
+  operator's effective timeout, applies the tighter of that finite baseline and the 10 s startup
+  bound only during startup lock/clock/identity checks, then restores the captured baseline before
+  command bodies. The retry boundary
   ends when connect succeeds; session loss after admission is never retried and no second store
   request is made. Existing daily mixed-result logic was factored into pure
   `attemptNeedsAttention`/`collectExitCode` (0 ordinary/no-work, 2 attention including partial,
@@ -166,8 +195,12 @@ test, migration, manifest check or version probe is not promoted to restore evid
 ## Actual observed gates on the implementation working tree
 
 - `npm run typecheck` — passed (exit 0).
-- `npm test` — passed **58/58**, 0 failed, including the prior 46-test baseline plus 4
-  operational migration CLI tests and 8 recovery/operations tests. No ordinary test depends on
+- `npm test` — passed **58/58** at the original implementation gate, 0 failed, including the
+  prior 46-test baseline plus the original head-5 migration CLI/recovery tests. After the review
+  repair batch on working tree base `3ab9fda`, the suite passed **66/66** (targeted regressions for destination
+  short/zero writes, verifier contract/symlink, retention deadline/recheck/summary, path and
+  canonical temp containment, reconciliation failure propagation, writer timeout baseline,
+  replay/D4/slot accounting helpers and sanitized pgpass cleanup). No ordinary test depends on
   installed backup clients, external stores or Neon; embedded/loopback/temp roots only.
 - `npm run watchlist` — passed against disposable embedded PostgreSQL; applied all three migrations;
   `saved-source-example` frozen at `2026-12-18T22:30:00.000Z`; exact lanes confirmed: RTX 3060 12GB

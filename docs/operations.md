@@ -56,12 +56,17 @@ GPU_LEDGER_BACKUP_DIR='/ABSOLUTE/PRIVATE/gpu-ledger/backups'
 
 Backup/recovery connection rules: a single direct host/user/database, explicit port or default
 5432, explicit non-empty password, and explicit `sslmode`. Remote hosts require
-`sslmode=verify-full` with a trusted root supplied to both the Node `pg` driver (`sslrootcert`) and
-libpq (`PGSSLROOTCERT`). Loopback disposable rehearsal targets may use `sslmode=disable`. Duplicate
-query options, alternative connection overrides, pooler hosts, `require`/`verify-ca` shortcuts and
-certificate-verification bypasses are refused. The backup command builds its child libpq
-environment explicitly and uses a temporary `0600` `PGPASSFILE` in a fresh `0700` directory; it
-never passes a URI or password as a child argument.
+`sslmode=verify-full` with an explicit absolute trusted root URL parameter (`sslrootcert`) shared by
+the Node `pg` driver and libpq (`PGSSLROOTCERT`); a remote `verify-full` URL without `sslrootcert`
+is refused (`TLS_ROOT_CERT_REQUIRED`) rather than relying on two different default trust stores. The
+child libpq environment also sets `PGGSSENCMODE=disable` under `verify-full` so GSS encryption cannot
+replace the verified TLS transport. Loopback disposable rehearsal targets may use
+`sslmode=disable`. Duplicate query options, alternative connection overrides, pooler hosts,
+`require`/`verify-ca` shortcuts and certificate-verification bypasses are refused. The backup command
+builds its child libpq environment explicitly and uses a temporary `0600` `PGPASSFILE` in a fresh
+`0700` directory canonically verified outside the repository; it never passes a URI or password as a
+child argument, and any credential-directory cleanup failure is surfaced as a sanitized warning or
+error without the secret or path.
 
 ## Operator command card
 
@@ -210,16 +215,20 @@ logs; coverage reports the calendar absence independently.
   action. A skipped/failed checkpoint is an explicit incident.
 - A checkpoint is the selected database snapshot **plus** reviewed config/versions/schedule/policy,
   live evidence binding (dotfile + storeId) and every permitted referenced body with truthful
-  availability. Same-disk copies help logical recovery only; they are not hardware-loss protection.
-  Prefer independent existing private media for DB export, evidence and dotfile; do not assume a
-  second disk exists.
+  availability. Live copy/finalization rechecks current permission deadlines/restrictions before a
+  body is retained, and the completed `.partial-*` directory is verified by the same format-1
+  verifier before the final ownership check and rename. Same-disk copies help logical recovery
+  only; they are not hardware-loss protection. Prefer independent existing private media for DB
+  export, evidence and dotfile; do not assume a second disk exists.
 - Initial retention ceilings: ordinary raw evidence **30 × 24 h** after original capture/fetch;
   failed-only diagnostic raw bodies **7 × 24 h** (shorter applicable policy wins). An earlier
   `blob.retain_until` is an additional ceiling, never a permission grant. `retain_until` is nullable
   metadata only; there is no automated expiry/pruning engine and no `evidence_expired` DB status.
-  Manifest per-reference permissions are not enforced by the current runtime replay/read path: do
-  not invoke replay for an expired/withdrawn reference merely because identical bytes remain for a
-  newer permitted reference; repair that evidence boundary before commissioning if policy requires
+  Live restore/checkpoint copying re-evaluates reference permission at the operation/finalization
+  time and reports currently unpermitted restore bodies separately as withheld; manifest
+  per-reference permissions are still not enforced by the runtime replay/read path: do not invoke
+  replay for an expired/withdrawn reference merely because identical bytes remain for a newer
+  permitted reference; repair that evidence boundary before commissioning if policy requires
   runtime enforcement. Review deadlines at least daily during commissioning and remove/retire copies **before** their
   applicable upper bound, allowing for host sleep/maintenance opportunity; a once-per-day review
   does not grant an extra 24 h. If the machine cannot meet the deadline, shorten the operational

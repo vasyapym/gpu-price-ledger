@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import pg from 'pg';
@@ -15,6 +15,7 @@ import { attemptNeedsAttention, collectExitCode } from '../src/domain/daily-coll
 import { buildManifest } from '../src/domain/reviewed-config.ts';
 import {
   connectWriterClient,
+  effectiveStartupStatementTimeoutMs,
   isTransientConnectFailure,
   runWithWriterSession,
   SessionError,
@@ -23,15 +24,23 @@ import {
 import { createFixtureDatabase } from '../scripts/lib/embedded-db.ts';
 import {
   assertBackupRoots,
+  assertFreshRestoreTarget,
   assertIdentitySequenceSafety,
+  assertPathOutsideRepository,
   assertPrivateExistingDirectory,
   assertRestoreTargetsDistinct,
+  checkpoint,
   classifyCheckpointOutcome,
   copyEvidenceInventory,
+  entryHasPermittedReferenceAt,
   inspectEvidenceInventory,
+  pathsOverlap,
   prepareCheckpoint,
+  recheckEvidenceInventory,
+  restoreCheckpointIntoFreshTarget,
   summarizeEvidenceInventory,
   verifyCheckpoint,
+  writeBufferCompletely,
   type IdentitySequenceRow,
 } from '../scripts/lib/logical-backup.ts';
 import {
@@ -50,9 +59,14 @@ import {
   copyEvidenceRoot,
   createRecoveryScenario,
   createSimulationServices,
+  historicalClosedSlotAccounting,
+  matchesExpectedSourceSet,
+  readReplayVerification,
   RECOVERY_DATES,
   RECOVERY_EVALUATED_AT,
   RECOVERY_INTERVAL,
+  sameAppendCounts,
+  slotAccountingProjection,
 } from './helpers/recovery.ts';
 import { createSimulationScenario } from './helpers/scenario.ts';
 import { fixturePageBytes } from './helpers/scenario.ts';
@@ -136,6 +150,95 @@ async function insertStaleRunningAttempt(
     )
   `.execute(db);
   return { runId, origin: request.origin };
+}
+
+async function writeSyntheticCheckpoint(
+  rootDir: string,
+  mutate?: (manifest: Record<string, any>) => void,
+): Promise<{
+  dir: string;
+  manifest: Record<string, any>;
+  bodyHash: string;
+  bodyPath: string;
+}> {
+  const dump = Buffer.from('custom-archive-placeholder');
+  const watchlist = Buffer.from('{\"watchlist\":true}\n');
+  const catalog = Buffer.from('{\"catalog\":true}\n');
+  const body = Buffer.from('body bytes');
+  const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+  const bodyHash = sha(body);
+  await mkdir(path.join(rootDir, 'reviewed', 'catalog'), { recursive: true, mode: 0o700 });
+  await mkdir(path.join(rootDir, 'evidence'), { recursive: true, mode: 0o700 });
+  await writeFile(path.join(rootDir, 'ledger.dump'), dump);
+  await writeFile(path.join(rootDir, 'reviewed', 'watchlist-v1.json'), watchlist);
+  await writeFile(path.join(rootDir, 'reviewed', 'catalog', 'watchlist-v1.json'), catalog);
+  const bodyPath = path.join(rootDir, 'evidence', `${bodyHash}.bin`);
+  await writeFile(bodyPath, body);
+  const manifest: Record<string, any> = {
+    format: 1,
+    checkpointId: '20261219T000000Z-test',
+    profile: 'simulation',
+    ledgerId: 'ledger',
+    schemaContract: 1,
+    storeId: null,
+    evaluatedAt: '2031-03-08T00:00:00.000Z',
+    databaseArchive: { path: 'ledger.dump', bytes: String(dump.length), sha256: sha(dump) },
+    reviewedFiles: {
+      watchlist: { path: 'reviewed/watchlist-v1.json', bytes: String(watchlist.length), sha256: sha(watchlist) },
+      catalog: { path: 'reviewed/catalog/watchlist-v1.json', bytes: String(catalog.length), sha256: sha(catalog) },
+    },
+    liveIdentity: null,
+    evidence: {
+      entries: [
+        {
+          sha256: bodyHash,
+          storageKey: `${bodyHash}.bin`,
+          sizeBytes: String(body.length),
+          blobRetainUntil: null,
+          refs: [
+            {
+              kind: 'capture',
+              id: '1',
+              runId: '1',
+              sourceKey: 'regard',
+              policyId: null,
+              capturedAt: '2031-03-01T00:00:00.000Z',
+              classification: 'ordinary',
+              permission: 'permitted',
+              permittedUntil: '2031-03-31T00:00:00.000Z',
+              reason: null,
+            },
+          ],
+          status: 'backed_up',
+          archivedBytes: String(body.length),
+          verifiedSha256: bodyHash,
+          reason: null,
+        },
+      ],
+      counts: {
+        rawHashCaptureCount: 1,
+        captureReferenceCount: 1,
+        dispatchHashReferenceCount: 0,
+        bodylessCaptureCount: 0,
+        bodylessOutcomeCount: 0,
+        diagnosticFingerprints: 0,
+        requiredRetainedReferences: 1,
+        distinctRequiredHashes: 1,
+        expiredReferences: 0,
+        excludedReferences: 0,
+        unresolvedAuthorization: 0,
+        unreferencedBlobCount: 0,
+        unreferencedPhysicalFileCount: 0,
+      },
+      statuses: { backed_up: 1, expired: 0, excluded: 0, missing: 0, corrupt: 0 },
+      permittedEvidenceComplete: true,
+      allReferencedBodiesBackedUp: true,
+      evidence: 'complete',
+    },
+  };
+  mutate?.(manifest);
+  await writeFile(path.join(rootDir, 'manifest.json'), `${JSON.stringify(manifest)}\n`);
+  return { dir: rootDir, manifest, bodyHash, bodyPath };
 }
 
 test('checkpoint preparation reconciles stale attempts once, reports new origin stops, and BUSY changes nothing', async () => {
@@ -347,6 +450,7 @@ test('pg-tools: connection parsing, pgpass escaping/cleanup, TLS refusal, env wh
     assert.equal(env['PGPASSFILE'], passPath);
     assert.equal(env['PGSSLMODE'], 'verify-full');
     assert.equal(env['PGSSLROOTCERT'], '/etc/ssl/ca.pem');
+    assert.equal(env['PGGSSENCMODE'], 'disable');
     assert.equal(env['PGCONNECT_TIMEOUT'], '10');
     assert.equal(Object.hasOwn(env, 'PGSERVICE'), false);
     assert.equal(Object.hasOwn(env, 'PGHOSTADDR'), false);
@@ -607,6 +711,7 @@ test('evidence inventory and copy honor mixed expiry, exact deadlines, retain_un
     assert.equal(broken.counts.unreferencedBlobCount >= 1, true);
     const brokenSummary = summarizeEvidenceInventory(broken);
     assert.equal(brokenSummary.permittedEvidenceComplete, false);
+    assert.equal(brokenSummary.allReferencedBodiesBackedUp, false);
     assert.equal(brokenSummary.evidenceState, 'partial');
     const brokenOutcome = classifyCheckpointOutcome({
       permittedEvidenceComplete: brokenSummary.permittedEvidenceComplete,
@@ -903,6 +1008,34 @@ test('shared populated recovery scenario has corrected history, isolated bad cel
     assert.equal(readBack.evidenceIntegrity.every((entry) => entry.status === 'ok'), true);
     assert.equal(readBack.ledgerId, snapshot.identity.ledgerId);
     assert.equal(readBack.profile, 'simulation');
+
+    const d3RunRow = await sql<{ runId: string }>`
+      select i.run_id::text as "runId" from interpretation i
+      where i.id = ${d3InterpretationId}::bigint
+    `.execute(scenario.db);
+    const replay = await scenario.replay(d3InterpretationId, d3PublicationId);
+    assert.equal(replay.status, 'published');
+    assert.ok(replay.interpretationId && replay.publicationId);
+    const replayFacts = await readReplayVerification(scenario.db, {
+      predecessorPublicationId: d3PublicationId!,
+      replayInterpretationId: replay.interpretationId,
+      replayPublicationId: replay.publicationId!,
+      expectedRunId: d3RunRow.rows[0]!.runId,
+    });
+    assert.equal(replayFacts.runMatches, true);
+    assert.equal(replayFacts.captureLinkMatches, true);
+    assert.equal(replayFacts.predecessorSuperseded, true);
+    assert.equal(replayFacts.soleActivePublicationMatches, true);
+    assert.equal(replayFacts.expectedCaptureIds.length > 0, true);
+    assert.deepEqual(replayFacts.linkedCaptureIds, replayFacts.expectedCaptureIds);
+    const wrongReplayFacts = await readReplayVerification(scenario.db, {
+      predecessorPublicationId: d3PublicationId!,
+      replayInterpretationId: d3InterpretationId,
+      replayPublicationId: d3PublicationId!,
+      expectedRunId: '0',
+    });
+    assert.equal(wrongReplayFacts.runMatches, false);
+    assert.equal(wrongReplayFacts.soleActivePublicationMatches, false);
   } finally {
     await scenario.cleanup();
     await rm(workDir, { recursive: true, force: true });
@@ -950,11 +1083,46 @@ test('checkpoint verifier checks archive, reviewed config, live dotfile and body
             sha256: bodyHash,
             storageKey: `${bodyHash}.bin`,
             sizeBytes: String(body.length),
+            blobRetainUntil: null,
+            refs: [
+              {
+                kind: 'capture',
+                id: '1',
+                runId: '1',
+                sourceKey: 'regard',
+                policyId: null,
+                capturedAt: '2031-03-01T00:00:00.000Z',
+                classification: 'ordinary',
+                permission: 'permitted',
+                permittedUntil: '2031-03-31T00:00:00.000Z',
+                reason: null,
+              },
+            ],
             status: 'backed_up',
             archivedBytes: String(body.length),
             verifiedSha256: bodyHash,
+            reason: null,
           },
         ],
+        counts: {
+          rawHashCaptureCount: 1,
+          captureReferenceCount: 1,
+          dispatchHashReferenceCount: 0,
+          bodylessCaptureCount: 0,
+          bodylessOutcomeCount: 0,
+          diagnosticFingerprints: 0,
+          requiredRetainedReferences: 1,
+          distinctRequiredHashes: 1,
+          expiredReferences: 0,
+          excludedReferences: 0,
+          unresolvedAuthorization: 0,
+          unreferencedBlobCount: 0,
+          unreferencedPhysicalFileCount: 0,
+        },
+        statuses: { backed_up: 1, expired: 0, excluded: 0, missing: 0, corrupt: 0 },
+        permittedEvidenceComplete: true,
+        allReferencedBodiesBackedUp: true,
+        evidence: 'complete',
       },
     };
     await writeFile(path.join(dir, 'manifest.json'), `${JSON.stringify(manifest)}\n`);
@@ -1017,16 +1185,26 @@ test('restore rehearsal refuses arguments and restore-target distinctness/empty 
         }),
       (error: unknown) => error instanceof RecoveryError && error.code === 'TARGET_EVIDENCE_OVERLAP',
     );
+    assert.throws(
+      () => parseOperationalConnection('postgres://u:p@db.example:5432/ledger?sslmode=verify-full'),
+      (error: unknown) => error instanceof RecoveryError && error.code === 'TLS_ROOT_CERT_REQUIRED',
+    );
     const remote = parseOperationalConnection(
-      'postgres://u:p@db.example:5432/ledger?sslmode=verify-full',
+      'postgres://u:p@db.example:5432/ledger?sslmode=verify-full&sslrootcert=%2Fetc%2Fssl%2Fca.pem',
     );
     assert.throws(
       () => assertRestoreTargetsDistinct({ source: source, target: remote }),
       (error: unknown) => error instanceof RecoveryError && error.code === 'RESTORE_TARGET_NOT_LOOPBACK',
     );
+    const sameDbOtherUser = parseOperationalConnection(
+      `postgres://other:${encodeURIComponent(parsedTarget.password)}@${parsedTarget.host}:${parsedTarget.port}/${encodeURIComponent(parsedTarget.database)}?sslmode=disable`,
+    );
+    assert.throws(
+      () => assertRestoreTargetsDistinct({ source: parsedTarget, target: sameDbOtherUser }),
+      (error: unknown) => error instanceof RecoveryError && error.code === 'TARGET_EQUALS_SOURCE',
+    );
 
     await migrateToLatest(db, path.resolve('db/migrations'));
-    const { assertFreshRestoreTarget } = await import('../scripts/lib/logical-backup.ts');
     await assert.rejects(
       () => assertFreshRestoreTarget(parsedTarget),
       (error: unknown) => error instanceof RecoveryError && error.code === 'TARGET_NOT_EMPTY',
@@ -1034,5 +1212,738 @@ test('restore rehearsal refuses arguments and restore-target distinctness/empty 
   } finally {
     await closeDb(db);
     await target.stop();
+  }
+});
+
+test('complete-write primitive advances through short writes and rejects zero progress', async () => {
+  const data = Buffer.from('abcdefghij');
+  const offsets: number[] = [];
+  const chunks: Buffer[] = [];
+  const shortHandle = {
+    async write(buffer: Buffer, offset = 0, length = buffer.length): Promise<{ bytesWritten: number }> {
+      offsets.push(offset);
+      const step = Math.min(length, [2, 1, 3, 2][offsets.length - 1] ?? length);
+      chunks.push(Buffer.from(buffer.subarray(offset, offset + step)));
+      return { bytesWritten: step };
+    },
+  };
+  await writeBufferCompletely(shortHandle, data, data.length);
+  assert.equal(Buffer.concat(chunks).toString(), data.toString());
+  assert.deepEqual(offsets, [0, 2, 3, 6, 8]);
+
+  let zeroCalls = 0;
+  await assert.rejects(
+    () =>
+      writeBufferCompletely(
+        {
+          async write() {
+            zeroCalls += 1;
+            return { bytesWritten: 0 };
+          },
+        },
+        data,
+        data.length,
+      ),
+    /WRITE_NO_PROGRESS/,
+  );
+  assert.equal(zeroCalls, 1);
+
+  let invalidCalls = 0;
+  await assert.rejects(
+    () =>
+      writeBufferCompletely(
+        {
+          async write() {
+            invalidCalls += 1;
+            return { bytesWritten: data.length + 1 };
+          },
+        },
+        data,
+        data.length,
+      ),
+    /WRITE_INVALID_PROGRESS/,
+  );
+  assert.equal(invalidCalls, 1);
+});
+
+test('path containment treats ..name children as inside and temporary pgpass directories canonically outside repository', async () => {
+  assert.equal(pathsOverlap('/repo', '/repo/..backups'), true);
+  assert.equal(pathsOverlap('/repo/..backups', '/repo'), true);
+  assert.equal(pathsOverlap('/repo', '/repo/backups'), true);
+  assert.equal(pathsOverlap('/repo', '/repo-sibling'), false);
+  assert.equal(pathsOverlap('/repo', '/repo/..'), true);
+  assert.throws(
+    () => assertPathOutsideRepository('/repo/..backups', '/repo'),
+    (error: unknown) => error instanceof RecoveryError && error.code === 'PATH_IN_REPOSITORY',
+  );
+
+  const workDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-path-test-'));
+  const previousTmpdir = process.env.TMPDIR;
+  const parsed = parseOperationalConnection('postgres://u:p@127.0.0.1:5432/ledger');
+  try {
+    const repoDir = path.join(workDir, 'repo');
+    const evidenceDir = path.join(workDir, 'evidence');
+    const dotChildBackup = path.join(repoDir, '..backups');
+    await mkdir(repoDir, { mode: 0o700 });
+    await chmod(repoDir, 0o700);
+    await mkdir(evidenceDir, { mode: 0o700 });
+    await chmod(evidenceDir, 0o700);
+    await mkdir(dotChildBackup, { mode: 0o700 });
+    await chmod(dotChildBackup, 0o700);
+    await assert.rejects(
+      () => assertBackupRoots(repoDir, evidenceDir, dotChildBackup),
+      (error: unknown) => error instanceof RecoveryError && error.code === 'BACKUP_DIR_INVALID',
+    );
+
+    const dotTmpInsideRepo = path.join(path.resolve('.'), '..gpu-ledger-pass-tmp');
+    await mkdir(dotTmpInsideRepo, { mode: 0o700 });
+    process.env.TMPDIR = dotTmpInsideRepo;
+    await assert.rejects(
+      () => withTemporaryPgPass(parsed, async () => 'never'),
+      (error: unknown) => error instanceof RecoveryError && error.code === 'PGPASS_LOCATION_REFUSED',
+    );
+    await rm(dotTmpInsideRepo, { recursive: true, force: true });
+    if (previousTmpdir === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previousTmpdir;
+
+    const outsideLinkParent = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-pass-link-'));
+    const symlinkTarget = path.join(path.resolve('.'), '..gpu-ledger-pass-target');
+    const symlinkPath = path.join(outsideLinkParent, 'tmp-link');
+    await mkdir(symlinkTarget, { mode: 0o700 });
+    await symlink(symlinkTarget, symlinkPath);
+    process.env.TMPDIR = symlinkPath;
+    await assert.rejects(
+      () => withTemporaryPgPass(parsed, async () => 'never'),
+      (error: unknown) => error instanceof RecoveryError && error.code === 'PGPASS_LOCATION_REFUSED',
+    );
+    await rm(outsideLinkParent, { recursive: true, force: true });
+    await rm(symlinkTarget, { recursive: true, force: true });
+  } finally {
+    if (previousTmpdir === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previousTmpdir;
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test('committed reconciliation counts survive preparation and translated checkpoint failures without inferring zero', async () => {
+  const reviewed = await loadReviewedConfigSnapshot();
+  const clockScenario = await createSimulationScenario({ start: '2031-03-01T06:10:00.000Z' });
+  try {
+    await clockScenario.enroll('2031-03-01');
+    await insertStaleRunningAttempt(clockScenario.db, clockScenario.config);
+    clockScenario.setClock('2031-03-01T06:30:00.000Z');
+    let wallCalls = 0;
+    const failingClockCtx = {
+      ...clockScenario.ctx,
+      clock: {
+        ...clockScenario.ctx.clock,
+        async wall(): Promise<Date> {
+          wallCalls += 1;
+          if (wallCalls >= 2) throw new Error('clock read failed after reconciliation');
+          return clockScenario.ctx.clock.wall();
+        },
+      },
+    };
+    const failed = await clockScenario
+      .runSim((session) => prepareCheckpoint(session, failingClockCtx))
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+    assert.ok(failed instanceof Error);
+    assert.match(failed.message, /clock read failed/);
+    assert.equal((failed as Error & { reconciledAttempts?: number }).reconciledAttempts, 1);
+    assert.equal((failed as Error & { newOriginStops?: number }).newOriginStops, 1);
+    const stops = await sql<{ count: string }>`
+      select count(*)::text as count from origin_safety where blocked_at is not null and block_reason = 'UNKNOWN_DISPATCH'
+    `.execute(clockScenario.db);
+    assert.equal(stops.rows[0]?.count, '1');
+  } finally {
+    await clockScenario.cleanup();
+  }
+
+  const ioScenario = await createSimulationScenario({ start: '2031-03-01T06:10:00.000Z' });
+  const backupParent = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-backup-readonly-'));
+  try {
+    await ioScenario.enroll('2031-03-01');
+    await insertStaleRunningAttempt(ioScenario.db, ioScenario.config);
+    ioScenario.setClock('2031-03-01T06:30:00.000Z');
+    await chmod(backupParent, 0o500);
+    const connection = parseOperationalConnection(ioScenario.target.url);
+    const failure = await ioScenario
+      .runSim((session) =>
+        checkpoint(session, ioScenario.ctx, {
+          reviewed,
+          evidenceDir: ioScenario.ctx.evidenceDir!,
+          backupParent,
+          connection,
+          pgDump: { program: 'pg_dump', version: 'pg_dump (PostgreSQL) 18.0', major: 18 },
+        }),
+      )
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+    assert.ok(failure instanceof RecoveryError);
+    assert.equal(failure.code, 'BACKUP_DIR_IO');
+    assert.equal((failure as RecoveryError & { reconciledAttempts?: number }).reconciledAttempts, 1);
+    assert.equal((failure as RecoveryError & { newOriginStops?: number }).newOriginStops, 1);
+    const stop = await sql<{ count: string }>`
+      select count(*)::text as count from origin_safety where blocked_at is not null and block_reason = 'UNKNOWN_DISPATCH'
+    `.execute(ioScenario.db);
+    assert.equal(stop.rows[0]?.count, '1');
+  } finally {
+    await chmod(backupParent, 0o700).catch(() => {});
+    await rm(backupParent, { recursive: true, force: true });
+    await ioScenario.cleanup();
+  }
+});
+
+test('writer session preserves operator statement_timeout baselines and does not send a startup override', async () => {
+  assert.equal(effectiveStartupStatementTimeoutMs(0), 10_000);
+  assert.equal(effectiveStartupStatementTimeoutMs(3_000), 3_000);
+  assert.equal(effectiveStartupStatementTimeoutMs(20_000), 10_000);
+  let seenConfig: pg.ClientConfig | undefined;
+  await connectWriterClient('postgres://postgres:postgres@127.0.0.1:1/postgres', {
+    createClient: (config) => {
+      seenConfig = config;
+      return {
+        async connect() {},
+        on() {
+          return undefined;
+        },
+        async end() {},
+      };
+    },
+  });
+  assert.ok(seenConfig);
+  assert.equal(Object.hasOwn(seenConfig!, 'statement_timeout'), false);
+
+  const target = await createFixtureDatabase();
+  const db = createDb(target.url);
+  try {
+    await sql`alter role postgres set statement_timeout = '7000ms'`.execute(db);
+    const baseline = await runWithWriterSession(
+      target.url,
+      { requireSchema: false, verifyClock: false },
+      async (session) => {
+        const row = await sql<{ timeout: string }>`
+          select setting as timeout from pg_settings where name = 'statement_timeout'
+        `.execute(session.db);
+        return row.rows[0]?.timeout;
+      },
+    );
+    assert.equal(baseline.busy, false);
+    if (!baseline.busy) assert.equal(baseline.value, '7000');
+
+    await sql`alter role postgres set statement_timeout = '250ms'`.execute(db);
+    const shorter = await runWithWriterSession(
+      target.url,
+      { requireSchema: false, verifyClock: false },
+      async (session) => {
+        const row = await sql<{ timeout: string }>`
+          select setting as timeout from pg_settings where name = 'statement_timeout'
+        `.execute(session.db);
+        return row.rows[0]?.timeout;
+      },
+    );
+    assert.equal(shorter.busy, false);
+    if (!shorter.busy) assert.equal(shorter.value, '250');
+    await assert.rejects(
+      () =>
+        runWithWriterSession(target.url, { requireSchema: false, verifyClock: false }, async (session) => {
+          await sql`select pg_sleep(0.5)`.execute(session.db);
+          return 'unexpected';
+        }),
+      (error: unknown) => (error as { code?: string }).code === '57014',
+    );
+  } finally {
+    await sql`alter role postgres reset statement_timeout`.execute(db).catch(() => {});
+    await closeDb(db);
+    await target.stop();
+  }
+});
+
+test('checkpoint verifier requires internally consistent format-1 evidence and rejects symlinked bodies', async () => {
+  const workDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-verifier-contract-'));
+  try {
+    const valid = await writeSyntheticCheckpoint(path.join(workDir, 'valid'));
+    const verified = await verifyCheckpoint(valid.dir);
+    assert.equal(verified.verifiedBodyCount, 1);
+
+    const rejectCase = async (name: string, mutate: (manifest: Record<string, any>) => void) => {
+      const fixture = await writeSyntheticCheckpoint(path.join(workDir, name), mutate);
+      await assert.rejects(
+        () => verifyCheckpoint(fixture.dir),
+        (error: unknown) => error instanceof RecoveryError && error.code === 'CHECKPOINT_VERIFY_FAILED',
+        name,
+      );
+      return fixture;
+    };
+    await rejectCase('missing-section', (manifest) => {
+      delete manifest.evidence;
+    });
+    await rejectCase('missing-array', (manifest) => {
+      manifest.evidence.entries = {};
+    });
+    await rejectCase('unknown-status', (manifest) => {
+      manifest.evidence.entries[0].status = 'unknown';
+    });
+    await rejectCase('duplicate-hash', (manifest) => {
+      manifest.evidence.entries.push({ ...manifest.evidence.entries[0] });
+      manifest.evidence.counts.captureReferenceCount = 2;
+      manifest.evidence.counts.rawHashCaptureCount = 2;
+      manifest.evidence.counts.requiredRetainedReferences = 2;
+      manifest.evidence.counts.distinctRequiredHashes = 1;
+      manifest.evidence.counts.duplicateCheck = 0;
+      manifest.evidence.statuses.backed_up = 2;
+    });
+    await rejectCase('size-contradiction', (manifest) => {
+      manifest.evidence.entries[0].sizeBytes = '999';
+      manifest.evidence.entries[0].archivedBytes = '999';
+    });
+    await rejectCase('count-mismatch', (manifest) => {
+      manifest.evidence.counts.requiredRetainedReferences = 0;
+    });
+    await rejectCase('summary-mismatch', (manifest) => {
+      manifest.evidence.permittedEvidenceComplete = false;
+    });
+    await rejectCase('evidence-state-mismatch', (manifest) => {
+      manifest.evidence.evidence = 'policy_limited';
+    });
+
+    const policyLimited = await writeSyntheticCheckpoint(path.join(workDir, 'policy-limited'), (manifest) => {
+      const entry = manifest.evidence.entries[0];
+      entry.status = 'expired';
+      entry.archivedBytes = '0';
+      entry.verifiedSha256 = null;
+      entry.reason = 'RETENTION_EXPIRED';
+      entry.refs[0].permission = 'expired';
+      manifest.evidence.counts.requiredRetainedReferences = 0;
+      manifest.evidence.counts.distinctRequiredHashes = 0;
+      manifest.evidence.counts.expiredReferences = 1;
+      manifest.evidence.statuses = { backed_up: 0, expired: 1, excluded: 0, missing: 0, corrupt: 0 };
+      manifest.evidence.permittedEvidenceComplete = true;
+      manifest.evidence.allReferencedBodiesBackedUp = false;
+      manifest.evidence.evidence = 'policy_limited';
+    });
+    await rm(policyLimited.bodyPath);
+    const policyVerified = await verifyCheckpoint(policyLimited.dir);
+    assert.equal(policyVerified.verifiedBodyCount, 0);
+
+    const partial = await writeSyntheticCheckpoint(path.join(workDir, 'partial'), (manifest) => {
+      const entry = manifest.evidence.entries[0];
+      entry.status = 'missing';
+      entry.blobRetainUntil = null;
+      entry.archivedBytes = '0';
+      entry.verifiedSha256 = null;
+      entry.reason = 'BODY_FILE_MISSING';
+      manifest.evidence.statuses = { backed_up: 0, expired: 0, excluded: 0, missing: 1, corrupt: 0 };
+      manifest.evidence.permittedEvidenceComplete = false;
+      manifest.evidence.allReferencedBodiesBackedUp = false;
+      manifest.evidence.evidence = 'partial';
+    });
+    await rm(partial.bodyPath);
+    const partialVerified = await verifyCheckpoint(partial.dir);
+    assert.equal(partialVerified.verifiedBodyCount, 0);
+
+    const symlinkDir = path.join(workDir, 'symlink-body');
+    const symlinkFixture = await writeSyntheticCheckpoint(symlinkDir);
+    const survivingSource = path.join(workDir, 'surviving-source.bin');
+    await writeFile(survivingSource, await readFile(symlinkFixture.bodyPath));
+    await rm(symlinkFixture.bodyPath);
+    await symlink(survivingSource, symlinkFixture.bodyPath);
+    await assert.rejects(
+      () => verifyCheckpoint(symlinkFixture.dir),
+      (error: unknown) => error instanceof RecoveryError && error.code === 'CHECKPOINT_VERIFY_FAILED',
+    );
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test('retention recheck, literal summary flags, orphan scan failure and restore destination preflight', async () => {
+  const { scenario } = await createRecoveryScenario();
+  const workDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-retention-recheck-'));
+  try {
+    scenario.setClock('2031-03-07T06:10:00.000Z');
+    const failedDay = await scenario.collect(async (input) => {
+      if (input.request.productId === '795365') {
+        const bytes = await fixturePageBytes(input.request.productId);
+        return responseBytes(
+          input,
+          Buffer.concat([Buffer.from(bytes), Buffer.from('\n<!-- failed diagnostic body variant -->\n')]),
+        );
+      }
+      if (input.request.productId === '493607') {
+        return { kind: 'transport_error', code: 'DNS', bytesRead: null };
+      }
+      return responseBytes(input, await fixturePageBytes(input.request.productId));
+    });
+    assert.equal(failedDay.results.find((row) => row.sourceKey === 'regard')?.status, 'failed');
+    const copyRoot = path.join(workDir, 'root');
+    await copyEvidenceRoot(scenario.evidenceDir, copyRoot);
+    const baselineTime = new Date('2031-03-08T00:00:00.000Z');
+    const baseline = await inspectEvidenceInventory(scenario.db, scenario.ctx, baselineTime, copyRoot);
+    const baselineSummary = summarizeEvidenceInventory(baseline);
+    assert.equal(baselineSummary.permittedEvidenceComplete, true);
+    assert.equal(baselineSummary.allReferencedBodiesBackedUp, true);
+    assert.equal(baselineSummary.evidenceState, 'complete');
+
+    const failedEntry = baseline.entries.find((entry) =>
+      entry.refs.some((ref) => ref.classification === 'failed_diagnostic'),
+    );
+    assert.ok(failedEntry);
+    const failedRef = failedEntry.refs.find((ref) => ref.classification === 'failed_diagnostic')!;
+    const failedDeadline = new Date(failedRef.permittedUntil!);
+    assert.equal(
+      failedDeadline.getTime() - new Date(failedRef.capturedAt).getTime(),
+      7 * 24 * 60 * 60 * 1000,
+    );
+    const beforeFailed = await recheckEvidenceInventory(
+      scenario.db,
+      scenario.ctx,
+      baseline,
+      new Date(failedDeadline.getTime() - 1),
+    );
+    assert.equal(beforeFailed.entries.find((entry) => entry.sha256 === failedEntry.sha256)?.status, 'backed_up');
+    const atFailed = await recheckEvidenceInventory(scenario.db, scenario.ctx, baseline, failedDeadline);
+    const atFailedEntry = atFailed.entries.find((entry) => entry.sha256 === failedEntry.sha256)!;
+    assert.equal(atFailedEntry.status, 'expired');
+    assert.equal(atFailedEntry.refs.find((ref) => ref.classification === 'failed_diagnostic')?.reason, 'DIAGNOSTIC_RETENTION_EXPIRED');
+
+    const laterTime = new Date('2031-04-02T12:00:00.000Z');
+    const later = await recheckEvidenceInventory(scenario.db, scenario.ctx, baseline, laterTime);
+    assert.equal(later.entries.filter((entry) => entry.status === 'backed_up').length, 6);
+    assert.equal(later.entries.filter((entry) => entry.status === 'expired').length, 2);
+    const laterSummary = summarizeEvidenceInventory(later);
+    assert.equal(laterSummary.permittedEvidenceComplete, true);
+    assert.equal(laterSummary.allReferencedBodiesBackedUp, false);
+    assert.equal(laterSummary.evidenceState, 'policy_limited');
+    const laterOutcome = classifyCheckpointOutcome({
+      permittedEvidenceComplete: laterSummary.permittedEvidenceComplete,
+      evidenceState: laterSummary.evidenceState,
+      reconciledAttempts: 0,
+      newOriginStops: 0,
+    });
+    assert.equal(laterOutcome.exitCode, 0);
+    assert.equal(laterOutcome.code, 'POLICY_LIMITED');
+
+    const mixed = later.entries.find(
+      (entry) =>
+        entry.status === 'backed_up' &&
+        entry.refs.some((ref) => ref.permission === 'permitted') &&
+        entry.refs.some((ref) => ref.permission === 'expired'),
+    );
+    assert.ok(mixed);
+    const mixedOnlySummary = summarizeEvidenceInventory({ entries: [mixed], counts: later.counts });
+    assert.equal(mixedOnlySummary.permittedEvidenceComplete, true);
+    assert.equal(mixedOnlySummary.allReferencedBodiesBackedUp, true);
+    assert.equal(mixedOnlySummary.evidenceState, 'policy_limited');
+    assert.equal(entryHasPermittedReferenceAt(mixed.refs, laterTime), true);
+    const mixedDeadlines = mixed.refs.map((ref) => Date.parse(ref.permittedUntil!));
+    assert.equal(
+      entryHasPermittedReferenceAt(mixed.refs, new Date(Math.max(...mixedDeadlines))),
+      false,
+    );
+    const mixedLastDeadline = new Date(Math.max(...mixedDeadlines));
+    const mixedAtLater = await recheckEvidenceInventory(scenario.db, scenario.ctx, baseline, laterTime);
+    assert.equal(mixedAtLater.entries.find((entry) => entry.sha256 === mixed.sha256)?.status, 'backed_up');
+    const mixedAtDeadline = await recheckEvidenceInventory(scenario.db, scenario.ctx, baseline, mixedLastDeadline);
+    assert.equal(mixedAtDeadline.entries.find((entry) => entry.sha256 === mixed.sha256)?.status, 'expired');
+
+    const expiredSingle = later.entries.find(
+      (entry) =>
+        entry.status === 'expired' &&
+        entry.refs.length > 0 &&
+        entry.refs.every((ref) => ref.permittedUntil === entry.refs[0]!.permittedUntil),
+    );
+    assert.ok(expiredSingle);
+    const expiredOnlySummary = summarizeEvidenceInventory({ entries: [expiredSingle], counts: later.counts });
+    assert.equal(expiredOnlySummary.permittedEvidenceComplete, true);
+    assert.equal(expiredOnlySummary.allReferencedBodiesBackedUp, false);
+    assert.equal(expiredOnlySummary.evidenceState, 'policy_limited');
+    const expiredOutcome = classifyCheckpointOutcome({
+      permittedEvidenceComplete: expiredOnlySummary.permittedEvidenceComplete,
+      evidenceState: expiredOnlySummary.evidenceState,
+      reconciledAttempts: 0,
+      newOriginStops: 0,
+    });
+    assert.equal(expiredOutcome.exitCode, 0);
+
+    // Earlier retain_until changed after the snapshot is respected by recheck, never extending permission.
+    const ceiling = new Date('2031-03-10T00:00:00.000Z');
+    await sql`update blob set retain_until = ${ceiling.toISOString()}::timestamptz where sha256 = ${mixed.sha256}`.execute(scenario.db);
+    try {
+      const atCeiling = await recheckEvidenceInventory(scenario.db, scenario.ctx, baseline, ceiling);
+      const ceilingEntry = atCeiling.entries.find((entry) => entry.sha256 === mixed.sha256)!;
+      assert.equal(ceilingEntry.status, 'expired');
+      assert.equal(ceilingEntry.refs.every((ref) => ref.reason === 'BLOB_RETAIN_UNTIL_REACHED'), true);
+    } finally {
+      await sql`update blob set retain_until = null where sha256 = ${mixed.sha256}`.execute(scenario.db);
+    }
+
+    // Diagnostic fingerprint without retained bytes is excluded, not a missing referenced body.
+    const fingerprintHash = 'f'.repeat(64);
+    const fingerprintEntry = {
+      sha256: fingerprintHash,
+      storageKey: null,
+      sizeBytes: null,
+      blobRetainUntil: null,
+      refs: [
+        {
+          kind: 'dispatch' as const,
+          id: '9',
+          runId: '9',
+          sourceKey: 'regard',
+          policyId: null,
+          capturedAt: '2031-03-08T00:00:00.000Z',
+          classification: 'diagnostic_fingerprint' as const,
+          permission: 'excluded' as const,
+          permittedUntil: null,
+          reason: 'DISPATCH_FINGERPRINT_NOT_RETAINED',
+        },
+      ],
+      status: 'excluded' as const,
+      archivedBytes: '0',
+      verifiedSha256: null,
+      reason: 'DISPATCH_FINGERPRINT_NOT_RETAINED',
+    };
+    const diagnosticOnlySummary = summarizeEvidenceInventory({
+      entries: [fingerprintEntry],
+      counts: later.counts,
+    });
+    assert.equal(diagnosticOnlySummary.permittedEvidenceComplete, true);
+    assert.equal(diagnosticOnlySummary.allReferencedBodiesBackedUp, true);
+    assert.equal(diagnosticOnlySummary.evidenceState, 'policy_limited');
+
+    await assert.rejects(
+      () => inspectEvidenceInventory(scenario.db, scenario.ctx, baselineTime, path.join(workDir, 'missing-root')),
+      (error: unknown) => error instanceof RecoveryError && error.code === 'EVIDENCE_INVENTORY_IO',
+    );
+
+    // Restore helper rejects an invalid/nonempty destination before any pg_restore invocation.
+    const target = await createFixtureDatabase();
+    try {
+      const checkpointFixture = await writeSyntheticCheckpoint(path.join(workDir, 'restore-checkpoint'));
+      const targetConnection = parseOperationalConnection(target.url);
+      const nonEmptyEvidence = path.join(workDir, 'nonempty-target-evidence');
+      await mkdir(nonEmptyEvidence, { mode: 0o700 });
+      await chmod(nonEmptyEvidence, 0o700);
+      await writeFile(path.join(nonEmptyEvidence, 'unexpected.txt'), 'occupied');
+      await assert.rejects(
+        () =>
+          restoreCheckpointIntoFreshTarget({
+            checkpointDir: checkpointFixture.dir,
+            targetConnection,
+            targetEvidenceDir: nonEmptyEvidence,
+            pgRestore: { program: '/nonexistent/pg_restore' },
+            evaluationTime: new Date('2031-03-08T00:00:00.000Z'),
+          }),
+        (error: unknown) => error instanceof RecoveryError && error.code === 'TARGET_EVIDENCE_NOT_EMPTY',
+      );
+      await assertFreshRestoreTarget(targetConnection);
+    } finally {
+      await target.stop();
+    }
+  } finally {
+    await scenario.cleanup();
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test('withTemporaryPgPass surfaces sanitized cleanup failures without leaking secrets or masking body errors', async () => {
+  const parsed = parseOperationalConnection('postgres://user:secret-pass@127.0.0.1:5432/ledger');
+  const originalConsoleError = console.error;
+  const warnings: string[] = [];
+  console.error = (...args: unknown[]) => {
+    warnings.push(args.map((value) => String(value)).join(' '));
+  };
+  let dir = '';
+  try {
+    await assert.rejects(
+      () =>
+        withTemporaryPgPass(parsed, async (passfilePath) => {
+          dir = path.dirname(passfilePath);
+          await chmod(dir, 0o500);
+          throw new Error('simulated body failure');
+        }),
+      /simulated body failure/,
+    );
+    assert.equal(warnings.some((line) => line.includes('PGPASS_CLEANUP_FAILED')), true);
+    assert.equal(
+      warnings.every((line) => !line.includes('secret-pass') && !line.includes(dir)),
+      true,
+    );
+    await chmod(dir, 0o700);
+    await rm(dir, { recursive: true, force: true });
+    dir = '';
+    warnings.length = 0;
+
+    await assert.rejects(
+      () =>
+        withTemporaryPgPass(parsed, async (passfilePath) => {
+          dir = path.dirname(passfilePath);
+          await chmod(dir, 0o500);
+          return 'body succeeded';
+        }),
+      (error: unknown) =>
+        error instanceof RecoveryError &&
+        error.code === 'PGPASS_CLEANUP_FAILED' &&
+        !error.message.includes('secret-pass') &&
+        (dir === '' || !error.message.includes(dir)),
+    );
+  } finally {
+    console.error = originalConsoleError;
+    if (dir) {
+      await chmod(dir, 0o700).catch(() => {});
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+});
+
+test('recovery rehearsal helpers enforce two-source D4 sets, full no-work counts and stable closed-slot accounting', () => {
+  const expected = ['citilink', 'regard'];
+  assert.equal(
+    matchesExpectedSourceSet([{ sourceKey: 'regard' }, { sourceKey: 'citilink' }], expected),
+    true,
+  );
+  assert.equal(matchesExpectedSourceSet([{ sourceKey: 'regard' }], expected), false);
+  assert.equal(matchesExpectedSourceSet([{ sourceKey: 'regard' }, { sourceKey: 'regard' }], expected), false);
+  assert.equal(
+    matchesExpectedSourceSet(
+      [{ sourceKey: 'regard' }, { sourceKey: 'citilink' }, { sourceKey: 'extra' }],
+      expected,
+    ),
+    false,
+  );
+  const counts = {
+    runs: '1',
+    captures: '2',
+    interpretations: '3',
+    observations: '4',
+    publications: '5',
+    reservations: '6',
+    outcomes: '7',
+    blobs: '8',
+  };
+  assert.equal(sameAppendCounts(counts, { ...counts }), true);
+  assert.equal(sameAppendCounts(counts, { ...counts, reservations: '7' }), false);
+  assert.equal(sameAppendCounts(counts, { ...counts, outcomes: '8' }), false);
+  assert.equal(sameAppendCounts(counts, { ...counts, reservations: '6', blobs: '9' }), false);
+
+  const baseSlot = {
+    enrollmentId: 'e',
+    scopeId: 's',
+    sourceKey: 'regard',
+    policyId: 'p',
+    localDate: '2031-03-02',
+    timezone: 'Europe/Moscow',
+    slotKey: '2031-03-01T21:00:00.000Z',
+    opensAt: '2031-03-02T06:00:00.000Z',
+    closesAt: '2031-03-02T21:00:00.000Z',
+    versions: {
+      boundaryVersion: 1,
+      boundaryDigest: 'a'.repeat(64),
+      adapterBuild: 'regard@2.0.0',
+      rulesVersion: '2',
+      catalogVersion: '1',
+      expectedRequests: 3,
+    },
+    window: 'closed' as const,
+    acquisition: 'complete' as const,
+    decision: 'accepted' as const,
+    publication: 'on-time' as const,
+    display: { code: 'OK', label: 'OK' },
+    attemptCount: 1,
+    latestRunId: 'r1',
+    attempts: [],
+    counters: {
+      reservations: 3,
+      outcomes: 3,
+      captured: 3,
+      transportErrors: 0,
+      httpErrors: 0,
+      blocked: 0,
+      invalidResponses: 0,
+      late: 0,
+      notSent: 0,
+      unknown: 0,
+      pendingReservations: 0,
+    },
+    acquisitionRunId: 'r1',
+    acquisitionStartedAt: '2031-03-02T06:10:00.000Z',
+    acquisitionCompletedAt: '2031-03-02T06:10:01.000Z',
+    originalInterpretationId: 'i1',
+    originalInterpretationState: 'accepted',
+    firstPublication: {
+      publicationId: 'pub1',
+      interpretationId: 'i1',
+      runId: 'r1',
+      publishedAt: '2031-03-02T06:15:00.000Z',
+    },
+    flags: {
+      enabledNow: true,
+      disabledDuringWindow: 'none' as const,
+      policyHistoryInconsistent: false,
+      originStopNow: false,
+      originStopDuringWindow: false,
+      interrupted: false,
+      overdue: false,
+      corrected: false,
+      approvedLater: false,
+      replayed: false,
+      policyDisabledAtAttempt: false,
+      hasOutstandingReview: false,
+      hasHistoricalDelivery: true,
+    },
+    measures: { completeInWindow: true, firstPublishedInWindow: true, acceptedNow: true },
+    acceptedPublication: {
+      publicationId: 'pub1',
+      interpretationId: 'i1',
+      runId: 'r1',
+      publishedAt: '2031-03-02T06:15:00.000Z',
+    },
+    effectiveInterpretationId: 'i1',
+    publicationCount: 1,
+    supersededPublicationCount: 0,
+    latestCandidate: null,
+    decisionReasons: [],
+    outstandingReviewIds: [],
+  };
+  const otherSlot = { ...baseSlot, sourceKey: 'citilink', scopeId: 's2', enrollmentId: 'e2', slotKey: '2031-03-01T21:00:00.000Z' };
+  const beforeReport = { slots: [baseSlot, otherSlot] } as never;
+  const before = historicalClosedSlotAccounting(beforeReport);
+  const replacementReport = {
+    slots: [
+      {
+        ...baseSlot,
+        effectiveInterpretationId: 'i2',
+        acceptedPublication: {
+          publicationId: 'pub2',
+          interpretationId: 'i2',
+          runId: 'r1',
+          publishedAt: '2031-03-06T05:30:00.000Z',
+        },
+        publicationCount: 2,
+        supersededPublicationCount: 1,
+        latestCandidate: { interpretationId: 'i2' },
+        decisionReasons: ['REPLAYED'],
+        flags: { ...baseSlot.flags, corrected: true, replayed: true },
+      },
+      otherSlot,
+    ],
+  } as never;
+  assert.deepEqual(historicalClosedSlotAccounting(replacementReport), before);
+  for (const mutated of [
+    { ...baseSlot, publication: 'late' },
+    { ...baseSlot, acquisition: 'incomplete' },
+    { ...baseSlot, decision: 'quarantined' },
+    { ...baseSlot, firstPublication: null },
+    { ...baseSlot, measures: { ...baseSlot.measures, acceptedNow: false } },
+    { ...baseSlot, flags: { ...baseSlot.flags, hasHistoricalDelivery: false } },
+  ]) {
+    const changed = historicalClosedSlotAccounting({ slots: [mutated, otherSlot] } as never);
+    assert.notEqual(JSON.stringify(changed), JSON.stringify(before));
   }
 });

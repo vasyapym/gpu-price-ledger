@@ -119,7 +119,8 @@ try {
     });
     process.exitCode = 1;
   } else if (error instanceof ClockSkewError) {
-    emit({ status: 'refused', code: 'CLOCK_SKEW' });
+    const extras = safeInfoFields(error as unknown as { reconciledAttempts?: unknown; newOriginStops?: unknown });
+    emit({ status: 'refused', code: 'CLOCK_SKEW', ...extras });
     process.exitCode = 4;
   } else if (error instanceof DailyError) {
     emit({
@@ -141,7 +142,8 @@ try {
     emit({ status: 'error', code: 'DATABASE_FAILURE', ...extras });
     process.exitCode = 1;
   } else {
-    emit({ status: 'error', code: 'INTERNAL_ERROR' });
+    const extras = safeInfoFields(error as unknown as { reconciledAttempts?: unknown; newOriginStops?: unknown });
+    emit({ status: 'error', code: 'INTERNAL_ERROR', ...extras });
     process.exitCode = 1;
   }
 }

@@ -41,6 +41,10 @@ import {
   compareSemanticSnapshots,
   createRecoveryScenario,
   createSimulationServices,
+  historicalClosedSlotAccounting,
+  matchesExpectedSourceSet,
+  readReplayVerification,
+  sameAppendCounts,
   verifyRestoredEvidenceClosure,
   type RecoveryScenarioState,
 } from '../tests/helpers/recovery.js';
@@ -59,29 +63,6 @@ async function ensurePrivateDir(dir: string): Promise<void> {
 async function writeBytesPrivate(filePath: string, bytes: Uint8Array): Promise<void> {
   await writeFile(filePath, bytes, { mode: 0o600, flag: 'wx' });
   await chmod(filePath, 0o600);
-}
-
-async function hashFile(filePath: string): Promise<{ sha256: string; sizeBytes: string }> {
-  const hash = createHash('sha256');
-  const handle = await openFile(filePath);
-  try {
-    const buffer = Buffer.alloc(64 * 1024);
-    let total = 0n;
-    for (;;) {
-      const read = await handle.read(buffer, 0, buffer.length, null);
-      if (read.bytesRead === 0) break;
-      total += BigInt(read.bytesRead);
-      hash.update(buffer.subarray(0, read.bytesRead));
-    }
-    return { sha256: hash.digest('hex'), sizeBytes: total.toString() };
-  } finally {
-    await handle.close().catch(() => {});
-  }
-}
-
-async function openFile(filePath: string) {
-  const { open } = await import('node:fs/promises');
-  return open(filePath, 'r');
 }
 
 interface ChildResult {
@@ -561,6 +542,7 @@ async function runSimulationLeg(
       const replay = await restoredServices.replay(interpretationId, publicationId);
       if (
         replay.status !== 'published' ||
+        !replay.interpretationId ||
         !replay.publicationId ||
         replay.publicationId === activeBeforeReplay.id ||
         replay.supersededPublicationId !== activeBeforeReplay.id
@@ -584,14 +566,28 @@ async function runSimulationLeg(
           stage: 'replay',
         });
       }
-      const replayRun = await sql<{ run_id: string; capture_count: string }>`
-        select i.run_id::text as run_id,
-          (select count(*)::text from stage_evidence se join stage s on s.id = se.stage_id
-           where s.interpretation_id = i.id) as capture_count
-        from interpretation i where i.id = ${replay.interpretationId}::bigint
-      `.execute(restoredDb);
-      if (replayRun.rows[0]?.run_id !== activeBeforeReplay.run_id) {
+      const replayFacts = await readReplayVerification(restoredDb, {
+        predecessorPublicationId: activeBeforeReplay.id,
+        replayInterpretationId: replay.interpretationId,
+        replayPublicationId: replay.publicationId,
+        expectedRunId: activeBeforeReplay.run_id,
+      });
+      if (!replayFacts.runMatches) {
         throw new RecoveryError('RESTORED_REPLAY_CHANGED_RUN', {
+          status: 'error',
+          exitCode: 1,
+          stage: 'replay',
+        });
+      }
+      if (!replayFacts.captureLinkMatches) {
+        throw new RecoveryError('RESTORED_REPLAY_LINK_MISMATCH', {
+          status: 'error',
+          exitCode: 1,
+          stage: 'replay',
+        });
+      }
+      if (!replayFacts.predecessorSuperseded || !replayFacts.soleActivePublicationMatches) {
+        throw new RecoveryError('RESTORED_REPLAY_FAILED', {
           status: 'error',
           exitCode: 1,
           stage: 'replay',
@@ -616,6 +612,14 @@ async function runSimulationLeg(
         }
         return responseBytes(input, bytes);
       });
+      const expectedD4Sources = Object.keys(scenario.reviewed.config.sources).sort();
+      if (!matchesExpectedSourceSet(d4Result.results, expectedD4Sources)) {
+        throw new RecoveryError('D4_SOURCE_SET_MISMATCH', {
+          status: 'error',
+          exitCode: 1,
+          stage: 'new-slot',
+        });
+      }
       for (const row of d4Result.results) {
         if (row.status === 'review_required' && row.interpretationId) {
           const approved = await restoredServices.approve(row.interpretationId);
@@ -648,13 +652,25 @@ async function runSimulationLeg(
           stage: 'new-slot',
         });
       }
-      const d4Slots = await sql<{ count: string }>`
-        select count(*)::text as count from publication p
+      const d4Slots = await sql<{ source_key: string; count: string }>`
+        select src.key as source_key, count(*)::text as count
+        from publication p
         join interpretation i on i.id = p.interpretation_id
         join run r on r.id = i.run_id
+        join scope sc on sc.id = r.scope_id
+        join source src on src.id = sc.source_id
         where r.local_date = ${RECOVERY_DATES.d4}::date and p.superseded_at is null
+        group by src.key
+        order by src.key
       `.execute(restoredDb);
-      if (BigInt(d4Slots.rows[0]?.count ?? '0') < 1n) {
+      const activeD4Rows = d4Slots.rows;
+      if (
+        activeD4Rows.length !== expectedD4Sources.length ||
+        expectedD4Sources.some(
+          (sourceKey, index) =>
+            activeD4Rows[index]?.source_key !== sourceKey || activeD4Rows[index]?.count !== '1',
+        )
+      ) {
         throw new RecoveryError('D4_SLOT_NOT_PUBLISHED', {
           status: 'error',
           exitCode: 1,
@@ -677,6 +693,7 @@ async function runSimulationLeg(
         return responseBytes(input, await fixturePageBytes(input.request.productId));
       });
       if (
+        !matchesExpectedSourceSet(repeat.results, expectedD4Sources) ||
         d4Calls.length !== callsBeforeRepeat ||
         !repeat.results.every((row) => row.status === 'already_published')
       ) {
@@ -687,7 +704,7 @@ async function runSimulationLeg(
         });
       }
       const afterRepeat = await readAppendCounts(restoredDb);
-      if (afterRepeat.runs !== afterD4.runs || afterRepeat.publications !== afterD4.publications) {
+      if (!sameAppendCounts(afterRepeat, afterD4)) {
         throw new RecoveryError('D4_REPEAT_CHANGED_STATE', {
           status: 'error',
           exitCode: 1,
@@ -695,7 +712,12 @@ async function runSimulationLeg(
         });
       }
       const finalCoverage = await restoredServices.report(RECOVERY_EVALUATED_AT, RECOVERY_INTERVAL);
-      if (finalCoverage.selected.expectedClosedSlots !== 8) {
+      const historicalSlotsBefore = historicalClosedSlotAccounting(sourceSnapshot.coverage);
+      const historicalSlotsAfter = historicalClosedSlotAccounting(finalCoverage);
+      if (
+        finalCoverage.selected.expectedClosedSlots !== 8 ||
+        JSON.stringify(historicalSlotsAfter) !== JSON.stringify(historicalSlotsBefore)
+      ) {
         throw new RecoveryError('POST_APPEND_CALENDAR_CHANGED', {
           status: 'error',
           exitCode: 1,
@@ -958,17 +980,8 @@ async function main(): Promise<void> {
     !dumpInspection.ok ||
     !restoreInspection.ok ||
     !dumpInspection.info ||
-    !restoreInspection.info ||
-    dumpInspection.info.major !== restoreInspection.info.major
+    !restoreInspection.info
   ) {
-    if (
-      unavailable.length === 0 &&
-      dumpInspection.info &&
-      restoreInspection.info &&
-      dumpInspection.info.major !== restoreInspection.info.major
-    ) {
-      unavailable.push({ name: 'pg_dump/pg_restore', reason: 'major_mismatch' });
-    }
     emit({
       status: 'blocked',
       code: 'PG_CLIENTS_UNAVAILABLE',
@@ -991,24 +1004,24 @@ async function main(): Promise<void> {
     targets: [],
     partial: {},
   };
+  let terminal: Record<string, unknown>;
+  let terminalExitCode: number;
   try {
     const simulation = await runSimulationLeg(ctx);
     ctx.partial['simulation'] = simulation;
     const liveBinding = await runLiveLeg(ctx);
-    emit({
+    terminal = {
       status: 'passed',
       result: 'restore rehearsed',
       tools: ctx.partial['tools'],
       simulation,
       liveBinding,
-      elapsedMs: Date.now() - startedWall,
-    });
-    process.exitCode = 0;
+    };
+    terminalExitCode = 0;
   } catch (error) {
     const safe: Record<string, unknown> = {
       status: 'failed',
       result: 'restore rehearsal failed',
-      elapsedMs: Date.now() - startedWall,
       ...ctx.partial,
     };
     if (error instanceof RecoveryError) {
@@ -1027,14 +1040,26 @@ async function main(): Promise<void> {
     } else {
       safe['code'] = 'INTERNAL_ERROR';
     }
-    emit(safe);
-    process.exitCode = 1;
-  } finally {
-    for (const target of ctx.targets.reverse()) {
-      await target.stop().catch(() => {});
-    }
-    await rm(parentDir, { recursive: true, force: true }).catch(() => {});
+    terminal = safe;
+    terminalExitCode = 1;
   }
+  const cleanupFailures: string[] = [];
+  for (const target of ctx.targets.reverse()) {
+    try {
+      await target.stop();
+    } catch {
+      cleanupFailures.push('TARGET_STOP_FAILED');
+    }
+  }
+  try {
+    await rm(parentDir, { recursive: true, force: true });
+  } catch {
+    cleanupFailures.push('TEMP_DIR_REMOVE_FAILED');
+  }
+  terminal['cleanup'] = cleanupFailures.length > 0 ? { ok: false, failures: cleanupFailures } : { ok: true };
+  terminal['elapsedMs'] = Date.now() - startedWall;
+  emit(terminal);
+  process.exitCode = terminalExitCode;
 }
 
 try {

@@ -19,6 +19,7 @@ import {
   simulationReadProfile,
   type DateRange,
   type OperationReport,
+  type Slot,
 } from '../../src/domain/operation-coverage.ts';
 import { getOffers } from '../../src/domain/query.ts';
 import { createReadContext } from '../../src/domain/read-context.ts';
@@ -76,6 +77,98 @@ export function calendarSummary(report: OperationReport): {
     gaps: report.selected.noRecordedAttemptSlots,
     failedOrQuarantined: report.selected.quarantinedSlots,
   };
+}
+
+export interface AppendCounts {
+  runs: string;
+  captures: string;
+  interpretations: string;
+  observations: string;
+  publications: string;
+  reservations: string;
+  outcomes: string;
+  blobs: string;
+}
+
+export function sameAppendCounts(left: AppendCounts, right: AppendCounts): boolean {
+  return (
+    left.runs === right.runs &&
+    left.captures === right.captures &&
+    left.interpretations === right.interpretations &&
+    left.observations === right.observations &&
+    left.publications === right.publications &&
+    left.reservations === right.reservations &&
+    left.outcomes === right.outcomes &&
+    left.blobs === right.blobs
+  );
+}
+
+export function matchesExpectedSourceSet(
+  results: readonly { sourceKey: string }[],
+  expectedSources: readonly string[],
+): boolean {
+  const keys = results.map((row) => row.sourceKey).sort();
+  const expected = [...expectedSources].sort();
+  return (
+    results.length === expected.length &&
+    keys.length === expected.length &&
+    keys.every((key, index) => key === expected[index])
+  );
+}
+
+export function slotAccountingProjection(slot: Slot): Record<string, unknown> {
+  return {
+    enrollmentId: slot.enrollmentId,
+    scopeId: slot.scopeId,
+    sourceKey: slot.sourceKey,
+    policyId: slot.policyId,
+    localDate: slot.localDate,
+    timezone: slot.timezone,
+    slotKey: slot.slotKey,
+    opensAt: slot.opensAt,
+    closesAt: slot.closesAt,
+    versions: slot.versions,
+    window: slot.window,
+    acquisition: slot.acquisition,
+    decision: slot.decision,
+    publication: slot.publication,
+    display: slot.display,
+    attemptCount: slot.attemptCount,
+    latestRunId: slot.latestRunId,
+    attempts: slot.attempts,
+    counters: slot.counters,
+    acquisitionRunId: slot.acquisitionRunId,
+    acquisitionStartedAt: slot.acquisitionStartedAt,
+    acquisitionCompletedAt: slot.acquisitionCompletedAt,
+    originalInterpretationId: slot.originalInterpretationId,
+    originalInterpretationState: slot.originalInterpretationState,
+    firstPublication: slot.firstPublication,
+    flags: {
+      enabledNow: slot.flags.enabledNow,
+      disabledDuringWindow: slot.flags.disabledDuringWindow,
+      policyHistoryInconsistent: slot.flags.policyHistoryInconsistent,
+      originStopNow: slot.flags.originStopNow,
+      originStopDuringWindow: slot.flags.originStopDuringWindow,
+      interrupted: slot.flags.interrupted,
+      overdue: slot.flags.overdue,
+      approvedLater: slot.flags.approvedLater,
+      policyDisabledAtAttempt: slot.flags.policyDisabledAtAttempt,
+      hasOutstandingReview: slot.flags.hasOutstandingReview,
+      hasHistoricalDelivery: slot.flags.hasHistoricalDelivery,
+    },
+    measures: slot.measures,
+  };
+}
+
+export function historicalClosedSlotAccounting(report: OperationReport): Record<string, unknown> {
+  const entries = report.slots
+    .filter((slot) => slot.window === 'closed')
+    .map(
+      (slot) =>
+        [`${slot.sourceKey}|${slot.localDate}`, slotAccountingProjection(slot)] as const,
+    )
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+  return Object.fromEntries(entries);
 }
 
 export interface SimulationServices {
@@ -828,6 +921,70 @@ export function compareSemanticSnapshots(
       currentShoppingEntries: target.currentShopping.length,
       tables: Object.keys(target.tableCounts).length,
     },
+  };
+}
+
+export interface ReplayVerificationFacts {
+  runMatches: boolean;
+  expectedCaptureIds: string[];
+  linkedCaptureIds: string[];
+  captureLinkMatches: boolean;
+  predecessorSuperseded: boolean;
+  soleActivePublicationMatches: boolean;
+}
+
+export async function readReplayVerification(
+  db: Db,
+  input: {
+    predecessorPublicationId: string;
+    replayInterpretationId: string;
+    replayPublicationId: string;
+    expectedRunId: string;
+  },
+): Promise<ReplayVerificationFacts> {
+  const { sql } = await import('kysely');
+  const replayRun = await sql<{ runId: string }>`
+    select i.run_id::text as "runId"
+    from interpretation i where i.id = ${input.replayInterpretationId}::bigint
+  `.execute(db);
+  const expectedCaptureRows = await sql<{ captureId: string }>`
+    select id::text as "captureId" from capture
+    where run_id = ${input.expectedRunId}::bigint order by id
+  `.execute(db);
+  const linkedCaptureRows = await sql<{ captureId: string }>`
+    select distinct se.capture_id::text as "captureId"
+    from stage s
+    join stage_evidence se on se.stage_id = s.id
+    where s.interpretation_id = ${input.replayInterpretationId}::bigint
+    order by 1
+  `.execute(db);
+  const predecessorRow = await sql<{ supersededAt: Date | null }>`
+    select superseded_at as "supersededAt" from publication
+    where id = ${input.predecessorPublicationId}::bigint
+  `.execute(db);
+  const activeAfterReplay = await sql<{ id: string; interpretationId: string }>`
+    select p.id::text as id, p.interpretation_id::text as "interpretationId"
+    from publication p
+    where p.scope_id = (select scope_id from publication where id = ${input.predecessorPublicationId}::bigint)
+      and p.scheduled_for = (select scheduled_for from publication where id = ${input.predecessorPublicationId}::bigint)
+      and p.superseded_at is null
+  `.execute(db);
+  const expectedCaptureIds = expectedCaptureRows.rows.map((row) => row.captureId);
+  const linkedCaptureIds = linkedCaptureRows.rows.map((row) => row.captureId);
+  return {
+    runMatches: replayRun.rows[0]?.runId === input.expectedRunId,
+    expectedCaptureIds,
+    linkedCaptureIds,
+    captureLinkMatches:
+      expectedCaptureIds.length > 0 &&
+      linkedCaptureIds.length === expectedCaptureIds.length &&
+      linkedCaptureIds.every((id, index) => id === expectedCaptureIds[index]),
+    predecessorSuperseded:
+      predecessorRow.rows[0] !== undefined && predecessorRow.rows[0].supersededAt !== null,
+    soleActivePublicationMatches:
+      activeAfterReplay.rows.length === 1 &&
+      activeAfterReplay.rows[0]?.id === input.replayPublicationId &&
+      activeAfterReplay.rows[0]?.interpretationId === input.replayInterpretationId,
   };
 }
 
