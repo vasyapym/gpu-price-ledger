@@ -247,6 +247,7 @@ export interface CalendarStatusRow {
     | 'failed'
     | 'quarantined'
     | 'review_required'
+    | 'rejected'
     | 'accepted'
     | 'published';
   suspensionIntervals: SuspensionInterval[];
@@ -445,6 +446,17 @@ export async function getDailyStatus(
     const suspensionKind: 'none' | 'partial' | 'full' =
       intervals.length === 0 ? 'none' : fullWindowCovered ? 'full' : 'partial';
 
+    const rejectionRows = await sql<{ count: number }>`
+      select count(*)::int as count
+      from ledger_decision d
+      join interpretation i on i.id = d.prior_interpretation_id
+      join run r on r.id = i.run_id
+      where d.action = 'reject'
+        and r.enrollment_id = ${slot.enrollmentId}::bigint
+        and r.local_date = ${slot.localDate}::date
+        and r.acquisition_origin = ${input.origin}
+    `.execute(db);
+    const rejected = Number(rejectionRows.rows[0]?.count ?? 0) > 0;
     const latestAttempt = attempts[attempts.length - 1] ?? null;
     const rootAttempt = attempts.find((attempt) => attempt.initialInterpretationId !== null) ?? null;
     const originalInterpretationState = rootAttempt?.initialInterpretationState ?? null;
@@ -464,6 +476,8 @@ export async function getDailyStatus(
       derivedState = 'failed';
     } else if (latestAttempt.status === 'quarantined') {
       derivedState = 'quarantined';
+    } else if (originalInterpretationState === 'review_required' && rejected && !active) {
+      derivedState = 'rejected';
     } else if (originalInterpretationState === 'review_required') {
       derivedState = 'review_required';
     } else if (active) {

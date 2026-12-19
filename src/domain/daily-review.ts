@@ -8,13 +8,13 @@ import { getLedgerIdentity } from './profile-guard.js';
 import { publishTx } from './publication.js';
 import {
   canonicalJson,
-  createReviewedAdapter,
   digestValue,
   type ReviewedBoundary,
   type ReviewedRequiredRequest,
   type ReviewedSourceKey,
 } from './reviewed-config.js';
 import type { WriterSession } from './writer-session.js';
+import { evaluateDailyGateTx } from './watchlist-gate.js';
 
 interface ReviewTargetRow {
   id: string;
@@ -99,11 +99,11 @@ interface PreloadedCapture extends StageCaptureInput {
 }
 
 async function preloadEvidence(
-  session: WriterSession,
+  db: WriterSession['db'] | Tx,
   runId: string,
   evidenceDir: string,
 ): Promise<PreloadedCapture[]> {
-  const rows = await session.db
+  const rows = await db
     .selectFrom('capture')
     .innerJoin('blob', 'blob.sha256', 'capture.body_hash')
     .select([
@@ -260,16 +260,18 @@ function parseRequiredRequests(manifest: unknown): {
 }
 
 export interface ReviewInput {
-  action: 'approve' | 'replay';
+  action: 'approve' | 'reject' | 'replay';
   interpretationId: string;
   actor: string;
   reason: string;
+  /** Literal lower-case 64-hex digest shown by inspect; required for approve/reject. */
+  reviewDigest?: string;
   expectedPublicationId?: string | null;
 }
 
 export interface ReviewResult {
-  action: 'approve' | 'replay';
-  status: 'published' | 'review_required' | 'quarantined' | 'already_resolved';
+  action: 'approve' | 'reject' | 'replay';
+  status: 'published' | 'review_required' | 'rejected' | 'quarantined' | 'already_resolved';
   alreadyResolved: boolean;
   ledgerId: string;
   runId: string;
@@ -282,6 +284,354 @@ export interface ReviewResult {
   interpretationState: string;
   hardReasons: string[];
   holdReasons: string[];
+  reviewDigest?: string | null;
+}
+
+export interface InspectionResult {
+  ledgerId: string;
+  profile: string;
+  sourceId: string;
+  sourceKey: string;
+  scopeId: string;
+  runId: string;
+  interpretationId: string;
+  scheduledFor: string;
+  localDate: string | null;
+  timezone: string | null;
+  state: string;
+  originalBuild: string;
+  originalRules: string;
+  originalCatalogVersion: string;
+  activeBuild: string;
+  activeRules: string;
+  activeCatalogVersion: string;
+  candidateFingerprint: string;
+  manifestDigest: string;
+  boundaryDigest: string | null;
+  comparisonDigest: string;
+  catalogDigest: string;
+  policyId: string | null;
+  policyDigest: string;
+  enabled: boolean;
+  expectedSlotPublicationId: string | null;
+  expectedCorrectionPublicationId: string | null;
+  baselineProjection: unknown;
+  originalHoldReasons: string[];
+  currentGateReasons: string[];
+  holdReasons: string[];
+  hardReasons: string[];
+  comparisons: unknown[];
+  rows: unknown[];
+  captures: unknown[];
+  evidenceIntegrity: Array<{ captureId: string; requestKey: string; status: string }>;
+  disposition: { action: string; decisionId: string; reviewDigest: string | null } | null;
+  reviewDigest: string;
+  canApprove: boolean;
+  canReject: boolean;
+  canReplay: boolean;
+  approvalRefusal: string | null;
+  rejectRefusal: string | null;
+}
+
+function requireAuditText(value: string | undefined, label: string): string {
+  if (typeof value !== 'string') throw new DailyError('INVALID_USAGE', `${label} must be non-empty`);
+  const trimmed = value.trim();
+  if (trimmed.length === 0) throw new DailyError('INVALID_USAGE', `${label} must be non-empty`);
+  if (trimmed.length > 1024 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(trimmed)) {
+    throw new DailyError('INVALID_USAGE', `${label} is too long or contains control characters`);
+  }
+  return trimmed;
+}
+
+function requireCanonicalId(value: string, label: string): string {
+  if (!/^[1-9]\d{0,18}$/.test(value) || BigInt(value) > 9223372036854775807n) {
+    throw new DailyError('INVALID_USAGE', `${label} must be a canonical positive decimal bigint ID`);
+  }
+  return value;
+}
+
+function requireReviewDigest(value: string | undefined): string {
+  if (typeof value !== 'string' || !/^[0-9a-f]{64}$/.test(value)) {
+    throw new DailyError('INVALID_USAGE', '--digest must be a literal lowercase 64-character SHA-256 hex string');
+  }
+  return value;
+}
+
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').sort() : [];
+}
+
+function evidenceErrorCode(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const prefix = message.split(':', 1)[0] ?? '';
+  return /^EVIDENCE_[A-Z_]+$/.test(prefix) ? prefix : 'EVIDENCE_CORRUPT';
+}
+
+async function buildInspection(
+  db: WriterSession['db'] | Tx,
+  ledgerId: string,
+  ctx: DailyContext,
+  target: ReviewTargetRow,
+): Promise<InspectionResult> {
+  const sourceKey = target.sourceKey as ReviewedSourceKey;
+  const currentBoundary = ctx.config.boundary(sourceKey).boundary;
+  const manifestInfo = parseRequiredRequests(target.manifest);
+  const quality =
+    target.qualityReport && typeof target.qualityReport === 'object'
+      ? (target.qualityReport as Record<string, unknown>)
+      : {};
+  const holdReasons = stringArray(quality.holdReasons);
+  const hardReasons = stringArray(quality.hardReasons);
+  const comparisons = Array.isArray(quality.comparisons) ? quality.comparisons : [];
+  const candidateFingerprint =
+    typeof quality.candidateFingerprint === 'string' ? quality.candidateFingerprint : '';
+  const stages = await db
+    .selectFrom('stage')
+    .select(['row_key', 'decision', 'reasons', 'payload'])
+    .where('interpretation_id', '=', target.id)
+    .orderBy('row_key')
+    .execute();
+  const rows = stages.map((row) => ({
+    rowKey: row.row_key,
+    decision: row.decision,
+    reasons: row.reasons,
+    candidate: candidateProjection(row.payload),
+  }));
+  const captureRows = await db
+    .selectFrom('capture')
+    .innerJoin('blob', 'blob.sha256', 'capture.body_hash')
+    .select([
+      'capture.id',
+      'capture.run_id',
+      'capture.request_key',
+      'capture.redacted_url',
+      'capture.fetched_at',
+      'capture.verified_at',
+      'capture.status',
+      'capture.headers_safe',
+      'capture.body_hash',
+      'blob.storage_key',
+      'blob.size_bytes',
+    ])
+    .where('capture.run_id', '=', target.runId)
+    .orderBy('capture.request_key', 'asc')
+    .orderBy('capture.id', 'asc')
+    .execute();
+  const captureProjection: Array<Record<string, unknown>> = [];
+  const evidenceIntegrity: Array<{ captureId: string; requestKey: string; status: string }> = [];
+  for (const row of captureRows) {
+    const headers = (row.headers_safe ?? {}) as { finalUrl?: string };
+    const finalUrl = typeof headers.finalUrl === 'string' ? headers.finalUrl : row.redacted_url;
+    let integrity = 'ok';
+    if (!row.body_hash || !row.storage_key) {
+      integrity = 'EVIDENCE_CORRUPT';
+    } else if (!ctx.evidenceDir) {
+      integrity = 'EVIDENCE_MISSING';
+    } else {
+      try {
+        await readVerifiedEvidence(
+          ctx.evidenceDir,
+          row.storage_key,
+          row.body_hash,
+          String(row.size_bytes),
+        );
+      } catch (error) {
+        integrity = evidenceErrorCode(error);
+      }
+    }
+    evidenceIntegrity.push({ captureId: row.id, requestKey: row.request_key, status: integrity });
+    captureProjection.push({
+      captureId: row.id,
+      requestKey: row.request_key,
+      url: row.redacted_url,
+      finalUrl,
+      status: Number(row.status),
+      fetchedAt: new Date(row.fetched_at).toISOString(),
+      verifiedAt: new Date(row.verified_at).toISOString(),
+      bodyHash: row.body_hash,
+      storageKey: row.storage_key,
+      sizeBytes: String(row.size_bytes),
+    });
+  }
+  const activePublication = await db
+    .selectFrom('publication')
+    .select('id')
+    .where('scope_id', '=', target.scopeId)
+    .where('scheduled_for', '=', target.scheduledFor)
+    .where('superseded_at', 'is', null)
+    .executeTakeFirst();
+  const existingDecision = await db
+    .selectFrom('ledger_decision')
+    .select(['id', 'action', 'actor', 'reason', 'detail'])
+    .where('prior_interpretation_id', '=', target.id)
+    .where('action', 'in', ['approve', 'reject', 'correct', 'replay'])
+    .orderBy('id', 'desc')
+    .executeTakeFirst();
+  const successor = await db
+    .selectFrom('interpretation')
+    .select('id')
+    .where('supersedes_id', '=', target.id)
+    .executeTakeFirst();
+  let baselineProjection: unknown = null;
+  try {
+    const baseline = await evaluateDailyGateTx(db, {
+      runId: target.runId,
+      scopeId: target.scopeId,
+      scheduledFor: target.scheduledFor,
+      rows: [],
+    });
+    baselineProjection = baseline.baselineProjection;
+  } catch {
+    baselineProjection = null;
+  }
+  const evidenceOk = evidenceIntegrity.length > 0 && evidenceIntegrity.every((entry) => entry.status === 'ok');
+  const boundary = target.boundary as ReviewedBoundary | null;
+  const boundaryOk =
+    boundary !== null &&
+    typeof boundary === 'object' &&
+    target.boundaryDigest === manifestInfo.boundaryDigest &&
+    canonicalJson(boundary.expectedRequests ?? null) === canonicalJson(manifestInfo.requiredRequests) &&
+    boundary.scope?.sourceKey === target.sourceKey;
+  const enrollmentOk =
+    target.enrollmentId !== null &&
+    target.localDate !== null &&
+    target.runScopeId === target.scopeId &&
+    target.runScheduledFor.getTime() === target.scheduledFor.getTime() &&
+    target.runPolicyId === target.policyId &&
+    target.policyId !== null &&
+    target.boundaryDigest !== null &&
+    target.timezone !== null;
+  const buildsMatch =
+    target.adapterBuild === currentBoundary.adapterBuild &&
+    target.rulesVersion === currentBoundary.rulesVersion &&
+    target.catalogVersion === currentBoundary.catalogVersion;
+  const comparisonOk = boundary?.comparisonDigest === currentBoundary.comparisonDigest;
+  let approvalRefusal: string | null = null;
+  if (target.state !== 'review_required') approvalRefusal = 'STALE_PREDECESSOR';
+  else if (existingDecision || successor) approvalRefusal = 'REVIEW_CONFLICT';
+  else if (!target.sourceEnabled) approvalRefusal = 'POLICY_DISABLED';
+  else if (!buildsMatch) approvalRefusal = 'REVIEW_BUILD_CHANGED';
+  else if (!boundaryOk || !enrollmentOk) approvalRefusal = 'BOUNDARY_MISMATCH';
+  else if (!comparisonOk) approvalRefusal = 'CONFIG_DRIFT';
+  else if (!evidenceOk) {
+    approvalRefusal = evidenceIntegrity.find((entry) => entry.status !== 'ok')?.status ?? 'EVIDENCE_CORRUPT';
+  }
+  let rejectRefusal: string | null = null;
+  if (target.state !== 'review_required') rejectRefusal = 'STALE_PREDECESSOR';
+  else if (existingDecision || successor) rejectRefusal = 'REVIEW_CONFLICT';
+  const detailRecord =
+    existingDecision?.detail && typeof existingDecision.detail === 'object'
+      ? (existingDecision.detail as Record<string, unknown>)
+      : null;
+  const disposition = existingDecision
+    ? {
+        action: existingDecision.action,
+        decisionId: existingDecision.id,
+        reviewDigest:
+          typeof detailRecord?.reviewDigest === 'string' ? detailRecord.reviewDigest : null,
+      }
+    : null;
+  const manifestDigest = digestValue(target.manifest ?? null);
+  const policyDigest = digestValue(currentBoundary.policy);
+  const digestInput = {
+    format: 2,
+    ledgerId,
+    profile: ctx.profile,
+    sourceId: target.sourceId,
+    scopeId: target.scopeId,
+    scheduledFor: target.scheduledFor.toISOString(),
+    runId: target.runId,
+    interpretationId: target.id,
+    state: target.state,
+    candidateFingerprint,
+    manifestDigest,
+    originalBuild: target.adapterBuild,
+    originalRules: target.rulesVersion,
+    originalCatalogVersion: target.catalogVersion,
+    activeBuild: currentBoundary.adapterBuild,
+    activeRules: currentBoundary.rulesVersion,
+    activeCatalogVersion: currentBoundary.catalogVersion,
+    catalogDigest: ctx.config.catalogDigest,
+    boundaryDigest: target.boundaryDigest,
+    comparisonDigest: currentBoundary.comparisonDigest,
+    policyId: target.policyId,
+    policyDigest,
+    enabled: target.sourceEnabled,
+    expectedSlotPublicationId: activePublication?.id ?? null,
+    expectedCorrectionPublicationId: null,
+    baselineProjection,
+    holdReasons,
+    hardReasons,
+    comparisons,
+    rows,
+    captures: captureProjection,
+    evidenceIntegrity,
+    disposition,
+  };
+  const reviewDigest = digestValue(digestInput);
+  return {
+    ledgerId,
+    profile: ctx.profile,
+    sourceId: target.sourceId,
+    sourceKey: target.sourceKey,
+    scopeId: target.scopeId,
+    runId: target.runId,
+    interpretationId: target.id,
+    scheduledFor: target.scheduledFor.toISOString(),
+    localDate: target.localDate,
+    timezone: target.timezone,
+    state: target.state,
+    originalBuild: target.adapterBuild,
+    originalRules: target.rulesVersion,
+    originalCatalogVersion: target.catalogVersion,
+    activeBuild: currentBoundary.adapterBuild,
+    activeRules: currentBoundary.rulesVersion,
+    activeCatalogVersion: currentBoundary.catalogVersion,
+    candidateFingerprint,
+    manifestDigest,
+    boundaryDigest: target.boundaryDigest,
+    comparisonDigest: currentBoundary.comparisonDigest,
+    catalogDigest: ctx.config.catalogDigest,
+    policyId: target.policyId,
+    policyDigest,
+    enabled: target.sourceEnabled,
+    expectedSlotPublicationId: activePublication?.id ?? null,
+    expectedCorrectionPublicationId: null,
+    baselineProjection,
+    originalHoldReasons: holdReasons,
+    currentGateReasons: holdReasons,
+    holdReasons,
+    hardReasons,
+    comparisons,
+    rows,
+    captures: captureProjection,
+    evidenceIntegrity,
+    disposition,
+    reviewDigest,
+    canApprove: approvalRefusal === null,
+    canReject: rejectRefusal === null,
+    canReplay: target.state !== 'building' && target.state !== 'failed',
+    approvalRefusal,
+    rejectRefusal,
+  };
+}
+
+export async function inspectInterpretation(
+  session: WriterSession,
+  ctx: DailyContext,
+  input: { interpretationId: string },
+): Promise<InspectionResult> {
+  const interpretationId = requireCanonicalId(input.interpretationId, '--interpretation-id');
+  const target = await loadTarget(session.db, interpretationId);
+  const expectedOrigin = ctx.profile === 'live' ? 'live_http' : 'simulation';
+  if (target.origin !== expectedOrigin) {
+    throw new DailyError('WRONG_PROFILE', `interpretation origin is '${target.origin}', expected '${expectedOrigin}'`);
+  }
+  const identity = await getLedgerIdentity(session.db);
+  if (identity.profile !== ctx.profile) {
+    throw new DailyError('WRONG_PROFILE', `ledger profile is '${identity.profile}', expected '${ctx.profile}'`);
+  }
+  return buildInspection(session.db, session.ledgerId, ctx, target);
 }
 
 export async function reviewInterpretation(
@@ -289,54 +639,30 @@ export async function reviewInterpretation(
   ctx: DailyContext,
   input: ReviewInput,
 ): Promise<ReviewResult> {
-  const actor = input.actor?.trim();
-  const reason = input.reason?.trim();
-  if (!actor) throw new DailyError('INVALID_USAGE', '--actor must be non-empty');
-  if (!reason) throw new DailyError('INVALID_USAGE', '--reason must be non-empty');
-  if (!/^[1-9]\d{0,18}$/.test(input.interpretationId)) {
-    throw new DailyError('INVALID_USAGE', '--interpretation-id must be a canonical positive decimal bigint ID');
-  }
+  const actor = requireAuditText(input.actor, '--actor');
+  const reason = requireAuditText(input.reason, '--reason');
+  const interpretationId = requireCanonicalId(input.interpretationId, '--interpretation-id');
   const expectedPublicationId =
     input.expectedPublicationId === undefined || input.expectedPublicationId === null || input.expectedPublicationId === ''
       ? null
-      : input.expectedPublicationId;
-  if (expectedPublicationId !== null && !/^[1-9]\d{0,18}$/.test(expectedPublicationId)) {
-    throw new DailyError('INVALID_USAGE', '--expected-publication-id must be a canonical positive decimal bigint ID');
-  }
-  const evidenceDir = ctx.evidenceDir;
-  if (!evidenceDir || evidenceDir.trim().length === 0) {
-    throw new DailyError('EVIDENCE_DIR_REQUIRED', 'explicit GPU_LEDGER_EVIDENCE_DIR is required for review');
-  }
+      : requireCanonicalId(input.expectedPublicationId, '--expected-publication-id');
+  const suppliedDigest =
+    input.action === 'approve' || input.action === 'reject'
+      ? requireReviewDigest(input.reviewDigest)
+      : null;
   const expectedOrigin = ctx.profile === 'live' ? 'live_http' : 'simulation';
-
-  // Read-only preflight: load metadata and verify original evidence files outside the transaction.
-  const preflight = await loadTarget(session.db, input.interpretationId);
-  if (preflight.origin !== expectedOrigin) {
-    throw new DailyError('WRONG_PROFILE', `interpretation origin is '${preflight.origin}', expected '${expectedOrigin}'`);
-  }
-  if (preflight.state === 'building' || preflight.state === 'failed') {
-    throw new DailyError('NOT_REVIEWABLE', `interpretation state ${preflight.state} cannot be reviewed`);
-  }
-  if (input.action === 'approve' && preflight.state !== 'review_required') {
-    throw new DailyError('STALE_PREDECESSOR', 'approval requires a review_required candidate');
-  }
-  const preCaptures = await preloadEvidence(session, preflight.runId, evidenceDir);
-  const bytesByCaptureId = new Map(preCaptures.map((capture) => [capture.captureId, capture.bytes]));
 
   return session.transaction(async (trx) => {
     const identity = await getLedgerIdentity(trx);
     if (identity.profile !== ctx.profile) {
       throw new DailyError('WRONG_PROFILE', `ledger profile is '${identity.profile}', expected '${ctx.profile}'`);
     }
-    const target = await loadTarget(trx, input.interpretationId);
+    const target = await loadTarget(trx, interpretationId);
     if (target.origin !== expectedOrigin) {
       throw new DailyError('WRONG_PROFILE', `interpretation origin is '${target.origin}', expected '${expectedOrigin}'`);
     }
     if (target.state === 'building' || target.state === 'failed') {
       throw new DailyError('NOT_REVIEWABLE', `interpretation state ${target.state} cannot be reviewed`);
-    }
-    if (input.action === 'approve' && target.state !== 'review_required') {
-      throw new DailyError('STALE_PREDECESSOR', 'approval requires a review_required candidate');
     }
     await trx.selectFrom('scope').select('id').where('id', '=', target.scopeId).forUpdate().executeTakeFirstOrThrow();
     const source = await trx
@@ -351,86 +677,224 @@ export async function reviewInterpretation(
     if (source.store_name !== reviewedSource.storeName || source.homepage !== reviewedSource.homepage) {
       throw new DailyError('CONFIG_DRIFT', `source ${target.sourceKey} metadata drifted`);
     }
+    const sourceKey = target.sourceKey as ReviewedSourceKey;
+    const currentBoundary = ctx.config.boundary(sourceKey).boundary;
 
-    // Action-boundary idempotence: a repeated approve/replay resolves the existing decision.
-    const existingDecisions = await trx
-      .selectFrom('ledger_decision')
-      .select([
-        'id',
-        'action',
-        'new_interpretation_id',
-        'new_publication_id',
-        'expected_publication_id',
-        'prior_publication_id',
-      ])
-      .where('prior_interpretation_id', '=', target.id)
-      .where('action', 'in', ['approve', 'correct', 'replay'])
-      .orderBy('id', 'desc')
-      .execute();
-    if (existingDecisions.length > 0) {
-      const existing = existingDecisions[0]!;
-      const matchesAction =
-        input.action === 'approve'
-          ? existing.action === 'approve'
-          : existing.action === 'correct' || existing.action === 'replay';
-      if (!matchesAction) {
-        throw new DailyError('ALREADY_RESOLVED', 'prior interpretation has a conflicting review decision');
+    if (input.action === 'approve' || input.action === 'reject') {
+      const existingRows = await trx
+        .selectFrom('ledger_decision')
+        .select([
+          'id',
+          'action',
+          'actor',
+          'reason',
+          'detail',
+          'new_interpretation_id',
+          'new_publication_id',
+          'expected_publication_id',
+          'prior_publication_id',
+        ])
+        .where('prior_interpretation_id', '=', target.id)
+        .where('action', 'in', ['approve', 'reject', 'correct', 'replay'])
+        .orderBy('id', 'desc')
+        .execute();
+      const existing = existingRows[0];
+      if (existing) {
+        const detail = (existing.detail ?? {}) as Record<string, unknown>;
+        const matchesAction = existing.action === input.action;
+        const recordedDigest = typeof detail.reviewDigest === 'string' ? detail.reviewDigest : null;
+        if (
+          !matchesAction ||
+          recordedDigest !== suppliedDigest ||
+          existing.actor !== actor ||
+          existing.reason !== reason
+        ) {
+          throw new DailyError('REVIEW_CONFLICT', 'prior interpretation already has an incompatible disposition');
+        }
+        if (input.action === 'reject') {
+          return {
+            action: 'reject',
+            status: 'rejected',
+            alreadyResolved: true,
+            ledgerId: session.ledgerId,
+            runId: target.runId,
+            interpretationId: target.id,
+            decisionId: existing.id,
+            publicationId: null,
+            supersededPublicationId: null,
+            priorInterpretationId: target.id,
+            expectedPublicationId: null,
+            interpretationState: 'rejected',
+            hardReasons: [],
+            holdReasons: [],
+            reviewDigest: suppliedDigest,
+          } satisfies ReviewResult;
+        }
+        const newInterp = existing.new_interpretation_id
+          ? await trx
+              .selectFrom('interpretation')
+              .select('state')
+              .where('id', '=', existing.new_interpretation_id)
+              .executeTakeFirst()
+          : undefined;
+        return {
+          action: 'approve',
+          status: 'published',
+          alreadyResolved: true,
+          ledgerId: session.ledgerId,
+          runId: target.runId,
+          interpretationId: existing.new_interpretation_id ?? target.id,
+          decisionId: existing.id,
+          publicationId: existing.new_publication_id ?? null,
+          supersededPublicationId: existing.prior_publication_id ?? null,
+          priorInterpretationId: target.id,
+          expectedPublicationId: existing.expected_publication_id ?? null,
+          interpretationState: newInterp?.state ?? 'accepted',
+          hardReasons: [],
+          holdReasons: [],
+          reviewDigest: suppliedDigest,
+        } satisfies ReviewResult;
       }
-      if (input.action === 'replay') {
+    } else {
+      const existingReplayRows = await trx
+        .selectFrom('ledger_decision')
+        .select([
+          'id',
+          'action',
+          'new_interpretation_id',
+          'new_publication_id',
+          'expected_publication_id',
+          'prior_publication_id',
+        ])
+        .where('prior_interpretation_id', '=', target.id)
+        .where('action', 'in', ['correct', 'replay'])
+        .orderBy('id', 'desc')
+        .execute();
+      const existing = existingReplayRows[0];
+      if (existing) {
         const storedExpected = existing.expected_publication_id ?? null;
         if (storedExpected !== expectedPublicationId) {
           throw new DailyError('STALE_PREDECESSOR', 'replay expected publication does not match existing decision');
         }
+        const newInterp = existing.new_interpretation_id
+          ? await trx
+              .selectFrom('interpretation')
+              .select('state')
+              .where('id', '=', existing.new_interpretation_id)
+              .executeTakeFirst()
+          : undefined;
+        const state = newInterp?.state ?? 'quarantined';
+        const publicationId = existing.new_publication_id ?? null;
+        return {
+          action: 'replay',
+          status: publicationId
+            ? 'published'
+            : state === 'review_required'
+              ? 'review_required'
+              : 'quarantined',
+          alreadyResolved: true,
+          ledgerId: session.ledgerId,
+          runId: target.runId,
+          interpretationId: existing.new_interpretation_id ?? target.id,
+          decisionId: existing.id,
+          publicationId,
+          supersededPublicationId: existing.prior_publication_id ?? null,
+          priorInterpretationId: target.id,
+          expectedPublicationId,
+          interpretationState: state,
+          hardReasons: [],
+          holdReasons: [],
+        } satisfies ReviewResult;
       }
-      const newInterp = existing.new_interpretation_id
-        ? await trx
-            .selectFrom('interpretation')
-            .select('state')
-            .where('id', '=', existing.new_interpretation_id)
-            .executeTakeFirst()
-        : undefined;
-      const state = newInterp?.state ?? 'quarantined';
-      let publicationId = existing.new_publication_id ?? null;
-      let supersededPublicationId: string | null = null;
-      if (publicationId) {
-        const priorPub = existing.prior_publication_id
-          ? existing.prior_publication_id
-          : null;
-        supersededPublicationId = priorPub;
-      }
-      return {
-        action: input.action,
-        status: publicationId
-          ? ('published' as const)
-          : state === 'review_required'
-            ? ('review_required' as const)
-            : ('quarantined' as const),
-        alreadyResolved: true,
-        ledgerId: session.ledgerId,
-        runId: target.runId,
-        interpretationId: existing.new_interpretation_id ?? target.id,
-        decisionId: existing.id,
-        publicationId,
-        supersededPublicationId,
-        priorInterpretationId: target.id,
-        expectedPublicationId,
-        interpretationState: state,
-        hardReasons: [],
-        holdReasons: [],
-      } satisfies ReviewResult;
-    }
-    if (input.action === 'approve') {
       const successor = await trx
         .selectFrom('interpretation')
         .select('id')
         .where('supersedes_id', '=', target.id)
         .executeTakeFirst();
       if (successor) {
-        throw new DailyError('ALREADY_RESOLVED', 'review_required candidate already has a successor interpretation');
+        throw new DailyError('REVIEW_CONFLICT', 'target interpretation already has a successor without replay decision');
       }
     }
+
+    if (input.action === 'reject') {
+      const inspection = await buildInspection(trx, session.ledgerId, ctx, target);
+      if (!inspection.canReject) {
+        throw new DailyError(inspection.rejectRefusal ?? 'REVIEW_CONFLICT', 'rejection is not eligible for this target');
+      }
+      if (inspection.reviewDigest !== suppliedDigest) {
+        throw new DailyError('REVIEW_STALE', 'review digest does not match current inspection facts');
+      }
+      const now = await ctx.clock.wall();
+      const decision = await trx
+        .insertInto('ledger_decision')
+        .values({
+          action: 'reject',
+          actor,
+          reason,
+          decided_at: now,
+          source_id: target.sourceId,
+          enrollment_id: target.enrollmentId,
+          prior_interpretation_id: target.id,
+          new_interpretation_id: null,
+          prior_publication_id: null,
+          new_publication_id: null,
+          expected_publication_id: null,
+          detail: {
+            reviewDigest: suppliedDigest,
+            priorState: target.state,
+            evidenceIntegrity: inspection.evidenceIntegrity,
+            baselineProjection: inspection.baselineProjection,
+          },
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      return {
+        action: 'reject',
+        status: 'rejected',
+        alreadyResolved: false,
+        ledgerId: session.ledgerId,
+        runId: target.runId,
+        interpretationId: target.id,
+        decisionId: decision.id,
+        publicationId: null,
+        supersededPublicationId: null,
+        priorInterpretationId: target.id,
+        expectedPublicationId: null,
+        interpretationState: 'rejected',
+        hardReasons: inspection.hardReasons,
+        holdReasons: inspection.holdReasons,
+        reviewDigest: suppliedDigest,
+      } satisfies ReviewResult;
+    }
+
+    if (input.action === 'approve') {
+      const inspection = await buildInspection(trx, session.ledgerId, ctx, target);
+      if (!inspection.canApprove) {
+        const refusal = inspection.approvalRefusal ?? 'REVIEW_STALE';
+        throw new DailyError(
+          refusal,
+          refusal === 'POLICY_DISABLED'
+            ? `source ${source.key} is disabled; approval refused`
+            : `approval is not eligible for this target (${refusal})`,
+        );
+      }
+      if (inspection.reviewDigest !== suppliedDigest) {
+        throw new DailyError('REVIEW_STALE', 'review digest does not match current inspection facts');
+      }
+    }
+
     if (!source.enabled) {
       throw new DailyError('POLICY_DISABLED', `source ${source.key} is disabled; review publication refused`);
+    }
+    if (
+      (target.state === 'review_required' || target.state === 'rejected' || target.state === 'quarantined') &&
+      input.action === 'replay' &&
+      ctx.profile === 'live' &&
+      target.adapterBuild === currentBoundary.adapterBuild &&
+      target.rulesVersion === currentBoundary.rulesVersion &&
+      target.catalogVersion === currentBoundary.catalogVersion
+    ) {
+      throw new DailyError('REVIEW_BUILD_CHANGED', 'replay of an unpublished hold/quarantine requires a reviewed build/rules change');
     }
 
     const manifestInfo = parseRequiredRequests(target.manifest);
@@ -468,66 +932,35 @@ export async function reviewInterpretation(
       boundaryVersion: boundaryScope.boundaryVersion,
       timezone: target.timezone,
     };
-    const currentBoundary = ctx.config.boundary(target.sourceKey as ReviewedSourceKey).boundary;
     if (currentBoundary.comparisonDigest !== boundary.comparisonDigest) {
       throw new DailyError('CONFIG_DRIFT', 'current reviewed comparison boundary differs from original enrollment');
     }
-
-    // Revalidate locked captures and evidence bytes match preflight (immutable provenance).
-    const captureRows = await trx
-      .selectFrom('capture')
-      .innerJoin('blob', 'blob.sha256', 'capture.body_hash')
-      .select([
-        'capture.id',
-        'capture.run_id',
-        'capture.request_key',
-        'capture.redacted_url',
-        'capture.fetched_at',
-        'capture.verified_at',
-        'capture.status',
-        'capture.headers_safe',
-        'capture.body_hash',
-        'blob.storage_key',
-        'blob.size_bytes',
-      ])
-      .where('capture.run_id', '=', target.runId)
-      .orderBy('capture.request_key', 'asc')
-      .execute();
-    const preByKey = new Map(preCaptures.map((capture) => [capture.captureId, capture]));
-    if (captureRows.length !== preCaptures.length) {
-      throw new DailyError('EVIDENCE_CORRUPT', 'daily capture set changed during review');
+    if (!ctx.evidenceDir || ctx.evidenceDir.trim().length === 0) {
+      throw new DailyError('EVIDENCE_DIR_REQUIRED', 'explicit GPU_LEDGER_EVIDENCE_DIR is required for review');
     }
-    const stageCaptures: StageCaptureInput[] = [];
-    for (const row of captureRows) {
-      const pre = preByKey.get(row.id);
-      if (
-        !pre ||
-        !row.body_hash ||
-        pre.requestKey !== row.request_key ||
-        pre.url !== row.redacted_url ||
-        pre.bodyHash !== row.body_hash ||
-        pre.storageKey !== row.storage_key ||
-        String(row.size_bytes) !== pre.sizeBytes ||
-        !bytesByCaptureId.has(row.id)
-      ) {
-        throw new DailyError('EVIDENCE_CORRUPT', 'daily capture metadata changed during review');
-      }
-      const headers = (row.headers_safe ?? {}) as { finalUrl?: string };
-      const finalUrl = typeof headers.finalUrl === 'string' ? headers.finalUrl : row.redacted_url;
-      stageCaptures.push({
-        captureId: row.id,
-        requestKey: row.request_key,
-        url: row.redacted_url,
-        finalUrl,
-        status: Number(row.status),
-        bytes: bytesByCaptureId.get(row.id)!,
-        fetchedAt: new Date(row.fetched_at).toISOString(),
-        verifiedAt: new Date(row.verified_at).toISOString(),
-        bodyHash: row.body_hash,
-      });
+    let preloadedCaptures: PreloadedCapture[];
+    try {
+      preloadedCaptures = await preloadEvidence(trx, target.runId, ctx.evidenceDir);
+    } catch (error) {
+      const code = evidenceErrorCode(error);
+      throw new DailyError(code, `retained evidence is unavailable or corrupt (${code})`);
     }
+    const stageCaptures: StageCaptureInput[] = preloadedCaptures.map((capture) => ({
+      captureId: capture.captureId,
+      requestKey: capture.requestKey,
+      url: capture.url,
+      finalUrl: capture.finalUrl,
+      status: capture.status,
+      bytes: capture.bytes,
+      fetchedAt: capture.fetchedAt,
+      verifiedAt: capture.verifiedAt,
+      bodyHash: capture.bodyHash,
+    }));
 
-    const activePub = await trx
+    let activePub:
+      | { id: string; interpretation_id: string }
+      | undefined;
+    activePub = await trx
       .selectFrom('publication')
       .select(['id', 'interpretation_id'])
       .where('scope_id', '=', target.scopeId)
@@ -548,18 +981,10 @@ export async function reviewInterpretation(
     let adapterBuild: string;
     let rulesVersion: string;
     let catalogVersion: string;
-    const sourceKey = target.sourceKey as ReviewedSourceKey;
     if (input.action === 'approve') {
       adapterBuild = target.adapterBuild;
       rulesVersion = target.rulesVersion;
       catalogVersion = target.catalogVersion;
-      if (
-        adapterBuild !== currentBoundary.adapterBuild ||
-        rulesVersion !== currentBoundary.rulesVersion ||
-        catalogVersion !== currentBoundary.catalogVersion
-      ) {
-        throw new DailyError('REVIEW_INPUT_CHANGED', 'interpretation versions changed; use replay');
-      }
       adapter = resolveDailyAdapter(ctx, adapterBuild, sourceKey, { review: true });
     } else {
       adapter = resolveDailyAdapter(ctx, currentBoundary.adapterBuild, sourceKey, { review: true });
@@ -574,7 +999,12 @@ export async function reviewInterpretation(
       priorQuality && typeof priorQuality.candidateFingerprint === 'string'
         ? priorQuality.candidateFingerprint
         : null;
-
+    const purpose =
+      input.action === 'approve'
+        ? 'approval'
+        : target.state === 'accepted'
+          ? 'correction'
+          : 'replay';
     const staged = await stageInterpretationTx(trx, {
       runId: target.runId,
       scopeId: target.scopeId,
@@ -594,14 +1024,17 @@ export async function reviewInterpretation(
       scopeSpec,
       captures: stageCaptures,
       priorInterpretationId: target.id,
-      purpose: input.action === 'approve' ? 'approval' : 'correction',
+      priorInterpretationState: target.state,
+      purpose,
       createdAt: now,
-      explicitVerdict:
-        input.action === 'approve'
-          ? { accept: true }
-          : target.state === 'accepted'
-            ? { accept: true }
-            : undefined,
+      ...(input.action === 'approve'
+        ? {
+            approvalAuthorization: {
+              reviewDigest: suppliedDigest!,
+              priorInterpretationId: target.id,
+            },
+          }
+        : {}),
       baseline: null,
       expectedSourceSellerKey: reviewedSource.sellerKey,
     });
@@ -616,7 +1049,7 @@ export async function reviewInterpretation(
       }
       if (priorFingerprint === null || staged.candidateFingerprint !== priorFingerprint) {
         throw new DailyError(
-          'REVIEW_INPUT_CHANGED',
+          'REVIEW_STALE',
           're-decoded candidate fingerprint changed; replay is required instead of approval',
         );
       }
@@ -668,7 +1101,7 @@ export async function reviewInterpretation(
       const decision = await trx
         .insertInto('ledger_decision')
         .values({
-          action: activePub ? 'correct' : input.action === 'approve' ? 'approve' : 'replay',
+          action: input.action === 'approve' ? 'approve' : activePub ? 'correct' : 'replay',
           actor,
           reason,
           decided_at: now,
@@ -681,6 +1114,7 @@ export async function reviewInterpretation(
           expected_publication_id: activePub ? expectedPublicationId : null,
           detail: {
             requestedAction: input.action,
+            ...(suppliedDigest ? { reviewDigest: suppliedDigest } : {}),
             publicationMode: mode.kind,
             priorState: target.state,
             newState: staged.state,
@@ -720,6 +1154,7 @@ export async function reviewInterpretation(
         interpretationState: staged.state,
         hardReasons: staged.hardReasons,
         holdReasons: staged.holdReasons,
+        ...(suppliedDigest ? { reviewDigest: suppliedDigest } : {}),
       } satisfies ReviewResult;
     }
 

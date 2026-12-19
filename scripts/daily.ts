@@ -22,9 +22,13 @@ import {
   provisionReviewedLedger,
   requireNonBlank,
 } from '../src/domain/daily-ledger.js';
-import { reviewInterpretation } from '../src/domain/daily-review.js';
+import { inspectInterpretation, reviewInterpretation } from '../src/domain/daily-review.js';
+import { collectDailyCurrentDay, retryFailedDailyRun, type AttemptResult } from '../src/domain/daily-collect.js';
+import { initializeLiveEvidenceRoot } from '../src/domain/live-evidence.js';
+import { inspectCaptureById, storageReport } from '../src/domain/live-operations.js';
+import { createLiveAcquisition } from '../src/domain/native-acquisition.js';
 import { createInitialDatabaseProfileGuard, getLedgerIdentity } from '../src/domain/profile-guard.js';
-import { loadReviewedConfig, type ReviewedConfig, type ReviewedSourceKey } from '../src/domain/reviewed-config.js';
+import { LIVE_WORKER_IMPLEMENTED, loadReviewedConfig, type ReviewedConfig, type ReviewedSourceKey } from '../src/domain/reviewed-config.js';
 import {
   ClockSkewError,
   SessionError,
@@ -41,14 +45,23 @@ function parseOptions(
   args: string[],
   allowed: readonly string[],
   required: readonly string[] = [],
+  flagNames: readonly string[] = [],
 ): Record<string, string> {
   const allowedSet = new Set(allowed);
+  const flagSet = new Set(flagNames);
   const options: Record<string, string> = {};
   for (let index = 0; index < args.length; index += 1) {
     const token = args[index]!;
     if (!token.startsWith('--') || token === '--') fail('INVALID_USAGE', `unexpected positional argument: ${token}`);
     const name = token.slice(2);
     if (!allowedSet.has(name)) fail('INVALID_USAGE', `unknown option: --${name}`);
+    if (flagSet.has(name)) {
+      if (name in options) fail('INVALID_USAGE', `duplicate option: --${name}`);
+      const next = args[index + 1];
+      if (next !== undefined && !next.startsWith('--')) fail('INVALID_USAGE', `--${name} is a naked boolean flag`);
+      options[name] = 'true';
+      continue;
+    }
     const value = args[index + 1];
     if (value === undefined || value.startsWith('--')) fail('INVALID_USAGE', `missing value for --${name}`);
     if (name in options) fail('INVALID_USAGE', `duplicate option: --${name}`);
@@ -160,6 +173,18 @@ async function operatorSourceSummary(
     `.execute(db);
     const safetyRow = safety.rows[0];
     const blockedAt = safetyRow?.blocked_at ? new Date(safetyRow.blocked_at).toISOString() : null;
+    const baseline = await sql<{ present: boolean }>`
+      select exists(
+        select 1 from publication p
+        join interpretation i on i.id = p.interpretation_id
+        join run r on r.id = i.run_id
+        join scope s on s.id = p.scope_id
+        where s.source_id = ${source.id}::bigint
+          and r.acquisition_origin = 'live_http'
+          and i.state = 'accepted'
+          and p.superseded_at is null
+      ) as present
+    `.execute(db);
     rows.push({
       sourceKey: key,
       configured: true,
@@ -171,6 +196,10 @@ async function operatorSourceSummary(
       blockedAtToken: blockedAt,
       blockReason: safetyRow?.block_reason ?? null,
       nextAllowedAt: safetyRow?.next_allowed_at_text ?? null,
+      liveWorkerImplemented: LIVE_WORKER_IMPLEMENTED,
+      transportImplemented: true,
+      reviewedRegionRuleAvailable: key !== 'regard',
+      approvedLiveBaselinePresent: baseline.rows[0]?.present === true,
     });
   }
   return rows;
@@ -269,6 +298,7 @@ async function commandValidate() {
       semanticConfigDigest: config.semanticConfigDigest,
       enrollmentCount: enrollments.length,
       evidenceRootChecked,
+      liveWorkerImplemented: LIVE_WORKER_IMPLEMENTED,
       sources,
     };
   });
@@ -289,6 +319,11 @@ async function commandPlan(options: Record<string, string>) {
     const { ledgerId } = await requireLiveProfile(db);
     const asOf = await dbEvaluationInstant(db);
     const slots = await listExpectedSlots(db, { from, to, asOf, sourceKey });
+    const sourcesSnapshot = await operatorSourceSummary(db, config);
+    const unknownRecovery = await sql<{ count: number }>`
+      select count(*)::int as count from origin_safety
+      where block_reason in ('UNKNOWN_DISPATCH', 'UNKNOWN_DISPATCH_OUTCOME')
+    `.execute(db);
     const expected = slots.map((slot) => ({
       enrollmentId: slot.enrollmentId,
       scopeId: slot.scopeId,
@@ -300,6 +335,18 @@ async function commandPlan(options: Record<string, string>) {
       timezone: slot.timezone,
       windowState: slot.windowState,
       enabledNow: slot.enabled,
+      acquisitionEligible: slot.enabled && config.boundary(slot.sourceKey as ReviewedSourceKey).boundaryDigest === slot.boundaryDigest,
+      acquisitionBlocker: !slot.enabled
+        ? 'POLICY_DISABLED'
+        : config.boundary(slot.sourceKey as ReviewedSourceKey).boundaryDigest !== slot.boundaryDigest
+          ? 'CONFIG_DRIFT'
+          : null,
+      publicationEligible: slot.enabled && slot.sourceKey !== 'regard',
+      publicationBlocker: !slot.enabled
+        ? 'POLICY_DISABLED'
+        : slot.sourceKey === 'regard'
+          ? 'REGION_EVIDENCE_UNVERIFIED'
+          : null,
     }));
     const proposedSlots =
       options['proposed-start'] !== undefined
@@ -324,6 +371,10 @@ async function commandPlan(options: Record<string, string>) {
         expectedCount: expected.length,
         expectedSlots: expected,
         proposedSlots,
+        sources: sourcesSnapshot,
+        liveWorkerImplemented: LIVE_WORKER_IMPLEMENTED,
+        sourceCommissioningFactsDerived: true,
+        unknownRecoveryPendingCount: Number(unknownRecovery.rows[0]?.count ?? 0),
       },
     };
   });
@@ -484,10 +535,24 @@ async function commandEnable(options: Record<string, string>) {
 async function commandClearOrigin(options: Record<string, string>) {
   const sourceKey = requireNonBlank(options.source, '--source');
   sourceKeyOption(sourceKey);
-  const expectedBlockedAt = requireNonBlank(options['expected-blocked-at'], '--expected-blocked-at');
   const actor = requireNonBlank(options.actor, '--actor');
   const reason = requireNonBlank(options.reason, '--reason');
   const config = await loadReviewedConfig();
+  let expectedBlockedAt = options['expected-blocked-at'];
+  if (expectedBlockedAt === undefined) {
+    expectedBlockedAt = await readOperationalDb(async (db) => {
+      await requireLiveProfile(db);
+      const origin = new URL(config.sources[sourceKey as ReviewedSourceKey].homepage).origin;
+      const row = await sql<{ blocked_at: Date | null }>`
+        select case when blocked_at = '-infinity'::timestamptz then null else blocked_at end as blocked_at
+        from origin_safety where origin = ${origin}
+      `.execute(db);
+      const blocked = row.rows[0]?.blocked_at;
+      if (!blocked) fail('NOT_BLOCKED', `origin ${origin} is not currently blocked`);
+      return new Date(blocked).toISOString();
+    });
+  }
+  expectedBlockedAt = requireNonBlank(expectedBlockedAt, '--expected-blocked-at');
   const url = requireDatabaseUrl();
   const opened = await runWithWriterSession(
     url,
@@ -504,32 +569,179 @@ async function commandClearOrigin(options: Record<string, string>) {
   };
 }
 
-async function commandNotImplemented(options: Record<string, string>, command: 'collect' | 'retry') {
-  if (command === 'collect') {
-    if (Object.keys(options).length > 0) fail('INVALID_USAGE', 'collect accepts no options');
-  } else {
-    const runId = requireNonBlank(options['run-id'], '--run-id');
-    if (!/^[1-9]\d{0,18}$/.test(runId)) fail('INVALID_USAGE', '--run-id must be canonical positive decimal');
+const ORDINARY_NO_WORK_SKIP = new Set([
+  'PRE_OPEN',
+  'NOT_ENROLLED',
+  'WINDOW_CLOSED',
+  'POLICY_DISABLED',
+  'ALREADY_PUBLISHED',
+]);
+
+function resultNeedsAttention(result: AttemptResult): boolean {
+  if (result.status === 'failed' || result.status === 'quarantined' || result.status === 'review_required') {
+    return true;
   }
+  if (result.status === 'skipped') return !ORDINARY_NO_WORK_SKIP.has(result.reasonCode);
+  return false;
+}
+
+async function commandCollect(options: Record<string, string>) {
+  if (options.live !== 'true') fail('INVALID_USAGE', 'collect requires --live');
   const url = requireDatabaseUrl();
-  await loadReviewedConfig();
-  // Production dependency graph has no live HTTP acquisition implementation.
+  const config = await loadReviewedConfig();
+  const evidenceDir = requireEvidenceDir();
+  const acquisition = createLiveAcquisition(config);
   const opened = await runWithWriterSession(
     url,
     { requireSchema: true, verifyClock: true, expectedProfile: 'live' },
-    async () => {
-      fail('NOT_IMPLEMENTED', `${command} requires the live HTTP acquisition head; no attempt was opened`);
+    async (session) => {
+      const ctx = withContext(session, config, evidenceDir);
+      return collectDailyCurrentDay(session, ctx, { acquisition });
     },
   );
   if (opened.busy) return { exitCode: 3, body: { status: 'busy', pid: opened.pid } };
-  return { exitCode: 4, body: { status: 'refused', code: 'NOT_IMPLEMENTED' } };
+  const attention = opened.value.results.some(resultNeedsAttention);
+  return {
+    exitCode: attention ? 2 : 0,
+    body: {
+      ...opened.value,
+      status: attention ? 'partial' : 'ok',
+      command: 'collect',
+      ledgerId: opened.ledgerId,
+      profile: 'live',
+    },
+  };
 }
 
-async function commandReview(options: Record<string, string>, action: 'approve' | 'replay') {
+async function commandRetry(options: Record<string, string>) {
+  if (options.live !== 'true') fail('INVALID_USAGE', 'retry requires --live');
+  const runId = requireNonBlank(options['run-id'], '--run-id');
+  if (!/^[1-9]\d{0,18}$/.test(runId) || BigInt(runId) > 9223372036854775807n) {
+    fail('INVALID_USAGE', '--run-id must be canonical positive decimal');
+  }
+  const url = requireDatabaseUrl();
+  const config = await loadReviewedConfig();
+  const evidenceDir = requireEvidenceDir();
+  const acquisition = createLiveAcquisition(config);
+  const opened = await runWithWriterSession(
+    url,
+    { requireSchema: true, verifyClock: true, expectedProfile: 'live' },
+    async (session) => {
+      const ctx = withContext(session, config, evidenceDir);
+      return retryFailedDailyRun(session, ctx, { acquisition }, { runId });
+    },
+  );
+  if (opened.busy) return { exitCode: 3, body: { status: 'busy', pid: opened.pid } };
+  const result = opened.value;
+  let exitCode = 0;
+  if (result.status === 'failed' || result.status === 'quarantined' || result.status === 'review_required') {
+    exitCode = 2;
+  } else if (result.status === 'skipped') {
+    if (result.reasonCode === 'RETRY_INELIGIBLE' || result.reasonCode === 'CONFIG_DRIFT') exitCode = 4;
+    else if (result.reasonCode === 'PRE_OPEN' || result.reasonCode === 'WINDOW_CLOSED') exitCode = 0;
+    else exitCode = 2;
+  }
+  return {
+    exitCode,
+    body: { ...result, command: 'retry', ledgerId: opened.ledgerId, profile: 'live' },
+  };
+}
+
+async function commandEvidenceInit(options: Record<string, string>) {
+  const actor = requireNonBlank(options.actor, '--actor');
+  const reason = requireNonBlank(options.reason, '--reason');
+  const url = requireDatabaseUrl();
+  const config = await loadReviewedConfig();
+  const evidenceDir = requireEvidenceDir();
+  const opened = await runWithWriterSession(
+    url,
+    { requireSchema: true, verifyClock: true, expectedProfile: 'live' },
+    async (session) => {
+      const ctx = withContext(session, config, evidenceDir);
+      return initializeLiveEvidenceRoot(session, ctx, { actor, reason });
+    },
+  );
+  if (opened.busy) return { exitCode: 3, body: { status: 'busy', pid: opened.pid } };
+  return {
+    exitCode: 0,
+    body: { ...opened.value, command: 'evidence-init', ledgerId: opened.ledgerId, profile: 'live' },
+  };
+}
+
+async function commandStorage() {
+  const url = requireDatabaseUrl();
+  const config = await loadReviewedConfig();
+  const evidenceDir = requireEvidenceDir();
+  const opened = await runWithWriterSession(
+    url,
+    { requireSchema: true, verifyClock: true, expectedProfile: 'live' },
+    async (session) => {
+      const ctx = withContext(session, config, evidenceDir);
+      return storageReport(session, ctx);
+    },
+  );
+  if (opened.busy) return { exitCode: 3, body: { status: 'busy', pid: opened.pid } };
+  return {
+    exitCode: 0,
+    body: { ...opened.value, command: 'storage', ledgerId: opened.ledgerId, profile: 'live' },
+  };
+}
+
+async function commandInspectCapture(options: Record<string, string>) {
+  const captureId = requireNonBlank(options['capture-id'], '--capture-id');
+  const url = requireDatabaseUrl();
+  const config = await loadReviewedConfig();
+  const evidenceDir = requireEvidenceDir();
+  const opened = await runWithWriterSession(
+    url,
+    { requireSchema: true, verifyClock: true, expectedProfile: 'live' },
+    async (session) => {
+      const ctx = withContext(session, config, evidenceDir);
+      return inspectCaptureById(session, ctx, { captureId });
+    },
+  );
+  if (opened.busy) return { exitCode: 3, body: { status: 'busy', pid: opened.pid } };
+  return {
+    exitCode: 0,
+    body: { ...opened.value, command: 'inspect-capture', ledgerId: opened.ledgerId, profile: 'live' },
+  };
+}
+
+async function commandInspect(options: Record<string, string>) {
+  const interpretationId = requireNonBlank(options['interpretation-id'], '--interpretation-id');
+  if (!/^[1-9]\d{0,18}$/.test(interpretationId) || BigInt(interpretationId) > 9223372036854775807n) {
+    fail('INVALID_USAGE', '--interpretation-id must be a canonical positive decimal bigint ID');
+  }
+  const url = requireDatabaseUrl();
+  const config = await loadReviewedConfig();
+  const evidenceDir = requireEvidenceDir();
+  const opened = await runWithWriterSession(
+    url,
+    { requireSchema: true, verifyClock: true, expectedProfile: 'live' },
+    async (session) => {
+      const ctx = withContext(session, config, evidenceDir);
+      return inspectInterpretation(session, ctx, { interpretationId });
+    },
+  );
+  if (opened.busy) return { exitCode: 3, body: { status: 'busy', pid: opened.pid } };
+  return {
+    exitCode: 0,
+    body: { ...opened.value, command: 'inspect', ledgerId: opened.ledgerId, profile: 'live' },
+  };
+}
+
+async function commandReview(options: Record<string, string>, action: 'approve' | 'reject' | 'replay') {
   const interpretationId = requireNonBlank(options['interpretation-id'], '--interpretation-id');
   const actor = requireNonBlank(options.actor, '--actor');
   const reason = requireNonBlank(options.reason, '--reason');
   const expectedPublicationId = options['expected-publication-id'];
+  let reviewDigest: string | undefined;
+  if (action === 'approve' || action === 'reject') {
+    reviewDigest = requireNonBlank(options.digest, '--digest');
+    if (!/^[0-9a-f]{64}$/.test(reviewDigest)) {
+      fail('INVALID_USAGE', '--digest must be a literal lowercase 64-character SHA-256 hex string');
+    }
+  }
   const evidenceDir = requireEvidenceDir();
   const config = await loadReviewedConfig();
   return runSessionCommand(
@@ -542,15 +754,14 @@ async function commandReview(options: Record<string, string>, action: 'approve' 
         interpretationId,
         actor,
         reason,
+        ...(reviewDigest ? { reviewDigest } : {}),
         ...(expectedPublicationId !== undefined ? { expectedPublicationId } : {}),
       }),
     (value) => ({
       exitCode:
-        value.status === 'published' || value.alreadyResolved
-          ? 0
-          : value.status === 'review_required' || value.status === 'quarantined'
-            ? 5
-            : 0,
+        action === 'replay' && (value.status === 'review_required' || value.status === 'quarantined')
+          ? 2
+          : 0,
       body: { ...value, command: action, ledgerId: value.ledgerId, profile: 'live' },
     }),
   );
@@ -609,29 +820,54 @@ async function main(): Promise<{ exitCode: number; body: Record<string, unknown>
       );
       return commandEnable(options);
     }
-    case 'clear-origin': {
+    case 'clear-origin':
+    case 'origin-clear': {
       const options = parseOptions(
         rest,
         ['source', 'expected-blocked-at', 'actor', 'reason'],
-        ['source', 'expected-blocked-at', 'actor', 'reason'],
+        ['source', 'actor', 'reason'],
       );
       return commandClearOrigin(options);
     }
+    case 'evidence-init': {
+      const options = parseOptions(rest, ['actor', 'reason'], ['actor', 'reason']);
+      return commandEvidenceInit(options);
+    }
+    case 'storage': {
+      parseOptions(rest, []);
+      return commandStorage();
+    }
     case 'collect': {
-      const options = parseOptions(rest, []);
-      return commandNotImplemented(options, 'collect');
+      const options = parseOptions(rest, ['live'], ['live'], ['live']);
+      return commandCollect(options);
     }
     case 'retry': {
-      const options = parseOptions(rest, ['run-id'], ['run-id']);
-      return commandNotImplemented(options, 'retry');
+      const options = parseOptions(rest, ['live', 'run-id'], ['live', 'run-id'], ['live']);
+      return commandRetry(options);
+    }
+    case 'inspect-capture': {
+      const options = parseOptions(rest, ['capture-id'], ['capture-id']);
+      return commandInspectCapture(options);
+    }
+    case 'inspect': {
+      const options = parseOptions(rest, ['interpretation-id'], ['interpretation-id']);
+      return commandInspect(options);
     }
     case 'approve': {
       const options = parseOptions(
         rest,
-        ['interpretation-id', 'actor', 'reason', 'expected-publication-id'],
-        ['interpretation-id', 'actor', 'reason'],
+        ['interpretation-id', 'digest', 'actor', 'reason', 'expected-publication-id'],
+        ['interpretation-id', 'digest', 'actor', 'reason'],
       );
       return commandReview(options, 'approve');
+    }
+    case 'reject': {
+      const options = parseOptions(
+        rest,
+        ['interpretation-id', 'digest', 'actor', 'reason'],
+        ['interpretation-id', 'digest', 'actor', 'reason'],
+      );
+      return commandReview(options, 'reject');
     }
     case 'replay': {
       const options = parseOptions(
@@ -663,25 +899,25 @@ try {
         2,
       ),
     );
-    process.exitCode = 6;
+    process.exitCode = 1;
   } else if (error instanceof ClockSkewError) {
     console.log(JSON.stringify({ status: 'refused', code: 'CLOCK_SKEW', message: error.message }, null, 2));
     process.exitCode = 4;
   } else if (error instanceof DailyError) {
-    const usageCodes = new Set(['INVALID_USAGE', 'INVALID_DATE', 'INVALID_RANGE', 'NOT_FOUND']);
-    const exitCode = usageCodes.has(error.code) ? 2 : error.code === 'EVIDENCE_CORRUPT' ? 6 : 4;
     console.log(JSON.stringify({ status: 'error', code: error.code, message: error.message }, null, 2));
-    process.exitCode = exitCode;
+    process.exitCode = 4;
   } else {
     const message = error instanceof Error ? error.message : 'unknown error';
     const code = message.startsWith('CONFIG_DRIFT')
       ? 'CONFIG_DRIFT'
-      : message.startsWith('Ledger profile is')
-        ? 'WRONG_PROFILE'
-        : /not initialized|Unsupported ledger schema/i.test(message)
-          ? 'NOT_PROVISIONED'
-          : 'INTERNAL_ERROR';
+      : message.startsWith('ENV_PROXY_REFUSED')
+        ? 'ENV_PROXY_REFUSED'
+        : message.startsWith('Ledger profile is')
+          ? 'WRONG_PROFILE'
+          : /not initialized|Unsupported ledger schema/i.test(message)
+            ? 'NOT_PROVISIONED'
+            : 'INTERNAL_ERROR';
     console.log(JSON.stringify({ status: 'error', code, message }, null, 2));
-    process.exitCode = code === 'INTERNAL_ERROR' ? 6 : 4;
+    process.exitCode = code === 'INTERNAL_ERROR' ? 1 : 4;
   }
 }

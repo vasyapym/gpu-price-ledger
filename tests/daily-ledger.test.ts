@@ -7,6 +7,7 @@ import { sql, type Transaction } from 'kysely';
 import { closeDb, createDb, type Database } from '../src/db.ts';
 import { migrateToLatest } from '../src/db/migrate.ts';
 import { createSessionClock, type DailyContext } from '../src/domain/daily-clock.ts';
+import { drift30 } from '../src/domain/watchlist-gate.ts';
 import { RegardAdapter } from '../src/sources/regard/adapter.ts';
 import { CitilinkAdapter } from '../src/sources/citilink/adapter.ts';
 import {
@@ -22,6 +23,7 @@ import {
   retryFailedDailyRun,
 } from '../src/domain/daily-collect.ts';
 import {
+  inspectInterpretation,
   reviewInterpretation,
 } from '../src/domain/daily-review.ts';
 import {
@@ -89,6 +91,7 @@ async function pageBytes(productId: string): Promise<Uint8Array> {
 async function setupSim(options: {
   start?: string;
   safetyPolicy?: SafetyPolicy;
+  strictAdapters?: boolean;
 } = {}): Promise<SimSetup> {
   const target = await createFixtureDatabase();
   const db = createDb(target.url);
@@ -104,7 +107,9 @@ async function setupSim(options: {
       clock,
       config,
       evidenceDir,
-      simulationAdapters: { regard: new RegardAdapter(), citilink: new CitilinkAdapter() },
+      ...(options.strictAdapters
+        ? {}
+        : { simulationAdapters: { regard: new RegardAdapter(), citilink: new CitilinkAdapter() } }),
     };
     const opened = await runWithWriterSession(
       target.url,
@@ -179,13 +184,27 @@ async function collect(setup: SimSetup, acquisition: ScriptedAcquisition, automa
   );
 }
 
-async function approve(setup: SimSetup, interpretationId: string, expectedPublicationId?: string) {
+async function inspectInterpretationForTest(setup: SimSetup, interpretationId: string) {
+  return runSim(setup, (session) =>
+    inspectInterpretation(session, setup.ctx, { interpretationId }),
+  );
+}
+
+async function approve(
+  setup: SimSetup,
+  interpretationId: string,
+  expectedPublicationId?: string,
+  reviewDigest?: string,
+) {
+  const digest =
+    reviewDigest ?? (await inspectInterpretationForTest(setup, interpretationId)).reviewDigest;
   return runSim(setup, (session) =>
     reviewInterpretation(session, setup.ctx, {
       action: 'approve',
       interpretationId,
       actor: 'owner',
       reason: 'manual evidence approval',
+      reviewDigest: digest,
       ...(expectedPublicationId ? { expectedPublicationId } : {}),
     }),
   );
@@ -790,7 +809,7 @@ test('vertical: first hold -> offline approval -> publication -> idempotence -> 
     assert.equal(prov5060?.storeName, 'Регард');
 
     // Repeat approval is idempotent at the action boundary.
-    const repeatedApprove = await approve(setup, regardRoot.id);
+    const repeatedApprove = await approve(setup, regardRoot.id, undefined, approved.reviewDigest ?? undefined);
     assert.equal(repeatedApprove.alreadyResolved, true);
     assert.equal(repeatedApprove.decisionId, approved.decisionId);
     assert.equal(repeatedApprove.interpretationId, approvedInterpretationId);
@@ -1385,6 +1404,7 @@ test('lost commit acknowledgement and terminated writer session preserve committ
     `.execute(setup.db);
 
     // Approval commit is acknowledged by PostgreSQL, then the wrapper throws as if ack was lost.
+    const lostAckDigest = (await inspectInterpretationForTest(setup, regardRoot.rows[0]!.id)).reviewDigest;
     let lostAck = true;
     await assert.rejects(
       () =>
@@ -1410,7 +1430,8 @@ test('lost commit acknowledgement and terminated writer session preserve committ
             action: 'approve',
             interpretationId: regardRoot.rows[0]!.id,
             actor: 'owner',
-            reason: 'lost ack approval',
+            reason: 'manual evidence approval',
+            reviewDigest: lostAckDigest,
           });
         }),
       (error) => error instanceof SessionError && error.kind === 'commit_unknown',
@@ -1432,7 +1453,7 @@ test('lost commit acknowledgement and terminated writer session preserve committ
     assert.equal(afterLostAck.rows[0]?.approve_decisions, 1);
     assert.equal(afterLostAck.rows[0]?.observations, 3);
     // Next acknowledged retry returns the existing matching decision, no duplicate publication.
-    const repeat = await approve(setup, regardRoot.rows[0]!.id);
+    const repeat = await approve(setup, regardRoot.rows[0]!.id, undefined, lostAckDigest);
     assert.equal(repeat.status, 'published');
     assert.equal(repeat.alreadyResolved, true);
     assert.equal(repeat.interpretationId, afterLostAck.rows[0]?.new_interp);
@@ -1826,6 +1847,226 @@ test('PostgreSQL invariants reject immutable mutations, overlaps, malformed boun
     assert.equal(intact.rows[0]?.observations, 3);
     assert.equal(intact.rows[0]?.captures, 6);
     assert.equal(intact.rows[0]?.decisions, 1);
+  } finally {
+    await setup.cleanup();
+  }
+});
+
+
+test('strict production daily decoders: Regard quarantines for unverified region, Citilink holds baseline', async () => {
+  const setup = await setupSim({ start: '2026-12-19T06:30:00.000Z', strictAdapters: true });
+  try {
+    await enrollBoth(setup);
+    const result = await collect(setup, makeAcquisition());
+    const regard = result.results.find((row) => row.sourceKey === 'regard')!;
+    const citilink = result.results.find((row) => row.sourceKey === 'citilink')!;
+    assert.equal(regard.status, 'quarantined');
+    assert.equal(regard.publicationId, null);
+    const regardInterp = await sql<{ state: string; quality_report: any }>`
+      select i.state, i.quality_report from interpretation i
+      where i.id = ${regard.interpretationId!}::bigint
+    `.execute(setup.db);
+    assert.equal(regardInterp.rows[0]?.state, 'quarantined');
+    assert.ok(regardInterp.rows[0]?.quality_report.hardReasons.includes('REGION_EVIDENCE_UNVERIFIED'));
+
+    assert.equal(citilink.status, 'review_required');
+    assert.equal(citilink.publicationId, null);
+    const citilinkInterp = await sql<{ state: string; quality_report: any }>`
+      select i.state, i.quality_report from interpretation i
+      where i.id = ${citilink.interpretationId!}::bigint
+    `.execute(setup.db);
+    assert.equal(citilinkInterp.rows[0]?.state, 'review_required');
+    assert.ok(citilinkInterp.rows[0]?.quality_report.holdReasons.includes('BASELINE_REQUIRED'));
+
+    // All three recognized Regard pages were retained as acquisition evidence despite quarantine.
+    const captures = await sql<{ count: number }>`
+      select count(*)::int as count from capture where run_id = (
+        select run_id from interpretation where id = ${regard.interpretationId!}::bigint
+      )
+    `.execute(setup.db);
+    assert.equal(Number(captures.rows[0]?.count), 3);
+  } finally {
+    await setup.cleanup();
+  }
+});
+
+test('drift30 integer threshold and day-two 30% price movement hold', async () => {
+  assert.equal(drift30('10000', '12999'), false);
+  assert.equal(drift30('10000', '13000'), true);
+  assert.equal(drift30('10000', '7001'), false);
+  assert.equal(drift30('10000', '7000'), true);
+  assert.equal(drift30('100000000000000000', '130000000000000000'), true);
+  assert.equal(drift30('100000000000000000', '129999999999999999'), false);
+  assert.equal(drift30('10000', '10000'), false);
+  assert.throws(() => drift30('0', '100'));
+
+  const setup = await setupSim({ start: '2026-12-19T06:30:00.000Z' });
+  try {
+    await enrollBoth(setup);
+    await collect(setup, makeAcquisition());
+    const regardRoot = await sql<{ id: string }>`
+      select i.id::text from interpretation i join run r on r.id=i.run_id
+      join scope s on s.id=r.scope_id join source src on src.id=s.source_id
+      where src.key='regard' and i.supersedes_id is null
+    `.execute(setup.db);
+    assert.equal((await approve(setup, regardRoot.rows[0]!.id)).status, 'published');
+
+    setup.clock.set('2026-12-20T06:30:00.000Z');
+    const changed = makeAcquisition(async (input) => {
+      let bytes = await pageBytes(input.request.productId);
+      if (input.request.productId === '493607') {
+        const html = Buffer.from(bytes).toString('utf8');
+        const mutated = html.replace('"price": "119990.00"', '"price": "160000.00"');
+        assert.notEqual(mutated, html);
+        bytes = Buffer.from(mutated);
+      }
+      return responseBytes(input, bytes);
+    });
+    const dayTwo = await collect(setup, changed);
+    const regardDay2 = dayTwo.results.find((row) => row.sourceKey === 'regard')!;
+    assert.equal(regardDay2.status, 'review_required');
+    assert.equal(regardDay2.publicationId, null);
+    const quality = await sql<{ quality_report: any }>`
+      select quality_report from interpretation where id = ${regardDay2.interpretationId!}::bigint
+    `.execute(setup.db);
+    assert.ok(quality.rows[0]?.quality_report.holdReasons.includes('PRICE_DRIFT_30'));
+    assert.ok(
+      quality.rows[0]?.quality_report.comparisons.some(
+        (row: any) => row.boardSlug === 'asus-dual-rtx5060ti-o16g' && row.oldMinor === '11999000' && row.newMinor === '16000000',
+      ),
+    );
+  } finally {
+    await setup.cleanup();
+  }
+});
+
+test('review digest binds evidence; unavailable evidence blocks approve but allows explicit idempotent reject', async () => {
+  const setup = await setupSim({ start: '2026-12-19T06:30:00.000Z' });
+  try {
+    await enrollBoth(setup);
+    await collect(setup, makeAcquisition());
+    const citilinkRoot = await sql<{ id: string; run_id: string }>`
+      select i.id::text, i.run_id::text from interpretation i join run r on r.id=i.run_id
+      join scope s on s.id=r.scope_id join source src on src.id=s.source_id
+      where src.key='citilink' and i.supersedes_id is null
+    `.execute(setup.db);
+    const interpretationId = citilinkRoot.rows[0]!.id;
+
+    const clean = await runSim(setup, (session) =>
+      inspectInterpretation(session, setup.ctx, { interpretationId }),
+    );
+    assert.equal(clean.canApprove, true);
+    assert.equal(clean.canReject, true);
+    assert.deepEqual(clean.originalHoldReasons, ['BASELINE_REQUIRED']);
+    assert.match(clean.reviewDigest, /^[0-9a-f]{64}$/);
+
+    await assert.rejects(
+      () =>
+        runSim(setup, (session) =>
+          reviewInterpretation(session, setup.ctx, {
+            action: 'approve',
+            interpretationId,
+            actor: 'owner',
+            reason: 'wrong digest',
+            reviewDigest: '0'.repeat(64),
+          }),
+        ),
+      /REVIEW_STALE|digest/i,
+    );
+
+    const evidenceRow = await sql<{ storage_key: string }>`
+      select b.storage_key from capture c join blob b on b.sha256=c.body_hash
+      where c.run_id = ${citilinkRoot.rows[0]!.run_id}::bigint order by c.id limit 1
+    `.execute(setup.db);
+    await rm(path.join(setup.evidenceDir, evidenceRow.rows[0]!.storage_key));
+
+    const unavailable = await runSim(setup, (session) =>
+      inspectInterpretation(session, setup.ctx, { interpretationId }),
+    );
+    assert.equal(unavailable.canApprove, false);
+    assert.ok(unavailable.evidenceIntegrity.some((entry) => entry.status !== 'ok'));
+    assert.notEqual(unavailable.reviewDigest, clean.reviewDigest);
+    await assert.rejects(
+      () =>
+        runSim(setup, (session) =>
+          reviewInterpretation(session, setup.ctx, {
+            action: 'approve',
+            interpretationId,
+            actor: 'owner',
+            reason: 'approve with missing evidence',
+            reviewDigest: unavailable.reviewDigest,
+          }),
+        ),
+      /EVIDENCE_MISSING/,
+    );
+
+    const rejected = await runSim(setup, (session) =>
+      reviewInterpretation(session, setup.ctx, {
+        action: 'reject',
+        interpretationId,
+        actor: 'owner',
+        reason: 'evidence no longer retained',
+        reviewDigest: unavailable.reviewDigest,
+      }),
+    );
+    assert.equal(rejected.status, 'rejected');
+    assert.equal(rejected.alreadyResolved, false);
+    assert.equal(rejected.publicationId, null);
+    assert.equal(rejected.interpretationId, interpretationId);
+    assert.ok(rejected.decisionId);
+
+    const repeat = await runSim(setup, (session) =>
+      reviewInterpretation(session, setup.ctx, {
+        action: 'reject',
+        interpretationId,
+        actor: 'owner',
+        reason: 'evidence no longer retained',
+        reviewDigest: unavailable.reviewDigest,
+      }),
+    );
+    assert.equal(repeat.status, 'rejected');
+    assert.equal(repeat.alreadyResolved, true);
+    assert.equal(repeat.decisionId, rejected.decisionId);
+
+    await assert.rejects(
+      () =>
+        runSim(setup, (session) =>
+          reviewInterpretation(session, setup.ctx, {
+            action: 'approve',
+            interpretationId,
+            actor: 'owner',
+            reason: 'approve after reject',
+            reviewDigest: unavailable.reviewDigest,
+          }),
+        ),
+      /REVIEW_CONFLICT|incompatible disposition/,
+    );
+
+    const decisionRow = await sql<{
+      action: string;
+      new_interpretation_id: string | null;
+      new_publication_id: string | null;
+      review_digest: string | null;
+      reject_count: number;
+    }>`
+      select action, new_interpretation_id::text, new_publication_id::text,
+             detail->>'reviewDigest' as review_digest,
+             (select count(*)::int from ledger_decision where action='reject') as reject_count
+      from ledger_decision where action='reject' order by id limit 1
+    `.execute(setup.db);
+    assert.equal(decisionRow.rows[0]?.action, 'reject');
+    assert.equal(decisionRow.rows[0]?.new_interpretation_id, null);
+    assert.equal(decisionRow.rows[0]?.new_publication_id, null);
+    assert.equal(decisionRow.rows[0]?.review_digest, unavailable.reviewDigest);
+    assert.equal(decisionRow.rows[0]?.reject_count, 1);
+
+    const status = await getDailyStatus(setup.db, {
+      origin: 'simulation',
+      from: '2026-12-19',
+      to: '2026-12-20',
+      asOf: new Date('2026-12-19T07:00:00.000Z'),
+    });
+    assert.equal(status.find((row) => row.sourceKey === 'citilink')?.derivedState, 'rejected');
   } finally {
     await setup.cleanup();
   }

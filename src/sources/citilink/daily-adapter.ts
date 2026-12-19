@@ -122,7 +122,7 @@ function identityConflicts(boardSlug: string, title: string, brand: string | nul
   const expectedGb = cap?.[1];
   if (expectedGb) {
     const normalizedCyr = compactTitle.replace(/ГБ/g, 'GB');
-    if (!new RegExp(`(?:^|[^0-9])${expectedGb}GB`).test(normalizedCyr)) return true;
+    if (!normalizedCyr.includes(`${expectedGb}GB`)) return true;
   }
   return false;
 }

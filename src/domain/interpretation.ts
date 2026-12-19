@@ -10,6 +10,7 @@ import {
 import { ensureListing, ensureSeller, ensureSourceSeller } from './registry.js';
 import type { Tx } from './executor.js';
 import { digestValue } from './reviewed-config.js';
+import { evaluateDailyGateTx, type DailyGateResult } from './watchlist-gate.js';
 import type { ReviewedRequiredRequest } from './reviewed-config.js';
 
 export interface StageCaptureInput {
@@ -43,10 +44,12 @@ export interface StageInterpretationInput {
   scopeSpec: SourceScope;
   captures: StageCaptureInput[];
   priorInterpretationId: string | null;
+  priorInterpretationState?: string | null;
   purpose: 'initial' | 'approval' | 'replay' | 'correction';
   createdAt: Date;
   hardDispatchReasons?: string[] | undefined;
-  explicitVerdict?: { accept: boolean; reasons?: string[] } | null | undefined;
+  /** Internal review authorization: only reviewInterpretation supplies this after digest/evidence checks. */
+  approvalAuthorization?: { reviewDigest: string; priorInterpretationId: string } | null | undefined;
   baseline?: { eligible: boolean; baselineInterpretationId: string | null; holdReason: string | null } | null | undefined;
   expectedSourceSellerKey?: string | null;
 }
@@ -395,28 +398,62 @@ export async function stageInterpretationTx(
 
   let state: 'accepted' | 'review_required' | 'quarantined';
   let baselineInterpretationId: string | null = null;
+  let dailyGate: DailyGateResult | null = null;
   if (!input.daily) {
     state = completeBase ? 'accepted' : 'quarantined';
   } else if (!completeBase) {
     state = 'quarantined';
   } else {
-    const verdict = input.explicitVerdict;
-    if (verdict?.accept === true) {
+    const acceptedGateRows = rowPlans
+      .filter(
+        (row) =>
+          row.decision === 'accepted' &&
+          row.identity !== null &&
+          row.identity.boardSlug !== null &&
+          row.candidate !== null &&
+          row.priceMinor !== null,
+      )
+      .map((row) => ({
+        requestKey: row.expected.key,
+        boardSlug: row.identity!.boardSlug!,
+        configSlug: row.identity!.configSlug,
+        priceMinor: row.priceMinor!,
+        stock: row.candidate!.stock,
+        currency: row.candidate!.currency ?? '',
+      }));
+    dailyGate = await evaluateDailyGateTx(trx, {
+      runId: input.runId,
+      scopeId: input.scopeId,
+      scheduledFor: input.scheduledFor,
+      rows: acceptedGateRows,
+      priorInterpretationId: input.priorInterpretationId,
+    });
+    baselineInterpretationId = dailyGate.baselineInterpretationId;
+    if (input.purpose === 'approval') {
+      if (
+        !input.approvalAuthorization ||
+        !input.priorInterpretationId ||
+        input.approvalAuthorization.priorInterpretationId !== input.priorInterpretationId ||
+        !/^[0-9a-f]{64}$/.test(input.approvalAuthorization.reviewDigest)
+      ) {
+        throw new Error('APPROVAL_AUTHORIZATION_REQUIRED: daily approval needs the locked review authorization');
+      }
       state = 'accepted';
-      baselineInterpretationId = input.baseline?.baselineInterpretationId ?? null;
-    } else if (verdict?.accept === false) {
+    } else if (
+      input.purpose === 'replay' ||
+      (input.purpose === 'correction' &&
+        input.priorInterpretationState !== undefined &&
+        input.priorInterpretationState !== null &&
+        input.priorInterpretationState !== 'accepted')
+    ) {
       state = 'review_required';
-      holdReasons.add('HARD_GATE');
-      for (const reason of verdict.reasons ?? ['DRIFT_HOLD']) holdReasons.add(reason);
-      baselineInterpretationId = input.baseline?.baselineInterpretationId ?? null;
-    } else if (input.baseline && input.baseline.eligible) {
+      holdReasons.add('REPLAY_REVIEW_REQUIRED');
+      for (const reason of dailyGate.reasons) holdReasons.add(reason);
+    } else if (dailyGate.kind === 'hold') {
       state = 'review_required';
-      holdReasons.add(input.baseline.holdReason ?? 'DRIFT_GATE_NOT_READY');
-      baselineInterpretationId = input.baseline.baselineInterpretationId;
+      for (const reason of dailyGate.reasons) holdReasons.add(reason);
     } else {
-      state = 'review_required';
-      holdReasons.add(input.baseline?.holdReason ?? 'BASELINE_REQUIRED');
-      baselineInterpretationId = input.baseline?.baselineInterpretationId ?? null;
+      state = 'accepted';
     }
   }
 
@@ -434,7 +471,10 @@ export async function stageInterpretationTx(
     .sort((a, b) => (a.requestKey < b.requestKey ? -1 : a.requestKey > b.requestKey ? 1 : 0));
 
   const candidateFingerprint = digestValue({
-    format: 1,
+    format: 2,
+    adapterBuild: input.adapterBuild,
+    rulesVersion: input.rulesVersion,
+    catalogVersion: input.catalogVersion,
     expectedRequests: input.expectedRequests.map((request) => ({ key: request.key, url: request.url })),
     captures: captureProjection,
     rows: rowPlans
@@ -542,7 +582,7 @@ export async function stageInterpretationTx(
         row_key: plan.rowKey,
         payload,
         decision: plan.decision,
-        reasons: plan.reasons,
+        reasons: JSON.stringify(plan.reasons),
         binding_id: bindingId,
       })
       .returning('id')
@@ -573,7 +613,7 @@ export async function stageInterpretationTx(
   }
 
   const qualityReport: Record<string, unknown> = {
-    format: 1,
+    format: 2,
     purpose: input.purpose,
     daily: input.daily,
     expectedRequests: input.expectedRequests.length,
@@ -586,6 +626,9 @@ export async function stageInterpretationTx(
     hardReasons: [...hardReasons].sort(),
     holdReasons: [...holdReasons].sort(),
     baselineInterpretationId,
+    baselineProjection: dailyGate?.baselineProjection ?? null,
+    comparisons: dailyGate?.comparisons ?? [],
+    gateKind: dailyGate?.kind ?? null,
     candidateFingerprint,
     adapterBuild: input.adapterBuild,
     rulesVersion: input.rulesVersion,
