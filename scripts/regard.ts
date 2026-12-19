@@ -8,7 +8,11 @@ import { getOffers, getOffersWithProvenance } from '../src/domain/query.js';
 import { renderShoppingPage } from '../src/domain/render.js';
 import { ingestSourceSnapshot } from '../src/domain/source-ingest.js';
 import { RegardAdapter, regardSeeds } from '../src/sources/regard/adapter.js';
-import { ensureLocalDb } from './lib/embedded-db.js';
+import { createFixtureDatabase } from './lib/embedded-db.js';
+import {
+  latestCaptureVerificationTime,
+  resolveSavedSourceFixtureReadContext,
+} from './lib/fixture-time.js';
 import { loadRegardFixtureCaptures, regardDefinitionFromWatchlist } from './lib/regard-captures.js';
 
 const migrationsDir = path.resolve('db/migrations');
@@ -17,8 +21,8 @@ const watchlistPath = path.resolve('fixtures/watchlist-v1.json');
 const evidenceDir = path.resolve('.local/evidence');
 const outputDir = path.resolve('.local');
 
-const localDb = await ensureLocalDb();
-const db = createDb(localDb.url);
+const fixtureDb = await createFixtureDatabase();
+const db = createDb(fixtureDb.url);
 
 try {
   const applied = await migrateToLatest(db, migrationsDir);
@@ -31,7 +35,8 @@ try {
   const adapter = new RegardAdapter();
   const expectedRequests = regardSeeds(regard.items);
   const captures = await loadRegardFixtureCaptures(regard);
-  const scheduledFor = '2026-12-18T22:30:00.000Z';
+  const scheduledFor = latestCaptureVerificationTime(captures).toISOString();
+  const readContext = resolveSavedSourceFixtureReadContext(captures);
   const ingest = await ingestSourceSnapshot(db, {
     definition,
     scheduledFor,
@@ -42,7 +47,7 @@ try {
     captures,
     evidenceDir,
   });
-  const provenance = await getOffersWithProvenance(db, watchlist.market.key);
+  const provenance = await getOffersWithProvenance(db, watchlist.market.key, readContext);
   const pages: Array<{ config: string; htmlPath: string }> = [];
   const configs = [
     'rtx-3060-12gb-gddr6-desktop',
@@ -50,7 +55,7 @@ try {
     'rtx-5070-ti-16gb-gddr7-desktop',
   ];
   for (const configSlug of configs) {
-    const dto = await getOffers(db, { marketKey: watchlist.market.key, configSlug });
+    const dto = await getOffers(db, { marketKey: watchlist.market.key, configSlug, readContext });
     const html = renderShoppingPage(dto);
     const htmlPath = path.join(outputDir, `regard-${configSlug}.html`);
     await mkdir(outputDir, { recursive: true });
@@ -61,6 +66,8 @@ try {
     JSON.stringify(
       {
         migrationsApplied: applied,
+        dataMode: readContext.dataMode,
+        asOf: readContext.asOf.toISOString(),
         ingest,
         provenance,
         pages,
@@ -71,5 +78,5 @@ try {
   );
 } finally {
   await closeDb(db);
-  await localDb.stop();
+  await fixtureDb.stop();
 }

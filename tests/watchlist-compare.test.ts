@@ -12,7 +12,7 @@ import { getOffers } from '../src/domain/query.ts';
 import { ingestSourceSnapshot } from '../src/domain/source-ingest.ts';
 import { CitilinkAdapter, citilinkSeeds } from '../src/sources/citilink/adapter.ts';
 import { RegardAdapter, regardSeeds } from '../src/sources/regard/adapter.ts';
-import { startEmbeddedPostgres } from '../scripts/lib/embedded-db.ts';
+import { createFixtureDatabase } from '../scripts/lib/embedded-db.ts';
 import { loadCitilinkFixtureCaptures, citilinkDefinitionFromWatchlist } from '../scripts/lib/citilink-captures.ts';
 import { loadRegardFixtureCaptures, regardDefinitionFromWatchlist } from '../scripts/lib/regard-captures.ts';
 
@@ -20,7 +20,7 @@ const scheduledFor = '2026-12-18T22:30:00.000Z';
 const asOf = '2026-12-18T22:35:00.000Z';
 
 test('Regard + Citilink common Moscow RF scope: config-level, exact-board, freshness, config-only lane', async () => {
-  const localDb = await startEmbeddedPostgres();
+  const localDb = await createFixtureDatabase();
   const db = createDb(localDb.url);
   const evidenceDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-watchlist-evidence-'));
   try {

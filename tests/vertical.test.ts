@@ -10,10 +10,10 @@ import { seedCatalog } from '../src/domain/catalog.ts';
 import { ingestSyntheticFeed } from '../src/domain/ingest.ts';
 import { getOffers } from '../src/domain/query.ts';
 import { renderShoppingPage } from '../src/domain/render.ts';
-import { startEmbeddedPostgres } from '../scripts/lib/embedded-db.ts';
+import { createFixtureDatabase } from '../scripts/lib/embedded-db.ts';
 
 test('synthetic feed -> one config -> two merchant offers -> PostgreSQL -> shopping page', async () => {
-  const localDb = await startEmbeddedPostgres();
+  const localDb = await createFixtureDatabase();
   const db = createDb(localDb.url);
   const evidenceDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-evidence-'));
   try {

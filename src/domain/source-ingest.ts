@@ -508,12 +508,19 @@ export async function ingestSourceSnapshot(db: Db, input: SnapshotIngestInput): 
     trustClass: input.definition.source.trustClass,
     reviewedAt: input.scheduledFor,
   });
+  const captureVerifiedTimes = input.captures
+    .map((capture) => Date.parse(capture.verifiedAt))
+    .filter((time) => !Number.isNaN(time));
+  const earliestCaptureTime =
+    captureVerifiedTimes.length > 0 ? Math.min(...captureVerifiedTimes) : scheduledFor.getTime();
+  const scopeActiveFrom = new Date(Math.min(scheduledFor.getTime(), earliestCaptureTime));
   const scopeId = await ensureScope(db, sourceId, marketId, {
     locale: input.definition.scope.locale,
     channel: input.definition.scope.channel,
     assortment: input.definition.scope.assortment,
     boundaryVersion: input.definition.scope.boundaryVersion,
-    activeFrom: input.scheduledFor,
+    activeFrom: scopeActiveFrom,
+    activeUntil: null,
   });
   const scopeSpec: SourceScope = {
     sourceKey: input.definition.source.key,

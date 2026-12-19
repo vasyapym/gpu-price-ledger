@@ -4,17 +4,17 @@ import { closeDb, createDb } from '../src/db.js';
 import { migrateToLatest } from '../src/db/migrate.js';
 import { getOffers } from '../src/domain/query.js';
 import { renderShoppingPage } from '../src/domain/render.js';
-import { ensureLocalDb } from './lib/embedded-db.js';
-import { ingestWatchlistFixtures, WATCHLIST_FIXTURE_SCHEDULED_FOR } from './lib/watchlist-ingest.js';
+import { createFixtureDatabase } from './lib/embedded-db.js';
+import { ingestWatchlistFixtures } from './lib/watchlist-ingest.js';
 
-const localDb = await ensureLocalDb();
-const db = createDb(localDb.url);
+const fixtureDb = await createFixtureDatabase();
+const db = createDb(fixtureDb.url);
 const evidenceDir = path.resolve('.local/evidence');
 const outputDir = path.resolve('.local');
 
 try {
   const applied = await migrateToLatest(db, path.resolve('db/migrations'));
-  const { watchlist, results } = await ingestWatchlistFixtures(db, evidenceDir, WATCHLIST_FIXTURE_SCHEDULED_FOR);
+  const { watchlist, results, readContext } = await ingestWatchlistFixtures(db, evidenceDir);
   const marketKey = watchlist.market.key;
   const configs = [
     {
@@ -33,14 +33,16 @@ try {
   const comparisons = [];
   const pages = [];
   for (const config of configs) {
-    const configLevel = await getOffers(db, { marketKey, configSlug: config.slug });
+    const configLevel = await getOffers(db, { marketKey, configSlug: config.slug, readContext });
     const exactBoard = await getOffers(db, {
       marketKey,
       configSlug: config.slug,
       boardSlug: config.board,
+      readContext,
     });
     const toView = (dto: typeof configLevel) => ({
       comparisonLevel: dto.comparisonLevel,
+      dataMode: dto.dataMode,
       asOf: dto.asOf,
       coverage: dto.coverage,
       warnings: dto.warnings,
@@ -74,6 +76,8 @@ try {
     JSON.stringify(
       {
         migrationsApplied: applied,
+        dataMode: readContext.dataMode,
+        asOf: readContext.asOf.toISOString(),
         ingest: results,
         comparisons,
         pages,
@@ -84,5 +88,5 @@ try {
   );
 } finally {
   await closeDb(db);
-  await localDb.stop();
+  await fixtureDb.stop();
 }

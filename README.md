@@ -20,16 +20,17 @@ npm run typecheck
 npm run demo       # deterministic synthetic fixture; writes .local/demo-page.html
 npm run regard     # Regard-only real-adapter fixture snapshot + provenance + .local/regard-*.html
 npm run watchlist  # Regard + Citilink common Moscow comparison + .local/watchlist-*.html
-npm run serve      # http://127.0.0.1:3000 watchlist comparison (embeds PostgreSQL unless DATABASE_URL is set)
+npm run serve      # http://127.0.0.1:3000 watchlist comparison (disposable embedded PostgreSQL; ignores DATABASE_URL)
+npm run serve:live # read-only live mode on explicit external DATABASE_URL (no seeding/migrations)
 ```
 
-`npm run demo` and `npm test` use an embedded local PostgreSQL 18.7 process; no external network is needed after dependencies are installed. Set `DATABASE_URL` to use an existing PostgreSQL 16+ instead. The demo data is **synthetic fixture data**, clearly labelled, not live market coverage.
+`npm run demo`, `regard`, `watchlist`, default `serve`, and `npm test` always use a disposable embedded local PostgreSQL 18.7 process; no external network is needed after dependencies are installed. Fixture entry points ignore `DATABASE_URL`, so fixture data cannot seed an external ledger. `serve --live` (`npm run serve:live`) requires an explicitly supplied external `DATABASE_URL`, refuses uninitialized or synthetic-fixture databases, seeds nothing and evaluates offers with the real UTC clock. `npm run migrate` targets the explicitly supplied `DATABASE_URL`; `npm run ingest` runs synthetic fixture ingest only against a disposable embedded database. Demo/saved-source output labels its data mode and evaluation time, and is not live market coverage.
 
 ## Repository layout
 
 - `src/` — contract/schema validation, PostgreSQL/Kysely layer, domain modules (`money`, `identity`, `catalog`, `ingest`, `evidence`, `query`, `render`), NestJS HTTP composition.
 - `db/migrations/` — SQL-first PostgreSQL schema (`0001_init.sql`).
-- `scripts/` — `demo.ts`, `serve.ts`, `cli.ts`, embedded PostgreSQL helper.
+- `scripts/` — `demo.ts`, `regard.ts`, `watchlist.ts`, `serve.ts`, `cli.ts`, fixture-time and database profile factories (fixture vs operational).
 - `tests/` — node:test unit + embedded-PostgreSQL integration tests.
 - `fixtures/synthetic/step2/` — deterministic synthetic catalog and feed for the vertical slice.
 - `fixtures/sources/` — compact capture-spike fixtures from Regard/Citilink and the draft v1 watchlist.

@@ -1,4 +1,5 @@
 import { formatMoney } from './money.js';
+import { dataModeLabel } from './read-context.js';
 import type { OfferDto, OffersResponseDto } from './query.js';
 
 function escapeHtml(value: string): string {
@@ -53,6 +54,10 @@ export function renderShoppingPage(dto: OffersResponseDto): string {
     h1 { margin-bottom: .25rem; }
     .muted { color: #666; font-size: .9em; }
     .warning { background: #fff4e5; border: 1px solid #f0b35b; padding: .75rem 1rem; border-radius: 6px; }
+    .data-mode { display: inline-block; padding: .1rem .45rem; border-radius: 4px; border: 1px solid currentColor; font-weight: 600; }
+    .data-mode[data-data-mode="synthetic-example"] { color: #8a4b00; background: #fff4e5; }
+    .data-mode[data-data-mode="saved-source-example"] { color: #1f4f8a; background: #eaf2ff; }
+    .data-mode[data-data-mode="live"] { color: #1f6b36; background: #e9f7ee; }
     .summary { background: #f5f5f7; padding: 1rem; border-radius: 6px; margin: 1rem 0; }
     table { width: 100%; border-collapse: collapse; margin: 1rem 0; }
     th, td { text-align: left; padding: .65rem .5rem; border-bottom: 1px solid #e2e2e7; vertical-align: top; }
@@ -70,10 +75,12 @@ export function renderShoppingPage(dto: OffersResponseDto): string {
   ${warnings}
   <div class="summary">
     <strong>${escapeHtml(configTitle)}</strong><br>
-    Market: ${escapeHtml(dto.market.displayName)} (${escapeHtml(dto.market.country)}${dto.market.region ? `, ${escapeHtml(dto.market.region)}` : ''}) ·
+    Data mode: <span class="data-mode" data-data-mode="${escapeHtml(dto.dataMode)}">${escapeHtml(dataModeLabel(dto.dataMode))}</span>
+    (<code>${escapeHtml(dto.dataMode)}</code>) ·
     As of: ${escapeHtml(dto.asOf)} · Comparison: ${escapeHtml(dto.comparisonLevel)}<br>
+    Market: ${escapeHtml(dto.market.displayName)} (${escapeHtml(dto.market.country)}${dto.market.region ? `, ${escapeHtml(dto.market.region)}` : ''})<br>
     Sources: ${dto.coverage.publishedSources} published / ${dto.coverage.configuredSources} configured ·
-    Eligible sellers: ${dto.coverage.eligibleSellers}
+    ${dto.coverage.freshSources} fresh · Eligible sellers: ${dto.coverage.eligibleSellers}
   </div>
   ${groupsHtml || '<p>No eligible offers.</p>'}
   <footer>Prices are observed quotes; tax/shipping may be unknown. Links go to the observed seller offer.</footer>

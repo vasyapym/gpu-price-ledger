@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-export interface LocalDb {
+export interface DatabaseTarget {
   url: string;
   stop: () => Promise<void>;
 }
@@ -26,16 +26,15 @@ async function freePort(): Promise<number> {
   });
 }
 
-export async function startEmbeddedPostgres(options: { databaseDir?: string; persistent?: boolean } = {}): Promise<LocalDb> {
+async function startDisposableEmbeddedPostgres(): Promise<DatabaseTarget> {
   const port = await freePort();
-  const persistent = options.persistent ?? false;
-  const databaseDir = options.databaseDir ?? (await mkdtemp(path.join(tmpdir(), 'gpu-price-ledger-pg-')));
+  const databaseDir = await mkdtemp(path.join(tmpdir(), 'gpu-price-ledger-pg-'));
   const pg = new EmbeddedPostgres({
     databaseDir,
     user: 'postgres',
     password: 'postgres',
     port,
-    persistent,
+    persistent: false,
     autoRehydrateSymlinks: true,
     onLog: () => {},
     onError: (error) => {
@@ -50,17 +49,34 @@ export async function startEmbeddedPostgres(options: { databaseDir?: string; per
       try {
         await pg.stop();
       } finally {
-        if (!persistent) await rm(databaseDir, { recursive: true, force: true });
+        await rm(databaseDir, { recursive: true, force: true });
       }
     },
   };
 }
 
-/** Use an external DATABASE_URL when provided; otherwise start a disposable embedded PostgreSQL. */
-export async function ensureLocalDb(): Promise<LocalDb> {
-  const external = process.env.DATABASE_URL;
-  if (external && external.trim().length > 0) {
-    return { url: external, stop: async () => {} };
+/**
+ * Fixture profile: always a disposable embedded PostgreSQL database.
+ * Never reads DATABASE_URL and never returns an external connection.
+ */
+export async function createFixtureDatabase(): Promise<DatabaseTarget> {
+  return startDisposableEmbeddedPostgres();
+}
+
+/**
+ * Operational profile: requires an explicitly supplied external PostgreSQL connection string.
+ * Never creates an embedded fallback.
+ */
+export function createOperationalDatabase(connectionString: string | undefined): DatabaseTarget {
+  if (typeof connectionString !== 'string' || connectionString.trim().length === 0) {
+    throw new Error('An explicit external PostgreSQL connection string is required for operational mode.');
   }
-  return startEmbeddedPostgres();
+  const url = connectionString.trim();
+  if (!/^postgres(?:ql)?:\/\//i.test(url)) {
+    throw new Error('Operational connection string must be a postgres:// or postgresql:// URL.');
+  }
+  return {
+    url,
+    stop: async () => {},
+  };
 }

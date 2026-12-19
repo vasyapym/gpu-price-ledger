@@ -3,14 +3,27 @@ import { Controller, Get, Header, Inject, Module, Param, Query } from '@nestjs/c
 import { NestFactory } from '@nestjs/core';
 import type { INestApplication } from '@nestjs/common';
 import type { Db } from './db.js';
+import type { DatabaseProfileGuard } from './domain/profile-guard.js';
 import { getCoverage, getOffers, listConfigs, listMarkets } from './domain/query.js';
+import { createLiveReadContext, type ReadContext } from './domain/read-context.js';
 import { renderShoppingPage } from './domain/render.js';
 
-const DB_TOKEN = 'DB';
+export type ReadContextResolver = () => ReadContext;
+
+export const DB_TOKEN = 'DB';
+export const READ_CONTEXT_TOKEN = 'READ_CONTEXT';
+
+export interface HttpAppOptions {
+  readContextResolver?: ReadContextResolver;
+  profileGuard?: DatabaseProfileGuard;
+}
 
 @Controller()
 export class AppController {
-  constructor(@Inject(DB_TOKEN) private readonly db: Db) {}
+  constructor(
+    @Inject(DB_TOKEN) private readonly db: Db,
+    @Inject(READ_CONTEXT_TOKEN) private readonly resolveReadContext: ReadContextResolver,
+  ) {}
 
   @Get('/')
   @Header('Content-Type', 'text/html; charset=utf-8')
@@ -19,6 +32,7 @@ export class AppController {
     @Query('config') config?: string,
     @Query('board') board?: string,
   ): Promise<string> {
+    const readContext = this.resolveReadContext();
     const marketKey = market && market.length > 0 ? market : 'ru-moscow';
     let configSlug = config;
     if (!configSlug) {
@@ -29,6 +43,7 @@ export class AppController {
     const dto = await getOffers(this.db, {
       marketKey,
       configSlug,
+      readContext,
       ...(board && board.length > 0 ? { boardSlug: board } : {}),
     });
     return renderShoppingPage(dto);
@@ -50,32 +65,42 @@ export class AppController {
     @Query('market') market?: string,
     @Query('board') board?: string,
   ) {
+    const readContext = this.resolveReadContext();
     const marketKey = market && market.length > 0 ? market : 'ru-moscow';
     return getOffers(this.db, {
       marketKey,
       configSlug: slug,
+      readContext,
       ...(board && board.length > 0 ? { boardSlug: board } : {}),
     });
   }
 
   @Get('/v1/coverage')
   async coverage(@Query('market') market?: string) {
+    const readContext = this.resolveReadContext();
     const marketKey = market && market.length > 0 ? market : 'ru-moscow';
-    return getCoverage(this.db, marketKey);
+    return getCoverage(this.db, marketKey, readContext);
   }
 }
 
-export function buildAppModule(db: Db) {
+export function buildAppModule(db: Db, options: { readContextResolver: ReadContextResolver }) {
   class AppModule {}
   Module({
     controllers: [AppController],
-    providers: [{ provide: DB_TOKEN, useValue: db }],
+    providers: [
+      { provide: DB_TOKEN, useValue: db },
+      { provide: READ_CONTEXT_TOKEN, useValue: options.readContextResolver },
+    ],
   })(AppModule);
   return AppModule;
 }
 
-export async function createHttpApp(db: Db): Promise<INestApplication> {
-  const app = await NestFactory.create(buildAppModule(db), { logger: false });
+export async function createHttpApp(db: Db, options: HttpAppOptions = {}): Promise<INestApplication> {
+  if (options.profileGuard) {
+    await options.profileGuard.assertOperationalDatabase(db);
+  }
+  const readContextResolver = options.readContextResolver ?? (() => createLiveReadContext());
+  const app = await NestFactory.create(buildAppModule(db, { readContextResolver }), { logger: false });
   await app.init();
   return app;
 }

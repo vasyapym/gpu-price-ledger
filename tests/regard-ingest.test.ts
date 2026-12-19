@@ -13,11 +13,11 @@ import { seedCatalog } from '../src/domain/catalog.ts';
 import { getOffers, getOffersWithProvenance } from '../src/domain/query.ts';
 import { ingestSourceSnapshot, replaySourceInterpretation } from '../src/domain/source-ingest.ts';
 import { RegardAdapter, regardSeeds } from '../src/sources/regard/adapter.ts';
-import { startEmbeddedPostgres } from '../scripts/lib/embedded-db.ts';
+import { createFixtureDatabase } from '../scripts/lib/embedded-db.ts';
 import { loadRegardFixtureCaptures, regardDefinitionFromWatchlist } from '../scripts/lib/regard-captures.ts';
 
 test('Regard real adapter: complete snapshot, provenance, idempotency, isolation, replay', async () => {
-  const localDb = await startEmbeddedPostgres();
+  const localDb = await createFixtureDatabase();
   const db = createDb(localDb.url);
   const evidenceDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-regard-evidence-'));
   try {
@@ -214,6 +214,26 @@ test('Regard real adapter: complete snapshot, provenance, idempotency, isolation
     assert.equal(provReplay?.adapterBuild, 'regard@1.0.1-replay-test');
     assert.equal(provReplay?.bodyHash, expectedHash3060);
     assert.equal(provReplay?.verifiedAt, scheduledFor);
+
+    // Frozen asOf does not reconstruct transaction time: later published_at/superseded_at records still use the current authoritative publication.
+    await sql`
+      update publication set published_at = '2027-01-01T00:00:00.000Z'
+      where id = ${replay.publicationId}
+    `.execute(db);
+    await sql`
+      update publication set superseded_at = '2027-01-02T00:00:00.000Z'
+      where id = ${first.publicationId}
+    `.execute(db);
+    await sql`update binding set created_at = '2027-01-01T00:00:00.000Z'`.execute(db);
+    const frozenAfterReplay = await getOffers(db, {
+      marketKey: 'ru-moscow',
+      configSlug: 'rtx-3060-12gb-gddr6-desktop',
+      asOf: '2026-12-18T22:35:00.000Z',
+    });
+    assert.equal(
+      frozenAfterReplay.groups.flatMap((group) => group.offers)[0]?.price.minor,
+      '5299000',
+    );
   } finally {
     await closeDb(db);
     await localDb.stop();

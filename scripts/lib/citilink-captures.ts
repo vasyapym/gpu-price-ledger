@@ -2,8 +2,9 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { WatchlistFixture, WatchlistSourceFixture } from '../../src/contracts.ts';
 import type { SnapshotCaptureInput, SourceDefinition } from '../../src/domain/source-ingest.ts';
+import { SAVED_SOURCE_FIXTURE_VERIFIED_AT } from './fixture-time.ts';
 
-export const CITILINK_FIXTURE_VERIFIED_AT = '2026-12-18T22:30:00.000Z';
+export const CITILINK_FIXTURE_VERIFIED_AT = SAVED_SOURCE_FIXTURE_VERIFIED_AT;
 
 export function citilinkDefinitionFromWatchlist(
   watchlist: WatchlistFixture,

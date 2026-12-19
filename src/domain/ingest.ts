@@ -52,12 +52,14 @@ export async function ingestSyntheticFeed(
     trustClass: feed.source.trustClass,
     reviewedAt: feed.capturedAt,
   });
+  const scopeActiveFrom = new Date(Math.min(capturedAt.getTime(), verifiedAt.getTime()));
   const scopeId = await ensureScope(db, sourceId, marketId, {
     locale: feed.scope.locale,
     channel: feed.scope.channel,
     assortment: feed.scope.assortment,
     boundaryVersion: feed.scope.boundaryVersion,
-    activeFrom: feed.capturedAt,
+    activeFrom: scopeActiveFrom,
+    activeUntil: null,
   });
 
   const existingPublication = await db

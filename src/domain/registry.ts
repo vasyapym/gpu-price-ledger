@@ -82,6 +82,7 @@ export async function ensureScope(
     assortment: string;
     boundaryVersion: number;
     activeFrom: string | Date;
+    activeUntil?: string | Date | null;
   },
 ): Promise<string> {
   const existing = await db
@@ -105,7 +106,7 @@ export async function ensureScope(
       assortment: scope.assortment,
       boundary_version: scope.boundaryVersion,
       active_from: new Date(scope.activeFrom),
-      active_until: null,
+      active_until: scope.activeUntil === undefined || scope.activeUntil === null ? null : new Date(scope.activeUntil),
     })
     .returning('id')
     .executeTakeFirstOrThrow();
