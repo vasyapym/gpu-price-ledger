@@ -2,9 +2,105 @@ import { Kysely, PostgresDialect, type ColumnType, type Generated } from 'kysely
 import pg from 'pg';
 
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
+export type OptionalTimestamp = ColumnType<Date, Date | string | undefined, Date | string | undefined>;
 export type NullableTimestamp = ColumnType<Date | null, Date | string | null, Date | string | null>;
+export type DateText = ColumnType<string, string, string>;
+export type NullableDateText = ColumnType<string | null, string | null, string | null>;
+export type TimeText = ColumnType<string, string, string>;
+export type Origin = 'legacy' | 'fixture' | 'simulation' | 'live_http';
+export type InterpretationState = 'building' | 'accepted' | 'review_required' | 'quarantined' | 'failed';
+export type RunStatus = 'running' | 'completed' | 'failed' | 'quarantined';
+export type DispatchOutcome =
+  | 'captured'
+  | 'transport_error'
+  | 'http_error'
+  | 'blocked'
+  | 'invalid_response'
+  | 'late'
+  | 'not_sent'
+  | 'unknown';
+export type DecisionAction =
+  | 'provision'
+  | 'enroll'
+  | 'end_enrollment'
+  | 'disable'
+  | 'enable'
+  | 'approve'
+  | 'correct'
+  | 'replay'
+  | 'origin_block'
+  | 'origin_clear'
+  | 'policy_change';
 
 export interface Database {
+  ledger_identity: {
+    singleton: Generated<boolean>;
+    ledger_id: Generated<string>;
+    profile: 'unclassified' | 'fixture' | 'simulation' | 'live';
+    schema_contract: Generated<number>;
+    created_at: OptionalTimestamp;
+    initialized_at: NullableTimestamp;
+    initialized_by: string | null;
+    provision_digest: string | null;
+  };
+  daily_enrollment: {
+    id: Generated<string>;
+    scope_id: string;
+    policy_id: string;
+    starts_on: DateText;
+    ends_before: NullableDateText;
+    timezone: string;
+    opens_local: Generated<TimeText>;
+    boundary_digest: string;
+    boundary: unknown;
+    adapter_build: string;
+    rules_version: string;
+    catalog_version: string;
+    created_at: OptionalTimestamp;
+    created_by: string;
+    reason: string;
+  };
+  dispatch_event: {
+    id: Generated<string>;
+    run_id: string;
+    request_key: string;
+    ordinal: number;
+    reservation_id: string | null;
+    phase: 'reserved' | 'outcome';
+    origin: string;
+    event_at: OptionalTimestamp;
+    outcome: DispatchOutcome | null;
+    reason_code: string | null;
+    http_status: number | null;
+    byte_count: string | null;
+    elapsed_ms: number | null;
+    retry_after_at: NullableTimestamp;
+    body_hash: string | null;
+    capture_id: string | null;
+    detail: Generated<unknown>;
+  };
+  origin_safety: {
+    origin: string;
+    next_allowed_at: Timestamp;
+    blocked_at: NullableTimestamp;
+    block_reason: string | null;
+    updated_at: OptionalTimestamp;
+  };
+  ledger_decision: {
+    id: Generated<string>;
+    action: DecisionAction;
+    actor: string;
+    reason: string;
+    decided_at: OptionalTimestamp;
+    source_id: string | null;
+    enrollment_id: string | null;
+    prior_interpretation_id: string | null;
+    new_interpretation_id: string | null;
+    prior_publication_id: string | null;
+    new_publication_id: string | null;
+    expected_publication_id: string | null;
+    detail: Generated<unknown>;
+  };
   market: {
     id: Generated<string>;
     key: string;
@@ -98,11 +194,17 @@ export interface Database {
     scheduled_for: Timestamp;
     attempt: number;
     policy_id: string | null;
-    status: 'running' | 'completed' | 'failed' | 'quarantined';
+    status: RunStatus;
     started_at: Timestamp;
     finished_at: NullableTimestamp;
     manifest: unknown;
     stats: unknown;
+    acquisition_origin: Origin;
+    enrollment_id: string | null;
+    local_date: string | null;
+    acquisition_completed_at: NullableTimestamp;
+    reason_code: string | null;
+    retryable: boolean;
   };
   blob: {
     sha256: string;
@@ -133,7 +235,7 @@ export interface Database {
     catalog_version: string;
     policy_id: string | null;
     created_at: Timestamp;
-    state: 'building' | 'accepted' | 'quarantined' | 'failed';
+    state: InterpretationState;
     quality_report: unknown;
     supersedes_id: string | null;
   };

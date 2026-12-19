@@ -10,6 +10,7 @@
     "demo": "tsx scripts/demo.ts",
     "serve": "tsx scripts/serve.ts",
     "serve:live": "tsx scripts/serve.ts --live",
+    "daily": "tsx scripts/daily.ts",
     "migrate": "tsx scripts/cli.ts migrate",
     "ingest": "tsx scripts/cli.ts ingest",
     "regard": "tsx scripts/regard.ts",

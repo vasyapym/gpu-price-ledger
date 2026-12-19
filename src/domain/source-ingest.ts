@@ -1,21 +1,13 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
-import { sql } from 'kysely';
 import type { Db } from '../db.js';
-import type { Adapter, Capture, Issue, RequestSpec, SourceScope } from './adapter.js';
-import { ensureBinding, resolveBoardByMpn, resolveConfigByIdentityEvidence } from './catalog.js';
-import { saveEvidence } from './evidence.js';
-import { parseMoney } from './money.js';
-import {
-  ensureListing,
-  ensureMarket,
-  ensurePolicy,
-  ensureScope,
-  ensureSeller,
-  ensureSource,
-  ensureSourceSeller,
-} from './registry.js';
+import type { Adapter, Issue, RequestSpec, SourceScope } from './adapter.js';
+import { readVerifiedEvidence, saveEvidence } from './evidence.js';
+import type { Tx } from './executor.js';
+import { assertFixtureLedger } from './profile-guard.js';
+import { ensureBlobTx } from './persistence.js';
+import { publishTx } from './publication.js';
+import { ensureMarket, ensurePolicy, ensureScope, ensureSource } from './registry.js';
+import { stageInterpretationTx, type StageCaptureInput } from './interpretation.js';
 
 export interface SourceDefinition {
   market: { key: string; country: string; region: string | null; displayName: string; tz: string };
@@ -72,565 +64,6 @@ export interface SnapshotIngestResult {
   issues: Issue[];
 }
 
-interface ExistingCaptureInput {
-  requestKey: string;
-  url: string;
-  finalUrl: string;
-  status: number;
-  bytes: Uint8Array;
-  fetchedAt: string;
-  verifiedAt: string;
-  existingCaptureId: string;
-}
-
-interface ProcessParams {
-  scopeId: string;
-  sourceId: string;
-  policyId: string | null;
-  sourceKey: string;
-  marketCountry: string;
-  scopeSpec: SourceScope;
-  scheduledFor: Date;
-  adapter: Adapter;
-  adapterBuild: string;
-  rulesVersion: string;
-  catalogVersion: string;
-  expectedRequests: RequestSpec[];
-  captures: Array<SnapshotCaptureInput | ExistingCaptureInput>;
-  liveEvidence: Map<string, { sha256: string; storageKey: string; sizeBytes: string }>;
-  attempt: number;
-  supersedesId: string | null;
-  replay: boolean;
-}
-
-interface ProcessResult {
-  status: 'accepted' | 'quarantined';
-  runId: string;
-  interpretationId: string;
-  offersAccepted: number;
-  offersReview: number;
-  offersExcluded: number;
-  issues: Issue[];
-  publishedAt: Date;
-}
-
-function sha256Hex(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
-}
-
-function isExistingCapture(capture: SnapshotCaptureInput | ExistingCaptureInput): capture is ExistingCaptureInput {
-  return 'existingCaptureId' in capture;
-}
-
-function captureDigest(captures: Array<SnapshotCaptureInput | ExistingCaptureInput>): string {
-  const manifest = captures
-    .map((capture) => `${capture.requestKey}:${sha256Hex(Buffer.from(capture.bytes).toString('base64'))}`)
-    .sort();
-  return sha256Hex(manifest.join('\n'));
-}
-
-async function nextAttempt(db: Db, scopeId: string, scheduledFor: Date): Promise<number> {
-  const maxAttempt = await db
-    .selectFrom('run')
-    .select(sql<number | null>`max(attempt)::int`.as('maxAttempt'))
-    .where('scope_id', '=', scopeId)
-    .where('scheduled_for', '=', scheduledFor)
-    .executeTakeFirst();
-  return Number(maxAttempt?.maxAttempt ?? 0) + 1;
-}
-
-async function processInterpretation(db: Db, params: ProcessParams): Promise<ProcessResult> {
-  return db.transaction().execute(async (trx) => {
-    const run = await trx
-      .insertInto('run')
-      .values({
-        scope_id: params.scopeId,
-        scheduled_for: params.scheduledFor,
-        attempt: params.attempt,
-        policy_id: params.policyId,
-        status: 'running',
-        started_at: params.scheduledFor,
-        finished_at: null,
-        manifest: {
-          adapterBuild: params.adapterBuild,
-          rulesVersion: params.rulesVersion,
-          catalogVersion: params.catalogVersion,
-          expectedRequests: params.expectedRequests,
-          captureDigest: captureDigest(params.captures),
-          replay: params.replay,
-        },
-        stats: {},
-      })
-      .returning('id')
-      .executeTakeFirstOrThrow();
-
-    const captureIds = new Map<string, string>();
-    const capturesByKey = new Map<string, SnapshotCaptureInput | ExistingCaptureInput>();
-    for (const capture of params.captures) {
-      if (capturesByKey.has(capture.requestKey)) {
-        throw new Error(`duplicate capture requestKey: ${capture.requestKey}`);
-      }
-      capturesByKey.set(capture.requestKey, capture);
-      if (isExistingCapture(capture)) {
-        captureIds.set(capture.requestKey, capture.existingCaptureId);
-      } else {
-        const saved = params.liveEvidence.get(capture.requestKey);
-        if (!saved) throw new Error(`missing saved evidence for ${capture.requestKey}`);
-        await trx
-          .insertInto('blob')
-          .values({
-            sha256: saved.sha256,
-            storage_key: saved.storageKey,
-            size_bytes: saved.sizeBytes,
-            created_at: new Date(capture.fetchedAt),
-            retain_until: null,
-          })
-          .onConflict((oc) => oc.column('sha256').doNothing())
-          .execute();
-        const inserted = await trx
-          .insertInto('capture')
-          .values({
-            run_id: run.id,
-            request_key: capture.requestKey,
-            fetched_at: new Date(capture.fetchedAt),
-            verified_at: new Date(capture.verifiedAt),
-            status: capture.status,
-            redacted_url: capture.url,
-            body_hash: saved.sha256,
-            headers_safe: { finalUrl: capture.finalUrl },
-            prior_capture_id: null,
-          })
-          .returning('id')
-          .executeTakeFirstOrThrow();
-        captureIds.set(capture.requestKey, inserted.id);
-      }
-    }
-
-    const interpretation = await trx
-      .insertInto('interpretation')
-      .values({
-        run_id: run.id,
-        scope_id: params.scopeId,
-        scheduled_for: params.scheduledFor,
-        adapter_build: params.adapterBuild,
-        rules_version: params.rulesVersion,
-        catalog_version: params.catalogVersion,
-        policy_id: params.policyId,
-        created_at: params.scheduledFor,
-        state: 'building',
-        quality_report: {},
-        supersedes_id: params.supersedesId,
-      })
-      .returning('id')
-      .executeTakeFirstOrThrow();
-
-    const issues: Issue[] = [];
-    let offersAccepted = 0;
-    let offersReview = 0;
-    let offersExcluded = 0;
-    const acceptedObservations: Array<Record<string, unknown>> = [];
-    const acceptedByRequest = new Set<string>();
-
-    for (const expected of params.expectedRequests) {
-      const capture = capturesByKey.get(expected.key);
-      if (!capture) {
-        issues.push({
-          code: 'MISSING_REQUEST',
-          severity: 'scope',
-          locator: expected.key,
-          detail: `expected capture missing for ${expected.url}`,
-        });
-        continue;
-      }
-      if (capture.status !== 200) {
-        issues.push({
-          code: 'HTTP_STATUS',
-          severity: 'scope',
-          locator: expected.key,
-          detail: `capture status ${capture.status} for ${expected.url}`,
-        });
-        continue;
-      }
-      const adapterCapture: Capture = {
-        requestKey: capture.requestKey,
-        url: capture.url,
-        finalUrl: capture.finalUrl,
-        status: capture.status,
-        bytes: capture.bytes,
-        fetchedAt: capture.fetchedAt,
-        verifiedAt: capture.verifiedAt,
-      };
-      const page = params.adapter.decode(params.scopeSpec, adapterCapture);
-      issues.push(...page.issues);
-      if (page.rows.length === 0) {
-        issues.push({
-          code: 'NO_ROWS',
-          severity: 'scope',
-          locator: expected.key,
-          detail: `decoder returned no rows for ${expected.url}`,
-        });
-      }
-      if (page.rows.length > 1) {
-        issues.push({
-          code: 'UNEXPECTED_ROW_COUNT',
-          severity: 'scope',
-          locator: expected.key,
-          detail: `watchlist product page returned ${page.rows.length} rows; expected 1`,
-        });
-      }
-      const captureId = captureIds.get(expected.key);
-      if (!captureId) throw new Error(`capture id missing for ${expected.key}`);
-      for (const [rowIndex, candidate] of page.rows.entries()) {
-        const rowKey = `${expected.key}:${candidate.listingKey}:${candidate.sellerKey}:${rowIndex}`;
-        const reasons: string[] = [];
-        let priceMinor: string | null = null;
-        let shippingMinor: string | null = null;
-        if (!candidate.price || !candidate.currency) {
-          reasons.push('PRICE_MISSING');
-        } else {
-          try {
-            priceMinor = parseMoney(candidate.price, candidate.currency).minor;
-            if (candidate.shipping !== null) {
-              shippingMinor = parseMoney(candidate.shipping, candidate.currency, { allowZero: true }).minor;
-            }
-          } catch {
-            reasons.push('PRICE_INVALID');
-          }
-        }
-        let identity = candidate.mpn ? await resolveBoardByMpn(trx, candidate.mpn) : null;
-        if (!identity) identity = await resolveConfigByIdentityEvidence(trx, candidate.title);
-        let bindingId: string | null = null;
-        if (!identity) {
-          reasons.push('IDENTITY_UNRESOLVED');
-        } else {
-          const via = identity.via === 'board' ? `MPN ${candidate.mpn ?? ''}`.trim() : 'unique configuration attributes';
-          const binding = await ensureBinding(trx, {
-            sourceId: params.sourceId,
-            itemKey: candidate.itemKey,
-            identity,
-            actor: `adapter:${params.adapter.key}@${params.adapter.version}`,
-            reason: `catalog ${via} match`,
-          });
-          bindingId = binding.bindingId;
-          if (binding.decision === 'conflict') reasons.push('IDENTITY_BINDING_CONFLICT');
-        }
-        const decision: 'accepted' | 'review' | 'excluded' =
-          reasons.length === 0 && identity !== null ? 'accepted' : 'review';
-        if (decision === 'accepted') offersAccepted += 1;
-        else offersReview += 1;
-
-        const stage = await trx
-          .insertInto('stage')
-          .values({
-            interpretation_id: interpretation.id,
-            row_key: rowKey,
-            payload: { candidate },
-            decision,
-            reasons,
-            binding_id: bindingId,
-          })
-          .returning('id')
-          .executeTakeFirstOrThrow();
-        await trx
-          .insertInto('stage_evidence')
-          .values({
-            stage_id: stage.id,
-            capture_id: captureId,
-            locator: candidate.locator,
-            field_map: { mpn: candidate.mpn ?? '', url: candidate.url },
-          })
-          .execute();
-
-        if (decision === 'accepted' && identity !== null && priceMinor !== null && candidate.currency !== null) {
-          const sellerId = await ensureSeller(trx, {
-            sourceKey: params.sourceKey,
-            sellerKey: candidate.sellerKey,
-            sellerName: candidate.sellerName,
-            homeCountry: params.marketCountry,
-          });
-          const sourceSellerId = await ensureSourceSeller(trx, params.sourceId, candidate.sellerKey, sellerId);
-          const listing = await ensureListing(trx, {
-            sourceId: params.sourceId,
-            listingKey: candidate.listingKey,
-            sourceSellerId,
-            itemKey: candidate.itemKey,
-          });
-          if (listing.conflict) {
-            await trx
-              .updateTable('stage')
-              .set({ decision: 'review', reasons: ['LISTING_KEY_REUSED'] })
-              .where('id', '=', stage.id)
-              .execute();
-            offersAccepted -= 1;
-            offersReview += 1;
-            continue;
-          }
-          acceptedByRequest.add(expected.key);
-          acceptedObservations.push({
-            interpretation_id: interpretation.id,
-            listing_id: listing.listingId,
-            stage_id: stage.id,
-            config_id: identity.configId,
-            board_id: identity.boardId,
-            seller_id: sellerId,
-            url: candidate.url,
-            verified_at: new Date(capture.verifiedAt),
-            source_updated_at: candidate.sourceUpdatedAt ? new Date(candidate.sourceUpdatedAt) : null,
-            condition: candidate.condition,
-            terms: candidate.terms,
-            stock: candidate.stock,
-            price_minor: priceMinor,
-            currency: candidate.currency,
-            tax: candidate.tax,
-            shipping_minor: shippingMinor,
-            match_kind: identity.via === 'board' ? 'board' : 'config',
-          });
-        }
-      }
-    }
-
-    const complete =
-      issues.length === 0 &&
-      params.expectedRequests.length > 0 &&
-      params.expectedRequests.every((request) => acceptedByRequest.has(request.key)) &&
-      offersAccepted === params.expectedRequests.length;
-    const state: 'accepted' | 'quarantined' = complete ? 'accepted' : 'quarantined';
-    if (complete) {
-      for (const observation of acceptedObservations) {
-        await trx.insertInto('observation').values(observation as never).execute();
-      }
-    }
-    const qualityReport = {
-      expectedRequests: params.expectedRequests.length,
-      staged: offersAccepted + offersReview + offersExcluded,
-      accepted: offersAccepted,
-      review: offersReview,
-      excluded: offersExcluded,
-      issues,
-      replay: params.replay,
-    };
-    await trx
-      .updateTable('interpretation')
-      .set({ state, quality_report: qualityReport })
-      .where('id', '=', interpretation.id)
-      .execute();
-    await trx
-      .updateTable('run')
-      .set({
-        status: complete ? 'completed' : 'quarantined',
-        finished_at: params.scheduledFor,
-        stats: qualityReport,
-      })
-      .where('id', '=', run.id)
-      .execute();
-    const publishedAt = params.captures
-      .map((capture) => new Date(capture.verifiedAt).getTime())
-      .reduce((max, value) => Math.max(max, value), params.scheduledFor.getTime());
-    return {
-      status: state === 'accepted' ? 'accepted' : 'quarantined',
-      runId: run.id,
-      interpretationId: interpretation.id,
-      offersAccepted: complete ? offersAccepted : 0,
-      offersReview,
-      offersExcluded,
-      issues,
-      publishedAt: new Date(publishedAt),
-    };
-  });
-}
-
-async function publishPublication(
-  db: Db,
-  input: {
-    scopeId: string;
-    scheduledFor: Date;
-    interpretationId: string;
-    publishedAt: Date;
-    correctionMode: boolean;
-  },
-): Promise<{ publicationId: string; supersededPublicationId: string | null }> {
-  return db.transaction().execute(async (trx) => {
-    await trx.selectFrom('scope').select('id').where('id', '=', input.scopeId).forUpdate().executeTakeFirstOrThrow();
-    const interp = await trx
-      .selectFrom('interpretation')
-      .select(['id', 'state'])
-      .where('id', '=', input.interpretationId)
-      .executeTakeFirstOrThrow();
-    if (interp.state !== 'accepted') {
-      throw new Error(`interpretation ${interp.id} is ${interp.state}; not publishable`);
-    }
-    const active = await trx
-      .selectFrom('publication')
-      .select(['id', 'interpretation_id'])
-      .where('scope_id', '=', input.scopeId)
-      .where('scheduled_for', '=', input.scheduledFor)
-      .where('superseded_at', 'is', null)
-      .executeTakeFirst();
-    let supersededPublicationId: string | null = null;
-    if (active) {
-      if (active.interpretation_id === interp.id) {
-        return { publicationId: active.id, supersededPublicationId: null };
-      }
-      if (!input.correctionMode) {
-        throw new Error('another active publication exists for this scope/slot; correction replay required');
-      }
-      supersededPublicationId = active.id;
-      await trx
-        .updateTable('publication')
-        .set({ superseded_at: input.publishedAt, reason: `superseded by interpretation ${interp.id}` })
-        .where('id', '=', active.id)
-        .execute();
-    }
-    const inserted = await trx
-      .insertInto('publication')
-      .values({
-        scope_id: input.scopeId,
-        scheduled_for: input.scheduledFor,
-        interpretation_id: interp.id,
-        published_at: input.publishedAt,
-        superseded_at: null,
-        reason: input.correctionMode ? 'correction replay' : null,
-      })
-      .returning('id')
-      .executeTakeFirstOrThrow();
-    return { publicationId: inserted.id, supersededPublicationId };
-  });
-}
-
-export async function ingestSourceSnapshot(db: Db, input: SnapshotIngestInput): Promise<SnapshotIngestResult> {
-  const scheduledFor = new Date(input.scheduledFor);
-  const adapterBuild = input.adapterBuild ?? `${input.adapter.key}@${input.adapter.version}`;
-  const marketId = await ensureMarket(db, input.definition.market);
-  const sourceId = await ensureSource(db, input.definition.source);
-  const policyId = await ensurePolicy(db, sourceId, {
-    version: input.definition.source.policyVersion,
-    rights: input.definition.source.rights,
-    trustClass: input.definition.source.trustClass,
-    reviewedAt: input.scheduledFor,
-  });
-  const captureVerifiedTimes = input.captures
-    .map((capture) => Date.parse(capture.verifiedAt))
-    .filter((time) => !Number.isNaN(time));
-  const earliestCaptureTime =
-    captureVerifiedTimes.length > 0 ? Math.min(...captureVerifiedTimes) : scheduledFor.getTime();
-  const scopeActiveFrom = new Date(Math.min(scheduledFor.getTime(), earliestCaptureTime));
-  const scopeId = await ensureScope(db, sourceId, marketId, {
-    locale: input.definition.scope.locale,
-    channel: input.definition.scope.channel,
-    assortment: input.definition.scope.assortment,
-    boundaryVersion: input.definition.scope.boundaryVersion,
-    activeFrom: scopeActiveFrom,
-    activeUntil: null,
-  });
-  const scopeSpec: SourceScope = {
-    sourceKey: input.definition.source.key,
-    country: input.definition.market.country,
-    region: input.definition.scope.region,
-    locale: input.definition.scope.locale,
-    channel: input.definition.scope.channel,
-    assortment: input.definition.scope.assortment,
-    boundaryVersion: input.definition.scope.boundaryVersion,
-    timezone: input.definition.market.tz,
-  };
-
-  const digest = captureDigest(input.captures);
-  const existingPublication = await db
-    .selectFrom('publication')
-    .innerJoin('interpretation', 'interpretation.id', 'publication.interpretation_id')
-    .innerJoin('run', 'run.id', 'interpretation.run_id')
-    .select(['publication.id as publicationId', 'interpretation.id as interpretationId', 'run.id as runId', 'run.manifest as manifest'])
-    .where('publication.scope_id', '=', scopeId)
-    .where('publication.scheduled_for', '=', scheduledFor)
-    .where('publication.superseded_at', 'is', null)
-    .executeTakeFirst();
-  if (existingPublication) {
-    const manifest = existingPublication.manifest as { captureDigest?: string; adapterBuild?: string; rulesVersion?: string; catalogVersion?: string } | null;
-    if (
-      manifest &&
-      manifest.captureDigest === digest &&
-      manifest.adapterBuild === adapterBuild &&
-      manifest.rulesVersion === input.rulesVersion &&
-      manifest.catalogVersion === input.catalogVersion
-    ) {
-      return {
-        status: 'already_published',
-        scopeId,
-        scheduledFor: input.scheduledFor,
-        runId: existingPublication.runId,
-        interpretationId: existingPublication.interpretationId,
-        publicationId: existingPublication.publicationId,
-        offersAccepted: 0,
-        offersReview: 0,
-        offersExcluded: 0,
-        issues: [],
-      };
-    }
-    throw new Error('an active publication exists for this scope/slot with different captures/rules; use replay');
-  }
-
-  const liveEvidence = new Map<string, { sha256: string; storageKey: string; sizeBytes: string }>();
-  const seenKeys = new Set<string>();
-  for (const capture of input.captures) {
-    if (seenKeys.has(capture.requestKey)) throw new Error(`duplicate capture requestKey: ${capture.requestKey}`);
-    seenKeys.add(capture.requestKey);
-    const saved = await saveEvidence(input.evidenceDir, capture.bytes);
-    liveEvidence.set(capture.requestKey, saved);
-  }
-  const attempt = await nextAttempt(db, scopeId, scheduledFor);
-  const result = await processInterpretation(db, {
-    scopeId,
-    sourceId,
-    policyId,
-    sourceKey: input.definition.source.key,
-    marketCountry: input.definition.market.country,
-    scopeSpec,
-    scheduledFor,
-    adapter: input.adapter,
-    adapterBuild,
-    rulesVersion: input.rulesVersion,
-    catalogVersion: input.catalogVersion,
-    expectedRequests: input.expectedRequests,
-    captures: input.captures,
-    liveEvidence,
-    attempt,
-    supersedesId: null,
-    replay: false,
-  });
-  if (result.status !== 'accepted') {
-    return {
-      status: 'quarantined',
-      scopeId,
-      scheduledFor: input.scheduledFor,
-      runId: result.runId,
-      interpretationId: result.interpretationId,
-      publicationId: null,
-      offersAccepted: 0,
-      offersReview: result.offersReview,
-      offersExcluded: result.offersExcluded,
-      issues: result.issues,
-    };
-  }
-  const publication = await publishPublication(db, {
-    scopeId,
-    scheduledFor,
-    interpretationId: result.interpretationId,
-    publishedAt: result.publishedAt,
-    correctionMode: false,
-  });
-  return {
-    status: 'published',
-    scopeId,
-    scheduledFor: input.scheduledFor,
-    runId: result.runId,
-    interpretationId: result.interpretationId,
-    publicationId: publication.publicationId,
-    offersAccepted: result.offersAccepted,
-    offersReview: result.offersReview,
-    offersExcluded: result.offersExcluded,
-    issues: result.issues,
-  };
-}
-
 export interface ReplayInput {
   priorInterpretationId: string;
   adapter: Adapter;
@@ -640,10 +73,290 @@ export interface ReplayInput {
   evidenceDir: string;
 }
 
+export interface ReplayResult extends SnapshotIngestResult {
+  supersededPublicationId?: string | null;
+}
+
+function sha256Hex(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+function captureDigest(captures: ReadonlyArray<{ requestKey: string; bytes: Uint8Array }>): string {
+  const manifest = captures
+    .map((capture) => `${capture.requestKey}:${sha256Hex(Buffer.from(capture.bytes).toString('base64'))}`)
+    .sort();
+  return sha256Hex(manifest.join('\n'));
+}
+
+function sourceScopeSpec(input: {
+  definition: SourceDefinition;
+}): SourceScope {
+  return {
+    sourceKey: input.definition.source.key,
+    country: input.definition.market.country,
+    region: input.definition.scope.region,
+    locale: input.definition.scope.locale,
+    channel: input.definition.scope.channel,
+    assortment: input.definition.scope.assortment,
+    boundaryVersion: input.definition.scope.boundaryVersion,
+    timezone: input.definition.market.tz,
+  };
+}
+
+async function persistFixtureCaptures(
+  trx: Tx,
+  runId: string,
+  inputs: ReadonlyArray<SnapshotCaptureInput>,
+  savedByKey: Map<string, { sha256: string; storageKey: string; sizeBytes: string }>,
+): Promise<StageCaptureInput[]> {
+  const persisted: StageCaptureInput[] = [];
+  for (const capture of inputs) {
+    const saved = savedByKey.get(capture.requestKey);
+    if (!saved) throw new Error(`missing saved evidence for ${capture.requestKey}`);
+    await ensureBlobTx(trx, saved, new Date());
+    const inserted = await trx
+      .insertInto('capture')
+      .values({
+        run_id: runId,
+        request_key: capture.requestKey,
+        fetched_at: new Date(capture.fetchedAt),
+        verified_at: new Date(capture.verifiedAt),
+        status: capture.status,
+        redacted_url: capture.url,
+        body_hash: saved.sha256,
+        headers_safe: { finalUrl: capture.finalUrl },
+        prior_capture_id: null,
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    persisted.push({
+      captureId: inserted.id,
+      requestKey: capture.requestKey,
+      url: capture.url,
+      finalUrl: capture.finalUrl,
+      status: capture.status,
+      bytes: capture.bytes,
+      fetchedAt: capture.fetchedAt,
+      verifiedAt: capture.verifiedAt,
+      bodyHash: saved.sha256,
+    });
+  }
+  return persisted;
+}
+
+export async function ingestSourceSnapshot(db: Db, input: SnapshotIngestInput): Promise<SnapshotIngestResult> {
+  await assertFixtureLedger(db);
+  const scheduledFor = new Date(input.scheduledFor);
+  const adapterBuild = input.adapterBuild ?? `${input.adapter.key}@${input.adapter.version}`;
+  const digest = captureDigest(input.captures);
+  const seenKeys = new Set<string>();
+  for (const capture of input.captures) {
+    if (seenKeys.has(capture.requestKey)) throw new Error(`duplicate capture requestKey: ${capture.requestKey}`);
+    seenKeys.add(capture.requestKey);
+  }
+
+  const setup = await db.transaction().execute(async (trx) => {
+    const marketId = await ensureMarket(trx, input.definition.market);
+    const sourceId = await ensureSource(trx, input.definition.source);
+    const policyId = await ensurePolicy(trx, sourceId, {
+      version: input.definition.source.policyVersion,
+      rights: input.definition.source.rights,
+      trustClass: input.definition.source.trustClass,
+      reviewedAt: input.scheduledFor,
+    });
+    const captureVerifiedTimes = input.captures
+      .map((capture) => Date.parse(capture.verifiedAt))
+      .filter((time) => !Number.isNaN(time));
+    const earliestCaptureTime =
+      captureVerifiedTimes.length > 0 ? Math.min(...captureVerifiedTimes) : scheduledFor.getTime();
+    const scopeActiveFrom = new Date(Math.min(scheduledFor.getTime(), earliestCaptureTime));
+    const scopeId = await ensureScope(trx, sourceId, marketId, {
+      locale: input.definition.scope.locale,
+      channel: input.definition.scope.channel,
+      assortment: input.definition.scope.assortment,
+      boundaryVersion: input.definition.scope.boundaryVersion,
+      activeFrom: scopeActiveFrom,
+      activeUntil: null,
+    });
+    const existingPublication = await trx
+      .selectFrom('publication as p')
+      .innerJoin('interpretation as i', 'i.id', 'p.interpretation_id')
+      .innerJoin('run as r', 'r.id', 'i.run_id')
+      .select([
+        'p.id as publicationId',
+        'i.id as interpretationId',
+        'r.id as runId',
+        'r.manifest as manifest',
+        'i.adapter_build as adapterBuild',
+        'i.rules_version as rulesVersion',
+        'i.catalog_version as catalogVersion',
+      ])
+      .where('p.scope_id', '=', scopeId)
+      .where('p.scheduled_for', '=', scheduledFor)
+      .where('p.superseded_at', 'is', null)
+      .executeTakeFirst();
+    if (existingPublication) {
+      const manifest = existingPublication.manifest as { captureDigest?: string } | null;
+      if (
+        manifest &&
+        manifest.captureDigest === digest &&
+        existingPublication.adapterBuild === adapterBuild &&
+        existingPublication.rulesVersion === input.rulesVersion &&
+        existingPublication.catalogVersion === input.catalogVersion
+      ) {
+        return {
+          already: {
+            status: 'already_published' as const,
+            scopeId,
+            scheduledFor: input.scheduledFor,
+            runId: existingPublication.runId,
+            interpretationId: existingPublication.interpretationId,
+            publicationId: existingPublication.publicationId,
+            offersAccepted: 0,
+            offersReview: 0,
+            offersExcluded: 0,
+            issues: [] as Issue[],
+          },
+          sourceId,
+          policyId,
+          scopeId,
+          existing: true,
+        };
+      }
+      throw new Error('an active publication exists for this scope/slot with different captures/rules; use replay');
+    }
+    return { already: null, sourceId, policyId, scopeId, existing: false };
+  });
+  if (setup.already) return setup.already;
+
+  const savedByKey = new Map<string, { sha256: string; storageKey: string; sizeBytes: string }>();
+  for (const capture of input.captures) {
+    const saved = await saveEvidence(input.evidenceDir, capture.bytes);
+    savedByKey.set(capture.requestKey, saved);
+  }
+  const scopeSpec = sourceScopeSpec(input);
+
+  const txResult = await db.transaction().execute(async (trx) => {
+    const attemptRow = await trx
+      .selectFrom('run')
+      .select(['attempt'])
+      .where('scope_id', '=', setup.scopeId)
+      .where('scheduled_for', '=', scheduledFor)
+      .orderBy('attempt', 'desc')
+      .executeTakeFirst();
+    const attempt = Number(attemptRow?.attempt ?? 0) + 1;
+    const run = await trx
+      .insertInto('run')
+      .values({
+        scope_id: setup.scopeId,
+        scheduled_for: scheduledFor,
+        attempt,
+        policy_id: setup.policyId,
+        status: 'running',
+        started_at: new Date(),
+        finished_at: null,
+        manifest: {
+          adapterBuild,
+          rulesVersion: input.rulesVersion,
+          catalogVersion: input.catalogVersion,
+          expectedRequests: input.expectedRequests,
+          captureDigest: digest,
+          replay: false,
+        },
+        stats: {},
+        acquisition_origin: 'fixture',
+        enrollment_id: null,
+        local_date: null,
+        acquisition_completed_at: null,
+        reason_code: null,
+        retryable: false,
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+
+    const captures = await persistFixtureCaptures(trx, run.id, input.captures, savedByKey);
+    const staged = await stageInterpretationTx(trx, {
+      runId: run.id,
+      scopeId: setup.scopeId,
+      sourceId: setup.sourceId,
+      sourceKey: input.definition.source.key,
+      policyId: setup.policyId,
+      scheduledFor,
+      adapter: input.adapter,
+      adapterBuild,
+      rulesVersion: input.rulesVersion,
+      catalogVersion: input.catalogVersion,
+      expectedRequests: input.expectedRequests,
+      requiredRequests: null,
+      daily: false,
+      marketCountry: input.definition.market.country,
+      marketRegion: input.definition.scope.region,
+      scopeSpec,
+      captures,
+      priorInterpretationId: null,
+      purpose: 'initial',
+      createdAt: new Date(),
+    });
+    let publicationId: string | null = null;
+    if (staged.state === 'accepted') {
+      const publication = await publishTx(
+        trx,
+        {
+          interpretationId: staged.interpretationId,
+          scopeId: setup.scopeId,
+          scheduledFor,
+          mode: { kind: 'initial' },
+        },
+        new Date(),
+      );
+      publicationId = publication.publicationId;
+    }
+    await trx
+      .updateTable('run')
+      .set({
+        status: staged.state === 'accepted' ? 'completed' : 'quarantined',
+        finished_at: new Date(),
+        stats: staged.qualityReport,
+      })
+      .where('id', '=', run.id)
+      .where('status', '=', 'running')
+      .executeTakeFirstOrThrow();
+    return { runId: run.id, staged, publicationId };
+  });
+
+  if (txResult.staged.state !== 'accepted') {
+    return {
+      status: 'quarantined',
+      scopeId: setup.scopeId,
+      scheduledFor: input.scheduledFor,
+      runId: txResult.runId,
+      interpretationId: txResult.staged.interpretationId,
+      publicationId: null,
+      offersAccepted: 0,
+      offersReview: txResult.staged.offersReview,
+      offersExcluded: txResult.staged.offersExcluded,
+      issues: txResult.staged.issues,
+    };
+  }
+  return {
+    status: 'published',
+    scopeId: setup.scopeId,
+    scheduledFor: input.scheduledFor,
+    runId: txResult.runId,
+    interpretationId: txResult.staged.interpretationId,
+    publicationId: txResult.publicationId,
+    offersAccepted: txResult.staged.offersAccepted,
+    offersReview: txResult.staged.offersReview,
+    offersExcluded: txResult.staged.offersExcluded,
+    issues: txResult.staged.issues,
+  };
+}
+
 export async function replaySourceInterpretation(
   db: Db,
   input: ReplayInput,
-): Promise<SnapshotIngestResult & { supersededPublicationId?: string | null }> {
+): Promise<ReplayResult> {
+  await assertFixtureLedger(db);
   const prior = await db
     .selectFrom('interpretation')
     .innerJoin('run', 'run.id', 'interpretation.run_id')
@@ -652,12 +365,14 @@ export async function replaySourceInterpretation(
     .innerJoin('source', 'source.id', 'scope.source_id')
     .select([
       'interpretation.id',
+      'interpretation.state',
       'interpretation.scope_id',
       'interpretation.scheduled_for',
       'interpretation.policy_id',
       'interpretation.adapter_build',
       'interpretation.rules_version',
       'interpretation.catalog_version',
+      'interpretation.supersedes_id',
       'run.id as runId',
       'run.manifest as manifest',
       'scope.locale',
@@ -697,16 +412,24 @@ export async function replaySourceInterpretation(
       'capture.headers_safe',
       'capture.body_hash',
       'blob.storage_key',
+      'blob.size_bytes',
     ])
     .where('capture.run_id', '=', prior.runId)
     .orderBy('capture.request_key')
     .execute();
-  const captures: ExistingCaptureInput[] = [];
+  const captures: StageCaptureInput[] = [];
   for (const row of captureRows) {
     const headers = (row.headers_safe ?? {}) as { finalUrl?: string };
-    const bytes = await readFile(path.join(input.evidenceDir, row.storage_key));
     const finalUrl = typeof headers.finalUrl === 'string' ? headers.finalUrl : row.redacted_url;
+    if (!row.body_hash) throw new Error('EVIDENCE_CORRUPT: capture has no body hash');
+    const bytes = await readVerifiedEvidence(
+      input.evidenceDir,
+      row.storage_key,
+      row.body_hash,
+      String(row.size_bytes),
+    );
     captures.push({
+      captureId: row.id,
       requestKey: row.request_key,
       url: row.redacted_url,
       finalUrl,
@@ -714,72 +437,107 @@ export async function replaySourceInterpretation(
       bytes,
       fetchedAt: new Date(row.fetched_at).toISOString(),
       verifiedAt: new Date(row.verified_at).toISOString(),
-      existingCaptureId: row.id,
+      bodyHash: row.body_hash,
     });
   }
   const scheduledFor = new Date(prior.scheduled_for);
   const adapterBuild = input.adapterBuild ?? `${input.adapter.key}@${input.adapter.version}`;
-  const attempt = await nextAttempt(db, prior.scope_id, scheduledFor);
-  const result = await processInterpretation(db, {
-    scopeId: prior.scope_id,
-    sourceId: prior.sourceId,
-    policyId: prior.policy_id,
+  const scopeSpec: SourceScope = {
     sourceKey: prior.sourceKey,
-    marketCountry: prior.country,
-    scopeSpec: {
+    country: prior.country,
+    region: prior.marketRegion,
+    locale: prior.locale,
+    channel: prior.channel,
+    assortment: prior.assortment,
+    boundaryVersion: Number(prior.boundary_version),
+    timezone: prior.marketTz,
+  };
+
+  const result = await db.transaction().execute(async (trx) => {
+    const active = await trx
+      .selectFrom('publication')
+      .select(['id', 'interpretation_id'])
+      .where('scope_id', '=', prior.scope_id)
+      .where('scheduled_for', '=', scheduledFor)
+      .where('superseded_at', 'is', null)
+      .executeTakeFirst();
+    const staged = await stageInterpretationTx(trx, {
+      runId: prior.runId,
+      scopeId: prior.scope_id,
+      sourceId: prior.sourceId,
       sourceKey: prior.sourceKey,
-      country: prior.country,
-      region: prior.marketRegion,
-      locale: prior.locale,
-      channel: prior.channel,
-      assortment: prior.assortment,
-      boundaryVersion: Number(prior.boundary_version),
-      timezone: prior.marketTz,
-    },
-    scheduledFor,
-    adapter: input.adapter,
-    adapterBuild,
-    rulesVersion: input.rulesVersion,
-    catalogVersion: input.catalogVersion,
-    expectedRequests,
-    captures,
-    liveEvidence: new Map(),
-    attempt,
-    supersedesId: prior.id,
-    replay: true,
+      policyId: prior.policy_id,
+      scheduledFor,
+      adapter: input.adapter,
+      adapterBuild,
+      rulesVersion: input.rulesVersion,
+      catalogVersion: input.catalogVersion,
+      expectedRequests,
+      requiredRequests: null,
+      daily: false,
+      marketCountry: prior.country,
+      marketRegion: prior.marketRegion,
+      scopeSpec,
+      captures,
+      priorInterpretationId: prior.id,
+      purpose: 'correction',
+      createdAt: new Date(),
+    });
+    let publication: { publicationId: string; supersededPublicationId: string | null } | null = null;
+    if (staged.state === 'accepted') {
+      publication = await publishTx(
+        trx,
+        {
+          interpretationId: staged.interpretationId,
+          scopeId: prior.scope_id,
+          scheduledFor,
+          mode: active
+            ? {
+                kind: 'correction',
+                priorInterpretationId: prior.id,
+                expectedPublicationId: active.id,
+                actor: 'fixture-replay',
+                reason: 'fixture correction replay',
+              }
+            : {
+                kind: 'replay_initial',
+                priorInterpretationId: prior.id,
+                actor: 'fixture-replay',
+                reason: 'fixture replay',
+                expectedPublicationId: null,
+              },
+        },
+        new Date(),
+      );
+    }
+    return { staged, publication };
   });
-  if (result.status !== 'accepted') {
+
+  if (result.staged.state !== 'accepted' || !result.publication) {
     return {
       status: 'quarantined',
       scopeId: prior.scope_id,
       scheduledFor: scheduledFor.toISOString(),
-      runId: result.runId,
-      interpretationId: result.interpretationId,
+      runId: prior.runId,
+      interpretationId: result.staged.interpretationId,
       publicationId: null,
       offersAccepted: 0,
-      offersReview: result.offersReview,
-      offersExcluded: result.offersExcluded,
-      issues: result.issues,
+      offersReview: result.staged.offersReview,
+      offersExcluded: result.staged.offersExcluded,
+      issues: result.staged.issues,
     };
   }
-  const publication = await publishPublication(db, {
-    scopeId: prior.scope_id,
-    scheduledFor,
-    interpretationId: result.interpretationId,
-    publishedAt: result.publishedAt,
-    correctionMode: true,
-  });
   return {
     status: 'published',
     scopeId: prior.scope_id,
     scheduledFor: scheduledFor.toISOString(),
-    runId: result.runId,
-    interpretationId: result.interpretationId,
-    publicationId: publication.publicationId,
-    offersAccepted: result.offersAccepted,
-    offersReview: result.offersReview,
-    offersExcluded: result.offersExcluded,
-    issues: result.issues,
-    supersededPublicationId: publication.supersededPublicationId,
+    runId: prior.runId,
+    interpretationId: result.staged.interpretationId,
+    publicationId: result.publication.publicationId,
+    offersAccepted: result.staged.offersAccepted,
+    offersReview: result.staged.offersReview,
+    offersExcluded: result.staged.offersExcluded,
+    issues: result.staged.issues,
+    supersededPublicationId: result.publication.supersededPublicationId,
   };
 }

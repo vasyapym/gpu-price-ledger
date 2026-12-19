@@ -139,6 +139,7 @@ function currentSnapshotAt(db: Db, asOf: Date) {
     .selectFrom('publication as p')
     .innerJoin('interpretation as i', 'i.id', 'p.interpretation_id')
     .innerJoin('scope as s', 's.id', 'p.scope_id')
+    .innerJoin('source as src', 'src.id', 's.source_id')
     .select([
       'p.scope_id',
       'p.scheduled_for',
@@ -149,6 +150,7 @@ function currentSnapshotAt(db: Db, asOf: Date) {
     .distinctOn('p.scope_id')
     .where('p.superseded_at', 'is', null)
     .where('i.state', '=', 'accepted')
+    .where('src.enabled', '=', true)
     .where('p.scheduled_for', '<=', asOf)
     .where('s.active_from', '<=', asOf)
     .where((eb) => eb.or([eb('s.active_until', 'is', null), eb('s.active_until', '>', asOf)]))

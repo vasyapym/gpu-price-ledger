@@ -7,7 +7,7 @@ import path from 'node:path';
 import { sql } from 'kysely';
 import { watchlistSchema } from '../src/contracts.ts';
 import { closeDb, createDb } from '../src/db.ts';
-import { migrateToLatest } from '../src/db/migrate.ts';
+import { migrateFixtureDatabase } from '../src/domain/profile-guard.ts';
 import type { Adapter } from '../src/domain/adapter.ts';
 import { seedCatalog } from '../src/domain/catalog.ts';
 import { getOffers, getOffersWithProvenance } from '../src/domain/query.ts';
@@ -21,7 +21,7 @@ test('Regard real adapter: complete snapshot, provenance, idempotency, isolation
   const db = createDb(localDb.url);
   const evidenceDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-regard-evidence-'));
   try {
-    await migrateToLatest(db, path.resolve('db/migrations'));
+    await migrateFixtureDatabase(db, path.resolve('db/migrations'));
     const catalog = JSON.parse(await readFile(path.resolve('fixtures/catalog/watchlist-v1.json'), 'utf8')) as unknown;
     await seedCatalog(db, catalog as never);
     const watchlist = watchlistSchema.parse(

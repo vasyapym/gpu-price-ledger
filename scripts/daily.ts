@@ -1,0 +1,687 @@
+import path from 'node:path';
+import { access } from 'node:fs/promises';
+import { sql } from 'kysely';
+import { closeDb, createDb } from '../src/db.js';
+import { DailyError } from '../src/domain/errors.js';
+import { createSessionClock, type DailyContext } from '../src/domain/daily-clock.js';
+import {
+  addDaysIso,
+  assertBoundedRange,
+  buildProposedPreview,
+  currentLocalDateForTimezone,
+  getDailyStatus,
+  listExpectedSlots,
+  parseIsoDateStrict,
+} from '../src/domain/daily-calendar.js';
+import {
+  clearOrigin,
+  disableSourceStandalone,
+  enableSource,
+  endEnrollment,
+  enrollSources,
+  provisionReviewedLedger,
+  requireNonBlank,
+} from '../src/domain/daily-ledger.js';
+import { reviewInterpretation } from '../src/domain/daily-review.js';
+import { createInitialDatabaseProfileGuard, getLedgerIdentity } from '../src/domain/profile-guard.js';
+import { loadReviewedConfig, type ReviewedConfig, type ReviewedSourceKey } from '../src/domain/reviewed-config.js';
+import {
+  ClockSkewError,
+  SessionError,
+  runWithWriterSession,
+  type WriterSession,
+} from '../src/domain/writer-session.js';
+import { createOperationalDatabase } from './lib/embedded-db.js';
+
+function fail(code: string, message: string): never {
+  throw new DailyError(code, message);
+}
+
+function parseOptions(
+  args: string[],
+  allowed: readonly string[],
+  required: readonly string[] = [],
+): Record<string, string> {
+  const allowedSet = new Set(allowed);
+  const options: Record<string, string> = {};
+  for (let index = 0; index < args.length; index += 1) {
+    const token = args[index]!;
+    if (!token.startsWith('--') || token === '--') fail('INVALID_USAGE', `unexpected positional argument: ${token}`);
+    const name = token.slice(2);
+    if (!allowedSet.has(name)) fail('INVALID_USAGE', `unknown option: --${name}`);
+    const value = args[index + 1];
+    if (value === undefined || value.startsWith('--')) fail('INVALID_USAGE', `missing value for --${name}`);
+    if (name in options) fail('INVALID_USAGE', `duplicate option: --${name}`);
+    options[name] = value;
+    index += 1;
+  }
+  for (const name of required) {
+    if (options[name] === undefined) fail('INVALID_USAGE', `missing required option: --${name}`);
+  }
+  return options;
+}
+
+function requireDatabaseUrl(): string {
+  const url = process.env.DATABASE_URL;
+  if (typeof url !== 'string' || url.trim().length === 0) {
+    fail('ENV_REQUIRED', 'DATABASE_URL is required for operational commands');
+  }
+  try {
+    return createOperationalDatabase(url).url;
+  } catch (error) {
+    fail('ENV_REQUIRED', error instanceof Error ? error.message : 'invalid DATABASE_URL');
+  }
+}
+
+function requireEvidenceDir(): string {
+  const dir = process.env.GPU_LEDGER_EVIDENCE_DIR;
+  if (typeof dir !== 'string' || dir.trim().length === 0) {
+    fail('EVIDENCE_DIR_REQUIRED', 'GPU_LEDGER_EVIDENCE_DIR is required for evidence review commands');
+  }
+  return path.resolve(dir.trim());
+}
+
+function sourceKeyOption(value: string | undefined): ReviewedSourceKey | null {
+  if (value === undefined) return null;
+  if (value !== 'regard' && value !== 'citilink') fail('INVALID_USAGE', `unknown source key: ${value}`);
+  return value;
+}
+
+async function readOperationalDb<T>(fn: (db: ReturnType<typeof createDb>) => Promise<T>): Promise<T> {
+  const url = requireDatabaseUrl();
+  const target = createOperationalDatabase(url);
+  const db = createDb(target.url);
+  try {
+    return await fn(db);
+  } finally {
+    await closeDb(db);
+    await target.stop();
+  }
+}
+
+async function requireLiveProfile(db: ReturnType<typeof createDb>): Promise<{ ledgerId: string }> {
+  const identity = await getLedgerIdentity(db);
+  if (identity.profile !== 'live') {
+    fail('WRONG_PROFILE', `ledger profile is '${identity.profile}', expected 'live'`);
+  }
+  return { ledgerId: identity.ledgerId };
+}
+
+async function dbEvaluationInstant(db: ReturnType<typeof createDb>): Promise<Date> {
+  const result = await sql<{ t: Date }>`select date_trunc('milliseconds', clock_timestamp()) as t`.execute(db);
+  const row = result.rows[0]?.t;
+  if (!(row instanceof Date)) fail('INTERNAL_ERROR', 'could not read DB evaluation instant');
+  return new Date(row);
+}
+
+async function operatorSourceSummary(
+  db: ReturnType<typeof createDb>,
+  config: ReviewedConfig,
+) {
+  const rows: Array<Record<string, unknown>> = [];
+  for (const key of Object.keys(config.sources) as ReviewedSourceKey[]) {
+    const source = await db
+      .selectFrom('source')
+      .select(['id', 'key', 'enabled'])
+      .where('key', '=', key)
+      .executeTakeFirst();
+    if (!source) {
+      rows.push({ sourceKey: key, configured: false });
+      continue;
+    }
+    const latestDisable = await db
+      .selectFrom('ledger_decision')
+      .select(['id', 'decided_at'])
+      .where('source_id', '=', source.id)
+      .where('action', '=', 'disable')
+      .orderBy('decided_at', 'desc')
+      .orderBy('id', 'desc')
+      .executeTakeFirst();
+    const latestEnable = await db
+      .selectFrom('ledger_decision')
+      .select(['id', 'decided_at'])
+      .where('source_id', '=', source.id)
+      .where('action', '=', 'enable')
+      .orderBy('decided_at', 'desc')
+      .orderBy('id', 'desc')
+      .executeTakeFirst();
+    const origin = new URL(config.sources[key].homepage).origin;
+    const safety = await sql<{
+      blocked_at: Date | null;
+      block_reason: string | null;
+      next_allowed_at_text: string | null;
+    }>`
+      select
+        case when blocked_at = '-infinity'::timestamptz then null else blocked_at end as blocked_at,
+        block_reason,
+        case when next_allowed_at = '-infinity'::timestamptz then null
+             else to_char(next_allowed_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') end as next_allowed_at_text
+      from origin_safety where origin = ${origin}
+    `.execute(db);
+    const safetyRow = safety.rows[0];
+    const blockedAt = safetyRow?.blocked_at ? new Date(safetyRow.blocked_at).toISOString() : null;
+    rows.push({
+      sourceKey: key,
+      configured: true,
+      enabled: source.enabled,
+      origin,
+      latestDisableDecisionId: latestDisable?.id ?? null,
+      latestEnableDecisionId: latestEnable?.id ?? null,
+      blockedAt,
+      blockedAtToken: blockedAt,
+      blockReason: safetyRow?.block_reason ?? null,
+      nextAllowedAt: safetyRow?.next_allowed_at_text ?? null,
+    });
+  }
+  return rows;
+}
+
+function withContext(
+  session: WriterSession,
+  config: ReviewedConfig,
+  evidenceDir?: string,
+): DailyContext {
+  return {
+    profile: 'live',
+    clock: createSessionClock(session),
+    config,
+    ...(evidenceDir ? { evidenceDir } : {}),
+  };
+}
+
+async function commandProvision(options: Record<string, string>) {
+  const actor = requireNonBlank(options.actor, '--actor');
+  const reason = requireNonBlank(options.reason, '--reason');
+  const url = requireDatabaseUrl();
+  const config = await loadReviewedConfig();
+  const opened = await runWithWriterSession(
+    url,
+    { requireSchema: true, verifyClock: true },
+    async (session) => {
+      const ctx = withContext(session, config);
+      return provisionReviewedLedger(session, ctx, { actor, reason });
+    },
+  );
+  if (opened.busy) return { exitCode: 3, body: { status: 'busy', pid: opened.pid } };
+  return { exitCode: 0, body: { ...opened.value, command: 'provision', ledgerId: opened.ledgerId, profile: 'live' } };
+}
+
+async function commandValidate() {
+  const url = requireDatabaseUrl();
+  const config = await loadReviewedConfig();
+  const result = await readOperationalDb(async (db) => {
+    const identity = await getLedgerIdentity(db);
+    if (identity.profile !== 'live') fail('WRONG_PROFILE', `ledger profile is '${identity.profile}', expected 'live'`);
+    if (!identity.provisionDigest) fail('CONFIG_DRIFT', 'live ledger has no provision digest');
+    if (identity.provisionDigest !== config.provisionDigest) {
+      fail('CONFIG_DRIFT', 'live ledger provision digest differs from reviewed config');
+    }
+    await createInitialDatabaseProfileGuard().assertOperationalDatabase(db);
+    const enrollments = await db
+      .selectFrom('daily_enrollment')
+      .innerJoin('scope', 'scope.id', 'daily_enrollment.scope_id')
+      .innerJoin('source', 'source.id', 'scope.source_id')
+      .select([
+        'daily_enrollment.id',
+        'source.key as sourceKey',
+        'daily_enrollment.boundary_digest',
+        'daily_enrollment.starts_on',
+        'daily_enrollment.ends_before',
+      ])
+      .execute();
+    for (const enrollment of enrollments) {
+      const expected = config.boundary(enrollment.sourceKey as ReviewedSourceKey);
+      if (enrollment.boundary_digest !== expected.boundaryDigest) {
+        fail('CONFIG_DRIFT', `enrollment ${enrollment.id} boundary digest differs from reviewed config`);
+      }
+    }
+    const badManifests = await sql<{ count: number }>`
+      select count(*)::int as count
+      from run r join daily_enrollment e on e.id = r.enrollment_id
+      where r.acquisition_origin = 'live_http'
+        and (r.manifest->>'boundaryDigest' is distinct from e.boundary_digest
+          or r.manifest->>'adapterBuild' is distinct from e.adapter_build
+          or r.manifest->>'rulesVersion' is distinct from e.rules_version
+          or r.manifest->>'catalogVersion' is distinct from e.catalog_version)
+    `.execute(db);
+    if (Number(badManifests.rows[0]?.count ?? 0) > 0) {
+      fail('CONFIG_DRIFT', 'live attempt manifest differs from pinned enrollment');
+    }
+    let evidenceRootChecked = false;
+    const evidenceDirEnv = process.env.GPU_LEDGER_EVIDENCE_DIR;
+    if (typeof evidenceDirEnv === 'string' && evidenceDirEnv.trim().length > 0) {
+      const evidenceDir = path.resolve(evidenceDirEnv.trim());
+      try {
+        await access(evidenceDir);
+      } catch {
+        fail('EVIDENCE_DIR_UNAVAILABLE', 'GPU_LEDGER_EVIDENCE_DIR is not accessible');
+      }
+      evidenceRootChecked = true;
+    }
+    const evaluatedAt = await dbEvaluationInstant(db);
+    const sources = await operatorSourceSummary(db, config);
+    return {
+      ledgerId: identity.ledgerId,
+      ok: true,
+      evaluatedAt: evaluatedAt.toISOString(),
+      provisionDigest: identity.provisionDigest,
+      catalogDigest: config.catalogDigest,
+      semanticConfigDigest: config.semanticConfigDigest,
+      enrollmentCount: enrollments.length,
+      evidenceRootChecked,
+      sources,
+    };
+  });
+  return {
+    exitCode: 0,
+    body: { ...result, command: 'validate', profile: 'live' },
+  };
+}
+
+async function commandPlan(options: Record<string, string>) {
+  const from = parseIsoDateStrict(options.from!, '--from');
+  const to = parseIsoDateStrict(options.to!, '--to');
+  assertBoundedRange(from, to);
+  const sourceKey = sourceKeyOption(options.source);
+  if (options['proposed-start'] !== undefined) parseIsoDateStrict(options['proposed-start'], '--proposed-start');
+  const config = await loadReviewedConfig();
+  return readOperationalDb(async (db) => {
+    const { ledgerId } = await requireLiveProfile(db);
+    const asOf = await dbEvaluationInstant(db);
+    const slots = await listExpectedSlots(db, { from, to, asOf, sourceKey });
+    const expected = slots.map((slot) => ({
+      enrollmentId: slot.enrollmentId,
+      scopeId: slot.scopeId,
+      sourceKey: slot.sourceKey,
+      localDate: slot.localDate,
+      slotKey: slot.slotKey.toISOString(),
+      opensAt: slot.opensAt.toISOString(),
+      closesAt: slot.closesAt.toISOString(),
+      timezone: slot.timezone,
+      windowState: slot.windowState,
+      enabledNow: slot.enabled,
+    }));
+    const proposedSlots =
+      options['proposed-start'] !== undefined
+        ? await buildProposedPreview(db, {
+            from,
+            to,
+            proposedStart: options['proposed-start'],
+            sourceKeys: sourceKey ? [sourceKey] : Object.keys(config.sources),
+          })
+        : [];
+    return {
+      exitCode: 0,
+      body: {
+        command: 'plan',
+        status: 'ok',
+        ledgerId,
+        profile: 'live',
+        evaluatedAt: asOf.toISOString(),
+        from,
+        to,
+        source: sourceKey,
+        expectedCount: expected.length,
+        expectedSlots: expected,
+        proposedSlots,
+      },
+    };
+  });
+}
+
+async function commandStatus(options: Record<string, string>) {
+  const hasFrom = options.from !== undefined;
+  const hasTo = options.to !== undefined;
+  if (hasFrom !== hasTo) fail('INVALID_USAGE', '--from and --to must be supplied together');
+  const sourceKey = sourceKeyOption(options.source);
+  const config = await loadReviewedConfig();
+  return readOperationalDb(async (db) => {
+    const { ledgerId } = await requireLiveProfile(db);
+    const asOf = await dbEvaluationInstant(db);
+    let from: string;
+    let to: string;
+    if (hasFrom && hasTo) {
+      from = parseIsoDateStrict(options.from!, '--from');
+      to = parseIsoDateStrict(options.to!, '--to');
+      assertBoundedRange(from, to);
+    } else {
+      const today = await currentLocalDateForTimezone(db, config.market.tz);
+      from = addDaysIso(today, -6);
+      to = addDaysIso(today, 1);
+    }
+    const rows = await getDailyStatus(db, {
+      origin: 'live_http',
+      from,
+      to,
+      asOf,
+      sourceKey,
+    });
+    const sources = await operatorSourceSummary(db, config);
+    return {
+      exitCode: 0,
+      body: {
+        command: 'status',
+        status: 'ok',
+        ledgerId,
+        profile: 'live',
+        evaluatedAt: asOf.toISOString(),
+        from,
+        to,
+        source: sourceKey,
+        rows,
+        sources,
+      },
+    };
+  });
+}
+
+async function runSessionCommand<T>(
+  options: Record<string, string>,
+  config: ReviewedConfig,
+  setup: { verifyClock?: boolean; expectedProfile?: 'live'; evidenceDir?: string },
+  body: (session: WriterSession, ctx: DailyContext) => Promise<T>,
+  mapResult: (value: T) => { exitCode: number; body: Record<string, unknown> },
+): Promise<{ exitCode: number; body: Record<string, unknown> }> {
+  const url = requireDatabaseUrl();
+  const opened = await runWithWriterSession(
+    url,
+    {
+      requireSchema: true,
+      verifyClock: setup.verifyClock ?? true,
+      ...(setup.expectedProfile ? { expectedProfile: setup.expectedProfile } : {}),
+    },
+    async (session) => {
+      const ctx = withContext(session, config, setup.evidenceDir);
+      return body(session, ctx);
+    },
+  );
+  if (opened.busy) return { exitCode: 3, body: { status: 'busy', pid: opened.pid } };
+  return mapResult(opened.value);
+}
+
+async function commandEnroll(options: Record<string, string>) {
+  const actor = requireNonBlank(options.actor, '--actor');
+  const reason = requireNonBlank(options.reason, '--reason');
+  const sourceKey = sourceKeyOption(options.source);
+  const config = await loadReviewedConfig();
+  return runSessionCommand(
+    options,
+    config,
+    { expectedProfile: 'live' },
+    (session, ctx) =>
+      enrollSources(session, ctx, {
+        start: options.start!,
+        endBefore: options['end-before'] ?? null,
+        sourceKey,
+        actor,
+        reason,
+      }),
+    (value) => ({
+      exitCode: 0,
+      body: { ...value, command: 'enroll', ledgerId: value.ledgerId, profile: 'live' },
+    }),
+  );
+}
+
+async function commandEndEnrollment(options: Record<string, string>) {
+  const actor = requireNonBlank(options.actor, '--actor');
+  const reason = requireNonBlank(options.reason, '--reason');
+  const config = await loadReviewedConfig();
+  return runSessionCommand(
+    options,
+    config,
+    { expectedProfile: 'live' },
+    (session, ctx) =>
+      endEnrollment(session, ctx, {
+        enrollmentId: options.id!,
+        endBefore: options['end-before']!,
+        actor,
+        reason,
+      }),
+    (value) => ({
+      exitCode: 0,
+      body: { command: 'end-enrollment', profile: 'live', ...value },
+    }),
+  );
+}
+
+async function commandDisable(options: Record<string, string>) {
+  const sourceKey = requireNonBlank(options.source, '--source');
+  sourceKeyOption(sourceKey);
+  const actor = requireNonBlank(options.actor, '--actor');
+  const reason = requireNonBlank(options.reason, '--reason');
+  const url = requireDatabaseUrl();
+  await loadReviewedConfig();
+  const result = await disableSourceStandalone(url, { sourceKey, actor, reason });
+  return { exitCode: 0, body: { command: 'disable', ...result } };
+}
+
+async function commandEnable(options: Record<string, string>) {
+  const sourceKey = requireNonBlank(options.source, '--source');
+  sourceKeyOption(sourceKey);
+  const expectedDisableId = requireNonBlank(options['expected-disable-id'], '--expected-disable-id');
+  const actor = requireNonBlank(options.actor, '--actor');
+  const reason = requireNonBlank(options.reason, '--reason');
+  const config = await loadReviewedConfig();
+  return runSessionCommand(
+    options,
+    config,
+    { expectedProfile: 'live' },
+    (session, ctx) =>
+      enableSource(session, ctx, {
+        sourceKey,
+        expectedDisableId,
+        actor,
+        reason,
+      }),
+    (value) => ({
+      exitCode: 0,
+      body: { ...value, command: 'enable', ledgerId: value.ledgerId, profile: 'live' },
+    }),
+  );
+}
+
+async function commandClearOrigin(options: Record<string, string>) {
+  const sourceKey = requireNonBlank(options.source, '--source');
+  sourceKeyOption(sourceKey);
+  const expectedBlockedAt = requireNonBlank(options['expected-blocked-at'], '--expected-blocked-at');
+  const actor = requireNonBlank(options.actor, '--actor');
+  const reason = requireNonBlank(options.reason, '--reason');
+  const config = await loadReviewedConfig();
+  const url = requireDatabaseUrl();
+  const opened = await runWithWriterSession(
+    url,
+    { requireSchema: true, verifyClock: true, expectedProfile: 'live' },
+    async (session) => {
+      const ctx = withContext(session, config);
+      return clearOrigin(session, ctx, { sourceKey, expectedBlockedAt, actor, reason });
+    },
+  );
+  if (opened.busy) return { exitCode: 3, body: { status: 'busy', pid: opened.pid } };
+  return {
+    exitCode: 0,
+    body: { command: 'clear-origin', ledgerId: opened.ledgerId, profile: 'live', ...opened.value },
+  };
+}
+
+async function commandNotImplemented(options: Record<string, string>, command: 'collect' | 'retry') {
+  if (command === 'collect') {
+    if (Object.keys(options).length > 0) fail('INVALID_USAGE', 'collect accepts no options');
+  } else {
+    const runId = requireNonBlank(options['run-id'], '--run-id');
+    if (!/^[1-9]\d{0,18}$/.test(runId)) fail('INVALID_USAGE', '--run-id must be canonical positive decimal');
+  }
+  const url = requireDatabaseUrl();
+  await loadReviewedConfig();
+  // Production dependency graph has no live HTTP acquisition implementation.
+  const opened = await runWithWriterSession(
+    url,
+    { requireSchema: true, verifyClock: true, expectedProfile: 'live' },
+    async () => {
+      fail('NOT_IMPLEMENTED', `${command} requires the live HTTP acquisition head; no attempt was opened`);
+    },
+  );
+  if (opened.busy) return { exitCode: 3, body: { status: 'busy', pid: opened.pid } };
+  return { exitCode: 4, body: { status: 'refused', code: 'NOT_IMPLEMENTED' } };
+}
+
+async function commandReview(options: Record<string, string>, action: 'approve' | 'replay') {
+  const interpretationId = requireNonBlank(options['interpretation-id'], '--interpretation-id');
+  const actor = requireNonBlank(options.actor, '--actor');
+  const reason = requireNonBlank(options.reason, '--reason');
+  const expectedPublicationId = options['expected-publication-id'];
+  const evidenceDir = requireEvidenceDir();
+  const config = await loadReviewedConfig();
+  return runSessionCommand(
+    options,
+    config,
+    { expectedProfile: 'live', evidenceDir },
+    async (session, ctx) =>
+      reviewInterpretation(session, ctx, {
+        action,
+        interpretationId,
+        actor,
+        reason,
+        ...(expectedPublicationId !== undefined ? { expectedPublicationId } : {}),
+      }),
+    (value) => ({
+      exitCode:
+        value.status === 'published' || value.alreadyResolved
+          ? 0
+          : value.status === 'review_required' || value.status === 'quarantined'
+            ? 5
+            : 0,
+      body: { ...value, command: action, ledgerId: value.ledgerId, profile: 'live' },
+    }),
+  );
+}
+
+async function main(): Promise<{ exitCode: number; body: Record<string, unknown> }> {
+  const command = process.argv[2];
+  const rest = process.argv.slice(3);
+  if (!command) fail('INVALID_USAGE', 'usage: daily <command> [options]');
+  switch (command) {
+    case 'provision': {
+      const options = parseOptions(rest, ['actor', 'reason'], ['actor', 'reason']);
+      return commandProvision(options);
+    }
+    case 'validate': {
+      parseOptions(rest, []);
+      return commandValidate();
+    }
+    case 'plan': {
+      const options = parseOptions(
+        rest,
+        ['from', 'to', 'proposed-start', 'source'],
+        ['from', 'to'],
+      );
+      return commandPlan(options);
+    }
+    case 'status': {
+      const options = parseOptions(rest, ['from', 'to', 'source']);
+      return commandStatus(options);
+    }
+    case 'enroll': {
+      const options = parseOptions(
+        rest,
+        ['start', 'end-before', 'source', 'actor', 'reason'],
+        ['start', 'actor', 'reason'],
+      );
+      return commandEnroll(options);
+    }
+    case 'end-enrollment': {
+      const options = parseOptions(
+        rest,
+        ['id', 'end-before', 'actor', 'reason'],
+        ['id', 'end-before', 'actor', 'reason'],
+      );
+      return commandEndEnrollment(options);
+    }
+    case 'disable': {
+      const options = parseOptions(rest, ['source', 'actor', 'reason'], ['source', 'actor', 'reason']);
+      return commandDisable(options);
+    }
+    case 'enable': {
+      const options = parseOptions(
+        rest,
+        ['source', 'expected-disable-id', 'actor', 'reason'],
+        ['source', 'expected-disable-id', 'actor', 'reason'],
+      );
+      return commandEnable(options);
+    }
+    case 'clear-origin': {
+      const options = parseOptions(
+        rest,
+        ['source', 'expected-blocked-at', 'actor', 'reason'],
+        ['source', 'expected-blocked-at', 'actor', 'reason'],
+      );
+      return commandClearOrigin(options);
+    }
+    case 'collect': {
+      const options = parseOptions(rest, []);
+      return commandNotImplemented(options, 'collect');
+    }
+    case 'retry': {
+      const options = parseOptions(rest, ['run-id'], ['run-id']);
+      return commandNotImplemented(options, 'retry');
+    }
+    case 'approve': {
+      const options = parseOptions(
+        rest,
+        ['interpretation-id', 'actor', 'reason', 'expected-publication-id'],
+        ['interpretation-id', 'actor', 'reason'],
+      );
+      return commandReview(options, 'approve');
+    }
+    case 'replay': {
+      const options = parseOptions(
+        rest,
+        ['interpretation-id', 'actor', 'reason', 'expected-publication-id'],
+        ['interpretation-id', 'actor', 'reason'],
+      );
+      return commandReview(options, 'replay');
+    }
+    default:
+      fail('INVALID_USAGE', `unknown command: ${command}`);
+  }
+}
+
+try {
+  const result = await main();
+  console.log(JSON.stringify(result.body, null, 2));
+  process.exitCode = result.exitCode;
+} catch (error) {
+  if (error instanceof SessionError) {
+    console.log(
+      JSON.stringify(
+        {
+          status: 'indeterminate',
+          code: error.kind === 'owner_lost' ? 'SESSION_LOST' : 'COMMIT_UNKNOWN',
+          message: error.message,
+        },
+        null,
+        2,
+      ),
+    );
+    process.exitCode = 6;
+  } else if (error instanceof ClockSkewError) {
+    console.log(JSON.stringify({ status: 'refused', code: 'CLOCK_SKEW', message: error.message }, null, 2));
+    process.exitCode = 4;
+  } else if (error instanceof DailyError) {
+    const usageCodes = new Set(['INVALID_USAGE', 'INVALID_DATE', 'INVALID_RANGE', 'NOT_FOUND']);
+    const exitCode = usageCodes.has(error.code) ? 2 : error.code === 'EVIDENCE_CORRUPT' ? 6 : 4;
+    console.log(JSON.stringify({ status: 'error', code: error.code, message: error.message }, null, 2));
+    process.exitCode = exitCode;
+  } else {
+    const message = error instanceof Error ? error.message : 'unknown error';
+    const code = message.startsWith('CONFIG_DRIFT')
+      ? 'CONFIG_DRIFT'
+      : message.startsWith('Ledger profile is')
+        ? 'WRONG_PROFILE'
+        : /not initialized|Unsupported ledger schema/i.test(message)
+          ? 'NOT_PROVISIONED'
+          : 'INTERNAL_ERROR';
+    console.log(JSON.stringify({ status: 'error', code, message }, null, 2));
+    process.exitCode = code === 'INTERNAL_ERROR' ? 6 : 4;
+  }
+}

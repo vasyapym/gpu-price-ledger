@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { closeDb, createDb } from '../src/db.js';
-import { migrateToLatest } from '../src/db/migrate.js';
+import { migrateFixtureDatabase } from '../src/domain/profile-guard.js';
 import { getOffers } from '../src/domain/query.js';
 import { renderShoppingPage } from '../src/domain/render.js';
 import { createFixtureDatabase } from './lib/embedded-db.js';
@@ -13,7 +13,7 @@ const evidenceDir = path.resolve('.local/evidence');
 const outputDir = path.resolve('.local');
 
 try {
-  const applied = await migrateToLatest(db, path.resolve('db/migrations'));
+  const applied = await migrateFixtureDatabase(db, path.resolve('db/migrations'));
   const { watchlist, results, readContext } = await ingestWatchlistFixtures(db, evidenceDir);
   const marketKey = watchlist.market.key;
   const configs = [

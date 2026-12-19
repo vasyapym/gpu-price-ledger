@@ -1,11 +1,25 @@
-import type { Db } from '../db.js';
+import type { Executor } from './executor.js';
 
 export async function ensureMarket(
-  db: Db,
+  db: Executor,
   market: { key: string; country: string; region: string | null; displayName: string; tz: string },
 ): Promise<string> {
-  const existing = await db.selectFrom('market').select('id').where('key', '=', market.key).executeTakeFirst();
-  if (existing) return existing.id;
+  const existing = await db
+    .selectFrom('market')
+    .select(['id', 'country', 'region', 'display_name', 'tz'])
+    .where('key', '=', market.key)
+    .executeTakeFirst();
+  if (existing) {
+    if (
+      existing.country !== market.country ||
+      existing.region !== market.region ||
+      existing.display_name !== market.displayName ||
+      existing.tz !== market.tz
+    ) {
+      throw new Error(`market metadata mismatch for ${market.key}`);
+    }
+    return existing.id;
+  }
   const inserted = await db
     .insertInto('market')
     .values({
@@ -21,16 +35,19 @@ export async function ensureMarket(
 }
 
 export async function ensureSource(
-  db: Db,
+  db: Executor,
   source: { key: string; storeName: string; homepage: string; enabled: boolean },
 ): Promise<string> {
-  const existing = await db.selectFrom('source').select('id').where('key', '=', source.key).executeTakeFirst();
+  const existing = await db
+    .selectFrom('source')
+    .select(['id', 'store_name', 'homepage'])
+    .where('key', '=', source.key)
+    .executeTakeFirst();
   if (existing) {
-    await db
-      .updateTable('source')
-      .set({ store_name: source.storeName, homepage: source.homepage, enabled: source.enabled })
-      .where('id', '=', existing.id)
-      .execute();
+    if (existing.store_name !== source.storeName || existing.homepage !== source.homepage) {
+      throw new Error(`source metadata mismatch for ${source.key}`);
+    }
+    // Existing enabled state is an operational decision; seeds never overwrite it.
     return existing.id;
   }
   const inserted = await db
@@ -47,17 +64,22 @@ export async function ensureSource(
 }
 
 export async function ensurePolicy(
-  db: Db,
+  db: Executor,
   sourceId: string,
   policy: { version: number; rights: string; trustClass: 'A' | 'B' | 'C'; reviewedAt: string | Date },
 ): Promise<string> {
   const existing = await db
     .selectFrom('source_policy')
-    .select('id')
+    .select(['id', 'rights', 'trust_class'])
     .where('source_id', '=', sourceId)
     .where('version', '=', policy.version)
     .executeTakeFirst();
-  if (existing) return existing.id;
+  if (existing) {
+    if (existing.rights !== policy.rights || existing.trust_class !== policy.trustClass) {
+      throw new Error(`source policy metadata mismatch for version ${policy.version}`);
+    }
+    return existing.id;
+  }
   const inserted = await db
     .insertInto('source_policy')
     .values({
@@ -73,7 +95,7 @@ export async function ensurePolicy(
 }
 
 export async function ensureScope(
-  db: Db,
+  db: Executor,
   sourceId: string,
   marketId: string,
   scope: {
@@ -114,7 +136,7 @@ export async function ensureScope(
 }
 
 export async function ensureSeller(
-  db: Db,
+  db: Executor,
   input: { sourceKey: string; sellerKey: string; sellerName: string; homeCountry: string | null },
 ): Promise<string> {
   const key = `${input.sourceKey}:${input.sellerKey}`;
@@ -129,7 +151,7 @@ export async function ensureSeller(
 }
 
 export async function ensureSourceSeller(
-  db: Db,
+  db: Executor,
   sourceId: string,
   sellerKey: string,
   sellerId: string,
@@ -150,7 +172,7 @@ export async function ensureSourceSeller(
 }
 
 export async function ensureListing(
-  db: Db,
+  db: Executor,
   input: { sourceId: string; listingKey: string; sourceSellerId: string; itemKey: string },
 ): Promise<{ listingId: string; conflict: boolean }> {
   const existing = await db

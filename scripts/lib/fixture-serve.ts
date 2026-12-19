@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { INestApplication } from '@nestjs/common';
 import { closeDb, createDb, type Db } from '../../src/db.js';
-import { migrateToLatest } from '../../src/db/migrate.js';
+import { migrateFixtureDatabase } from '../../src/domain/profile-guard.js';
 import { seedCatalog } from '../../src/domain/catalog.js';
 import { ingestSyntheticFeed } from '../../src/domain/ingest.js';
 import type { ReadContext } from '../../src/domain/read-context.js';
@@ -34,7 +34,7 @@ export async function createFixtureServeApp(options: FixtureServeOptions): Promi
   const db = createDb(target.url);
   let app: INestApplication | null = null;
   try {
-    await migrateToLatest(db, migrationsDir);
+    await migrateFixtureDatabase(db, migrationsDir);
     let readContext: ReadContext;
     if (options.loadSynthetic) {
       const catalogPath = options.catalogPath ?? path.resolve('fixtures/synthetic/step2/catalog.json');

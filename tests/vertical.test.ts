@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { sql } from 'kysely';
 import { closeDb, createDb } from '../src/db.ts';
-import { migrateToLatest } from '../src/db/migrate.ts';
+import { migrateFixtureDatabase } from '../src/domain/profile-guard.ts';
 import { seedCatalog } from '../src/domain/catalog.ts';
 import { ingestSyntheticFeed } from '../src/domain/ingest.ts';
 import { getOffers } from '../src/domain/query.ts';
@@ -17,8 +17,8 @@ test('synthetic feed -> one config -> two merchant offers -> PostgreSQL -> shopp
   const db = createDb(localDb.url);
   const evidenceDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-evidence-'));
   try {
-    const applied = await migrateToLatest(db, path.resolve('db/migrations'));
-    assert.deepEqual(applied, ['0001_init.sql']);
+    const applied = await migrateFixtureDatabase(db, path.resolve('db/migrations'));
+    assert.deepEqual(applied, ['0001_init.sql', '0002_daily_ledger.sql']);
 
     const catalogRaw = await readFile(path.resolve('fixtures/synthetic/step2/catalog.json'), 'utf8');
     await seedCatalog(db, JSON.parse(catalogRaw) as never);

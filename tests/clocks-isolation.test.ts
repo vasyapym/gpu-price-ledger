@@ -8,9 +8,13 @@ import type { INestApplication } from '@nestjs/common';
 import { syntheticFeedSchema } from '../src/contracts.ts';
 import { closeDb, createDb } from '../src/db.ts';
 import { migrateToLatest } from '../src/db/migrate.ts';
+import { createSessionClock } from '../src/domain/daily-clock.ts';
+import { provisionReviewedLedger } from '../src/domain/daily-ledger.ts';
+import { loadReviewedConfig } from '../src/domain/reviewed-config.ts';
+import { runWithWriterSession } from '../src/domain/writer-session.ts';
 import { seedCatalog } from '../src/domain/catalog.ts';
 import { ingestSyntheticFeed } from '../src/domain/ingest.ts';
-import { createInitialDatabaseProfileGuard } from '../src/domain/profile-guard.ts';
+import { createInitialDatabaseProfileGuard, migrateFixtureDatabase } from '../src/domain/profile-guard.ts';
 import { getCoverage, getOffers } from '../src/domain/query.ts';
 import { createLiveReadContext, createReadContext } from '../src/domain/read-context.ts';
 import { createHttpApp } from '../src/http.ts';
@@ -113,7 +117,7 @@ test('read contract: exact expiry, future verification, late publication, future
   const db = createDb(fixtureDb.url);
   const evidenceDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-clock-contract-'));
   try {
-    await migrateToLatest(db, path.resolve('db/migrations'));
+    await migrateFixtureDatabase(db, path.resolve('db/migrations'));
     const catalog = JSON.parse(await readFile(path.resolve('fixtures/synthetic/step2/catalog.json'), 'utf8')) as unknown;
     await seedCatalog(db, catalog as never);
     const feedRaw = await readFile(path.resolve('fixtures/synthetic/step2/feed.json'));
@@ -339,7 +343,26 @@ test('operational profile guard rejects uninitialized and synthetic fixture data
     await assert.rejects(() => createHttpApp(db, { profileGuard: guard }), /not initialized/i);
 
     await migrateToLatest(db, path.resolve('db/migrations'));
+    // A merely migrated empty database is unclassified and is rejected by the live guard.
+    await assert.rejects(() => guard.assertOperationalDatabase(db), /unclassified/i);
+    await assert.rejects(() => createHttpApp(db, { profileGuard: guard }), /unclassified/i);
+
+    // Explicit provisioning classifies a disposable database as live without seeding fixtures.
+    const config = await loadReviewedConfig();
+    const provisioned = await runWithWriterSession(
+      fixtureDb.url,
+      { requireSchema: true, verifyClock: true },
+      async (session) =>
+        provisionReviewedLedger(
+          session,
+          { profile: 'live', clock: createSessionClock(session), config },
+          { actor: 'test', reason: 'guard test live provision' },
+        ),
+    );
+    assert.equal(provisioned.busy, false);
     await guard.assertOperationalDatabase(db);
+    const liveApp = await createHttpApp(db, { profileGuard: guard });
+    await liveApp.close();
 
     await db
       .insertInto('source')
@@ -350,8 +373,8 @@ test('operational profile guard rejects uninitialized and synthetic fixture data
         enabled: true,
       })
       .execute();
-    await assert.rejects(() => guard.assertOperationalDatabase(db), /demo-mall|synthetic fixture/i);
-    await assert.rejects(() => createHttpApp(db, { profileGuard: guard }), /demo-mall|synthetic fixture/i);
+    await assert.rejects(() => guard.assertOperationalDatabase(db), /demo-mall|reviewed sources/i);
+    await assert.rejects(() => createHttpApp(db, { profileGuard: guard }), /demo-mall|reviewed sources/i);
   } finally {
     await closeDb(db);
     await fixtureDb.stop();

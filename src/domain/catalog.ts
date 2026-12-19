@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { catalogFixtureSchema, type CatalogFixture } from '../contracts.js';
 import type { Db } from '../db.js';
+import type { Executor } from './executor.js';
 import { normalizeMpn } from './identity.js';
+import { assertFixtureLedger } from './profile-guard.js';
 
 export interface ResolvedIdentity {
   via: 'board' | 'config';
@@ -19,21 +21,20 @@ export interface ResolvedIdentity {
   form: 'desktop' | 'mobile';
 }
 
-export async function seedCatalog(db: Db, input: CatalogFixture): Promise<void> {
+/** Transaction-reusable strict catalog seed: existing immutable metadata must match exactly. */
+export async function seedCatalogTx(db: Executor, input: CatalogFixture): Promise<void> {
   const catalog = catalogFixtureSchema.parse(input);
 
   for (const family of catalog.families) {
     const existing = await db
       .selectFrom('gpu_family')
-      .select('id')
+      .select(['id', 'vendor', 'model'])
       .where('slug', '=', family.slug)
       .executeTakeFirst();
     if (existing) {
-      await db
-        .updateTable('gpu_family')
-        .set({ vendor: family.vendor, model: family.model })
-        .where('id', '=', existing.id)
-        .execute();
+      if (existing.vendor !== family.vendor || existing.model !== family.model) {
+        throw new Error(`catalog metadata mismatch for family ${family.slug}`);
+      }
     } else {
       await db
         .insertInto('gpu_family')
@@ -50,20 +51,18 @@ export async function seedCatalog(db: Db, input: CatalogFixture): Promise<void> 
       .executeTakeFirstOrThrow();
     const existing = await db
       .selectFrom('gpu_config')
-      .select('id')
+      .select(['id', 'family_id', 'vram_mib', 'memory_type', 'form'])
       .where('slug', '=', config.slug)
       .executeTakeFirst();
     if (existing) {
-      await db
-        .updateTable('gpu_config')
-        .set({
-          family_id: family.id,
-          vram_mib: config.vramMiB,
-          memory_type: config.memoryType,
-          form: config.form,
-        })
-        .where('id', '=', existing.id)
-        .execute();
+      if (
+        existing.family_id !== family.id ||
+        Number(existing.vram_mib) !== config.vramMiB ||
+        existing.memory_type !== config.memoryType ||
+        existing.form !== config.form
+      ) {
+        throw new Error(`catalog metadata mismatch for config ${config.slug}`);
+      }
     } else {
       await db
         .insertInto('gpu_config')
@@ -86,21 +85,19 @@ export async function seedCatalog(db: Db, input: CatalogFixture): Promise<void> 
       .executeTakeFirstOrThrow();
     const existing = await db
       .selectFrom('board')
-      .select('id')
+      .select(['id', 'config_id', 'brand', 'variant', 'revision'])
       .where('slug', '=', board.slug)
       .executeTakeFirst();
     let boardId: string;
     if (existing) {
-      await db
-        .updateTable('board')
-        .set({
-          config_id: config.id,
-          brand: board.brand,
-          variant: board.variant,
-          revision: board.revision,
-        })
-        .where('id', '=', existing.id)
-        .execute();
+      if (
+        existing.config_id !== config.id ||
+        existing.brand !== board.brand ||
+        existing.variant !== board.variant ||
+        existing.revision !== board.revision
+      ) {
+        throw new Error(`catalog metadata mismatch for board ${board.slug}`);
+      }
       boardId = existing.id;
     } else {
       const inserted = await db
@@ -121,17 +118,15 @@ export async function seedCatalog(db: Db, input: CatalogFixture): Promise<void> 
       const normalizedValue = identifier.kind === 'mpn' ? normalizeMpn(identifier.value) : identifier.value;
       const existingIdentifier = await db
         .selectFrom('identifier')
-        .select('id')
+        .select(['id', 'board_id'])
         .where('kind', '=', identifier.kind)
         .where('namespace', '=', identifier.namespace)
         .where('value', '=', normalizedValue)
         .executeTakeFirst();
       if (existingIdentifier) {
-        await db
-          .updateTable('identifier')
-          .set({ board_id: boardId })
-          .where('id', '=', existingIdentifier.id)
-          .execute();
+        if (existingIdentifier.board_id !== boardId) {
+          throw new Error(`catalog identifier conflict for ${identifier.namespace}:${normalizedValue}`);
+        }
       } else {
         await db
           .insertInto('identifier')
@@ -147,7 +142,15 @@ export async function seedCatalog(db: Db, input: CatalogFixture): Promise<void> 
   }
 }
 
-export async function resolveBoardByMpn(db: Db, mpn: string): Promise<ResolvedIdentity | null> {
+/** Fixture entry point: explicitly requires a classified fixture ledger before catalog writes. */
+export async function seedCatalog(db: Db, input: CatalogFixture): Promise<void> {
+  await assertFixtureLedger(db);
+  await db.transaction().execute(async (trx) => {
+    await seedCatalogTx(trx, input);
+  });
+}
+
+export async function resolveBoardByMpn(db: Executor, mpn: string): Promise<ResolvedIdentity | null> {
   const value = normalizeMpn(mpn);
   const row = await db
     .selectFrom('identifier')
@@ -190,8 +193,24 @@ export async function resolveBoardByMpn(db: Db, mpn: string): Promise<ResolvedId
   };
 }
 
+export async function inspectBinding(
+  db: Executor,
+  input: { sourceId: string; itemKey: string; identity: ResolvedIdentity },
+): Promise<{ bindingId: string | null; conflict: boolean; compatible: boolean }> {
+  const existing = await db
+    .selectFrom('binding')
+    .select(['id', 'config_id', 'board_id'])
+    .where('source_id', '=', input.sourceId)
+    .where('item_key', '=', input.itemKey)
+    .where('superseded_at', 'is', null)
+    .executeTakeFirst();
+  if (!existing) return { bindingId: null, conflict: false, compatible: false };
+  const compatible = existing.config_id === input.identity.configId && existing.board_id === input.identity.boardId;
+  return { bindingId: existing.id, conflict: !compatible, compatible };
+}
+
 export async function ensureBinding(
-  db: Db,
+  db: Executor,
   input: {
     sourceId: string;
     itemKey: string;
@@ -200,18 +219,9 @@ export async function ensureBinding(
     reason: string;
   },
 ): Promise<{ bindingId: string; decision: 'accepted' | 'conflict' }> {
-  const existing = await db
-    .selectFrom('binding')
-    .select(['id', 'config_id', 'board_id'])
-    .where('source_id', '=', input.sourceId)
-    .where('item_key', '=', input.itemKey)
-    .where('superseded_at', 'is', null)
-    .executeTakeFirst();
-  if (existing) {
-    if (existing.config_id !== input.identity.configId || existing.board_id !== input.identity.boardId) {
-      return { bindingId: existing.id, decision: 'conflict' };
-    }
-    return { bindingId: existing.id, decision: 'accepted' };
+  const existing = await inspectBinding(db, input);
+  if (existing.bindingId) {
+    return { bindingId: existing.bindingId, decision: existing.compatible ? 'accepted' : 'conflict' };
   }
   const fingerprint = createHash('sha256')
     .update(`${input.sourceId}:${input.itemKey}:${input.identity.boardId}`)
@@ -234,13 +244,13 @@ export async function ensureBinding(
   return { bindingId: inserted.id, decision: 'accepted' };
 }
 
-
 /**
  * Configuration-only resolution: only when title gives a unique exact configuration
  * (family model + VRAM + memory type + form) from the curated catalog; never guesses a board.
+ * Daily live watchlists never use this fallback.
  */
 export async function resolveConfigByIdentityEvidence(
-  db: Db,
+  db: Executor,
   title: string,
 ): Promise<ResolvedIdentity | null> {
   const normalizedTitle = title.normalize('NFKC').replace(/\s+/g, ' ').trim();

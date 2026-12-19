@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { watchlistSchema } from '../src/contracts.js';
 import { closeDb, createDb } from '../src/db.js';
-import { migrateToLatest } from '../src/db/migrate.js';
+import { migrateFixtureDatabase } from '../src/domain/profile-guard.js';
 import { seedCatalog } from '../src/domain/catalog.js';
 import { getOffers, getOffersWithProvenance } from '../src/domain/query.js';
 import { renderShoppingPage } from '../src/domain/render.js';
@@ -25,7 +25,7 @@ const fixtureDb = await createFixtureDatabase();
 const db = createDb(fixtureDb.url);
 
 try {
-  const applied = await migrateToLatest(db, migrationsDir);
+  const applied = await migrateFixtureDatabase(db, migrationsDir);
   const catalog = JSON.parse(await readFile(catalogPath, 'utf8')) as unknown;
   await seedCatalog(db, catalog as never);
   const watchlist = watchlistSchema.parse(JSON.parse(await readFile(watchlistPath, 'utf8')));

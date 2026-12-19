@@ -4,6 +4,9 @@ import type { Db } from '../db.js';
 import { ensureBinding, resolveBoardByMpn, type ResolvedIdentity } from './catalog.js';
 import { saveEvidence } from './evidence.js';
 import { parseMoney } from './money.js';
+import { ensureBlobTx } from './persistence.js';
+import { assertFixtureLedger } from './profile-guard.js';
+import { publishTx } from './publication.js';
 import { ensureListing, ensureMarket, ensurePolicy, ensureScope, ensureSeller, ensureSource, ensureSourceSeller } from './registry.js';
 
 export interface IngestOptions {
@@ -38,6 +41,7 @@ export async function ingestSyntheticFeed(
   input: SyntheticFeed,
   options: IngestOptions,
 ): Promise<IngestResult> {
+  await assertFixtureLedger(db);
   const feed = syntheticFeedSchema.parse(input);
   const scheduledFor = new Date(feed.scheduledFor);
   const capturedAt = new Date(feed.capturedAt);
@@ -116,21 +120,17 @@ export async function ingestSyntheticFeed(
           expectedOffers: feed.offers.length,
         },
         stats: {},
+        acquisition_origin: 'fixture',
+        enrollment_id: null,
+        local_date: null,
+        acquisition_completed_at: null,
+        reason_code: null,
+        retryable: false,
       })
       .returning('id')
       .executeTakeFirstOrThrow();
 
-    await trx
-      .insertInto('blob')
-      .values({
-        sha256: saved.sha256,
-        storage_key: saved.storageKey,
-        size_bytes: saved.sizeBytes,
-        created_at: capturedAt,
-        retain_until: null,
-      })
-      .onConflict((oc) => oc.column('sha256').doNothing())
-      .execute();
+    await ensureBlobTx(trx, saved, new Date());
 
     const capture = await trx
       .insertInto('capture')
@@ -309,41 +309,16 @@ export async function ingestSyntheticFeed(
   });
 
   const publication = await db.transaction().execute(async (trx) => {
-    await trx.selectFrom('scope').select('id').where('id', '=', scopeId).forUpdate().executeTakeFirstOrThrow();
-    const interp = await trx
-      .selectFrom('interpretation')
-      .select(['id', 'state'])
-      .where('id', '=', txResult.interpretationId)
-      .executeTakeFirstOrThrow();
-    if (interp.state !== 'accepted') {
-      throw new Error(`interpretation ${interp.id} is ${interp.state}; not publishable`);
-    }
-    const active = await trx
-      .selectFrom('publication')
-      .select(['id', 'interpretation_id'])
-      .where('scope_id', '=', scopeId)
-      .where('scheduled_for', '=', scheduledFor)
-      .where('superseded_at', 'is', null)
-      .executeTakeFirst();
-    if (active) {
-      if (active.interpretation_id === interp.id) {
-        return { publicationId: active.id };
-      }
-      throw new Error('another active publication exists for this scope/slot; correction mode required');
-    }
-    const inserted = await trx
-      .insertInto('publication')
-      .values({
-        scope_id: scopeId,
-        scheduled_for: scheduledFor,
-        interpretation_id: interp.id,
-        published_at: capturedAt,
-        superseded_at: null,
-        reason: null,
-      })
-      .returning('id')
-      .executeTakeFirstOrThrow();
-    return { publicationId: inserted.id };
+    return publishTx(
+      trx,
+      {
+        interpretationId: txResult.interpretationId,
+        scopeId,
+        scheduledFor,
+        mode: { kind: 'initial' },
+      },
+      new Date(),
+    );
   });
 
   return {
