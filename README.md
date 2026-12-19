@@ -9,7 +9,7 @@ Long-term GPU price, seller/where-to-buy, and market-demand aggregator. The firs
 - **Delivery step 2 (walking vertical slice):** implemented — synthetic feed → one configuration → two merchant offers → PostgreSQL → API + SSR shopping page. See `docs/decisions/0005-step2-walking-vertical-slice.md`.
 - **Delivery step 3 (first real adapter):** implemented for Regard watchlist — Product JSON-LD decode, evidence archive, complete-snapshot publication, provenance CLI, idempotent rerun, partial/broken isolation, correction replay. See `docs/decisions/0006-step3-regard-real-adapter.md`.
 - **Delivery step 4 (second source + common RF scope):** implemented Citilink `__NEXT_DATA__` adapter, Moscow region alignment (Regard Москва + Citilink `_space=msk_cl`), config-level and exact-board comparisons, config-only lane isolation, and 36h freshness expiry. See `docs/decisions/0007-step4-second-source-common-scope.md`.
-- **Delivery step 5 (daily ledger):** implemented durable ledger identity/profiles, reviewed-config provisioning, Moscow-local enrollment/calendar, writer-session direct PostgreSQL advisory lock + clock skew checks, attempt/dispatch evidence spine, offline hold/approve/replay/correction with explicit publication CAS, independent disable kill switch, status/plan reporting, deterministic simulation runtime and PostgreSQL tests. Real live HTTP `collect`/`retry` is not implemented yet: those commands return `NOT_IMPLEMENTED` before opening attempts. See `docs/decisions/0008-step5-daily-ledger.md`.
+- **Delivery step 5 (daily ledger + live watchlist worker):** implemented durable ledger identity/profiles, reviewed-config provisioning, Moscow-local enrollment/calendar, writer-session direct PostgreSQL advisory lock + clock skew checks, attempt/dispatch evidence spine, offline review with digest-bound approve/reject/replay/correction and explicit publication CAS, independent disable kill switch, status/plan reporting, deterministic tests, and the live watchlist worker: safety-v2 durable quotas, pinned `parse5` strict daily decoders, evidence-root binding/storeId, bounded native fetch transport, shared baseline/30% drift gates, `evidence-init`/`storage`/`inspect-capture`/`inspect`, and explicit `collect --live`/`retry --live` CLI. **No live store/Neon traffic or calendar study has been run; Regard live publication remains blocked by unverified price-region evidence, and Citilink remains a shadow candidate until manual validation/approval.** See `docs/decisions/0008-step5-daily-ledger.md` and `docs/decisions/0009-step5-live-watchlist.md`.
 
 ## Quick start
 
@@ -38,15 +38,22 @@ npm run daily -- end-enrollment --id ID --end-before YYYY-MM-DD --actor NAME --r
 npm run daily -- status [--from YYYY-MM-DD --to YYYY-MM-DD] [--source regard|citilink]
 npm run daily -- disable --source KEY --actor NAME --reason TEXT
 npm run daily -- enable --source KEY --expected-disable-id ID --actor NAME --reason TEXT
-npm run daily -- clear-origin --source KEY --expected-blocked-at UTC_INSTANT --actor NAME --reason TEXT
-npm run daily -- collect                        # NOT_IMPLEMENTED until live HTTP acquisition head
-npm run daily -- retry --run-id ID              # NOT_IMPLEMENTED until live HTTP acquisition head
-# Review commands also require explicit private GPU_LEDGER_EVIDENCE_DIR
-npm run daily -- approve --interpretation-id ID --actor NAME --reason TEXT [--expected-publication-id ID]
+npm run daily -- origin-clear --source KEY [--expected-blocked-at UTC_INSTANT] --actor NAME --reason TEXT
+# Live collection/review/evidence commands also require explicit private GPU_LEDGER_EVIDENCE_DIR
+npm run daily -- evidence-init --actor NAME --reason TEXT
+npm run daily -- storage
+npm run daily -- inspect-capture --capture-id ID
+npm run daily -- inspect --interpretation-id ID
+npm run daily -- collect --live
+npm run daily -- retry --live --run-id ID
+npm run daily -- approve --interpretation-id ID --digest HEX --actor NAME --reason TEXT [--expected-publication-id ID]
+npm run daily -- reject --interpretation-id ID --digest HEX --actor NAME --reason TEXT
 npm run daily -- replay --interpretation-id ID --actor NAME --reason TEXT [--expected-publication-id ID]
 ```
 
-Exit codes: `0` success/normal no-op/already published/pre-open; `2` invalid usage; `3` writer busy; `4` refused profile/config/skew/unsafe/not implemented; `5` held/quarantined/failed/partial or denied review outcome; `6` session loss/indeterminate commit/infrastructure. Status/plan report gaps with exit 0. Output never prints connection strings, cookies, bodies, raw evidence paths or unrestricted exception objects.
+`collect --live` and `retry --live` are explicit one-shot foreground commands only; no other command constructs a production HTTP client. `evidence-init` binds a fresh live ledger to a new private evidence root via `.ledger-evidence.json` and an append-only `evidence_init` decision; back up that dotfile with all `.bin` bodies. Regard live acquisition is intentionally fail-closed with `REGION_EVIDENCE_UNVERIFIED` (quarantine) until a reviewed product-price-region rule exists; Citilink first hold requires manual evidence approval. `inspect` prints the literal `reviewDigest` used by `approve`/`reject`.
+
+Exit codes for collection commands: `0` completed/already published/genuine no-work; `2` attention (hold/quarantine/failure/active stop/operational skip or replay hold); `3` writer busy; `4` invalid usage/refusal/profile/config/clock/evidence-root identity/stale review/CAS; `1` unexpected shared infrastructure/session loss. `plan`/`status`/inspection report gaps/blockers with exit `0` and never recover or write state. Output never prints connection strings, cookies, bodies, raw evidence paths or unrestricted exception objects.
 
 Writer lock key: two-int advisory key `(1196444748, 5)`; the writer uses exactly one direct PostgreSQL session for the whole invocation (transaction-pooler hostnames such as `-pooler` are refused). `disable` deliberately bypasses the writer lock and locks only its source row in a short standalone transaction. Enrollment defaults to no enrollment, provisioning to no attempts, review to no automatic approval.
 
@@ -58,9 +65,9 @@ Writer lock key: two-int advisory key `(1196444748, 5)`; the writer uses exactly
 - `tests/` — node:test unit + embedded-PostgreSQL integration tests (baseline fixture/adapters/read clocks + daily ledger acceptance matrix).
 - `fixtures/synthetic/step2/` — deterministic synthetic catalog and feed for the vertical slice.
 - `fixtures/sources/` — compact capture-spike fixtures from Regard/Citilink and the draft v1 watchlist.
-- `docs/decisions/` — ADRs 0001–0008.
+- `docs/decisions/` — ADRs 0001–0009.
 - `docs/sources/` — source register, probe evidence, capture-spike evidence.
 
 ## Next gate
 
-Live HTTP acquisition head behind the writer session: actual reviewed transport limits/classification, commissioning crew (connection, evidence root, operator identity, calendar start, manual sample approvals, backup/restore rehearsal), then the seven-day study. See ADR 0008 for the handoff and open risks.
+Operator commissioning only (not implementation acceptance): explicit live connection and private evidence root, backup/restore rehearsal, operator-selected start/calendar enrollment, retained Citilink first-live inspection + manual approval only if semantics hold, and independent reviewed Regard price-region evidence before Regard can publish. Do not start a two-source reliability sign-off while Regard region evidence is unresolved. See ADR 0009 for the handoff and open blockers.

@@ -1575,7 +1575,7 @@ test('lost commit acknowledgement and terminated writer session preserve committ
     assert.equal(recoveredRun.rows[0]?.acquisition_completed_at, null);
     assert.equal(recoveredRun.rows[0]?.unknown_outcomes, 1);
     assert.equal(recoveredRun.rows[0]?.origin_block_decisions, 1);
-    assert.equal(recoveredRun.rows[0]?.block_reason, 'UNKNOWN_DISPATCH_OUTCOME');
+    assert.equal(recoveredRun.rows[0]?.block_reason, 'UNKNOWN_DISPATCH');
     const citilinkRunId = recoveredRun.rows[0]!.id;
 
     // Recovery is idempotent on subsequent invocations (no second unknown event/block).

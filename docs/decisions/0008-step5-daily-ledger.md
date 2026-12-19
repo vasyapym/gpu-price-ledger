@@ -1,8 +1,11 @@
 # ADR 0008 — Step 5 daily ledger (durable scheduling, attempts, review spine)
 
-- **Status:** Accepted (implemented; live HTTP acquisition not yet commissioned)
+- **Status:** Accepted (implemented; amended by ADR 0009 for the live watchlist worker and safety-v2/review boundary; statements below about `NOT_IMPLEMENTED`, `daily-safety-v1`, rolling 24h quota and the simulation-only verdict are historical to this earlier head)
 - **Date:** 2026-12-19
 - **Related:** `0001-architecture.md`, `0005-step2-walking-vertical-slice.md`, `0006-step3-regard-real-adapter.md`, `0007-step4-second-source-common-scope.md`
+
+
+> **Later amendment (ADR 0009):** The implementation now includes the live watchlist worker (strict daily decoders, safety v2 per-Moscow-date durable quota, verified evidence-root binding, bounded native fetch transport, shared 30% drift gate, digest-bound approve/reject inspect/review and explicit `collect --live`/`retry --live` CLI). The `NOT_IMPLEMENTED`/`daily-safety-v1`/simulation-verdict/exit-code statements kept below describe the historical head-2 baseline and remain identifiable for history; use ADR 0009 and README for current commands and commissioning blockers. No live store/Neon traffic or calendar study has been run.
 
 ## What was built
 

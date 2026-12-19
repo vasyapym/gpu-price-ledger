@@ -96,6 +96,79 @@ function parseRetryAfter(value: string | null, completionAt: Date): Date | null 
   return date.getTime() > completionAt.getTime() ? date : completionAt;
 }
 
+function localDateText(instant: Date, timezone: string): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(instant);
+}
+
+async function expireUnknownDispatchLocks(session: WriterSession, ctx: DailyContext): Promise<void> {
+  if (ctx.profile !== 'live') return;
+  const now = await ctx.clock.wall();
+  const rows = await session.db
+    .selectFrom('origin_safety')
+    .select(['origin', 'blocked_at', 'block_reason'])
+    .where('block_reason', '=', 'UNKNOWN_DISPATCH')
+    .execute();
+  if (rows.length === 0) return;
+  const sources = await session.db.selectFrom('source').select(['id', 'homepage']).execute();
+  const today = localDateText(now, ctx.config.market.tz);
+  for (const row of rows) {
+    if (!row.blocked_at) continue;
+    const blockedAt = new Date(row.blocked_at);
+    if (localDateText(blockedAt, ctx.config.market.tz) >= today) continue;
+    const sourceId = sources.find((source) => {
+      try {
+        return new URL(source.homepage).origin === row.origin;
+      } catch {
+        return false;
+      }
+    })?.id;
+    if (!sourceId) continue;
+    await session.transaction(async (trx) => {
+      const changed = await trx
+        .updateTable('origin_safety')
+        .set({ blocked_at: null, block_reason: null, updated_at: now })
+        .where('origin', '=', row.origin)
+        .where('block_reason', '=', 'UNKNOWN_DISPATCH')
+        .where('blocked_at', '=', blockedAt)
+        .executeTakeFirst();
+      if (Number(changed.numUpdatedRows ?? 0) !== 1) return;
+      const linked = await sql<{ id: string }>`
+        select id::text from dispatch_event
+        where origin = ${row.origin} and phase = 'outcome' and outcome = 'unknown'
+        order by id
+      `.execute(trx);
+      await trx
+        .insertInto('ledger_decision')
+        .values({
+          action: 'origin_clear',
+          actor: 'daily-recovery',
+          reason: 'UNKNOWN_DATE_ELAPSED',
+          decided_at: now,
+          source_id: sourceId,
+          enrollment_id: null,
+          prior_interpretation_id: null,
+          new_interpretation_id: null,
+          prior_publication_id: null,
+          new_publication_id: null,
+          expected_publication_id: null,
+          detail: {
+            origin: row.origin,
+            priorBlockedAt: blockedAt.toISOString(),
+            priorBlockReason: 'UNKNOWN_DISPATCH',
+            automaticDateExpiry: true,
+            linkedReservationIds: linked.rows.map((entry) => entry.id),
+          },
+        })
+        .execute();
+    });
+  }
+}
+
 function nextLocalMidnight(instant: Date, timezone: string): Date {
   const formatter = new Intl.DateTimeFormat('en-US', {
     timeZone: timezone,
@@ -567,7 +640,7 @@ export async function recoverStaleDailyAttempts(
           await sql`
             insert into origin_safety(origin, next_allowed_at, blocked_at, block_reason, updated_at)
             values (${blockedOrigin}, '-infinity'::timestamptz, ${now.toISOString()}::timestamptz,
-                    'UNKNOWN_DISPATCH_OUTCOME', ${now.toISOString()}::timestamptz)
+                    'UNKNOWN_DISPATCH', ${now.toISOString()}::timestamptz)
             on conflict (origin) do update
               set blocked_at = coalesce(origin_safety.blocked_at, excluded.blocked_at),
                   block_reason = case when origin_safety.blocked_at is null then excluded.block_reason else origin_safety.block_reason end,
@@ -578,7 +651,7 @@ export async function recoverStaleDailyAttempts(
             .values({
               action: 'origin_block',
               actor: 'daily-recovery',
-              reason: 'UNKNOWN_DISPATCH_OUTCOME',
+              reason: 'UNKNOWN_DISPATCH',
               decided_at: now,
               source_id: sourceRow.id,
               enrollment_id: pre.enrollment_id,
@@ -591,7 +664,7 @@ export async function recoverStaleDailyAttempts(
                 origin: blockedOrigin,
                 runId: pre.id,
                 reservationIds: ids,
-                reason: 'UNKNOWN_DISPATCH_OUTCOME',
+                reason: 'UNKNOWN_DISPATCH',
               },
             })
             .execute();
@@ -1005,6 +1078,7 @@ async function executeDailyRun(
   const { slot, boundary, boundaryDigest, runId, attempt, startedAt } = input;
   const origin = expectedOriginFor(ctx);
   const policy = boundary.policy.safety;
+  const scopeDeadlineMono = ctx.clock.monotonicMs() + policy.scopeTimeoutMs;
   const expected = boundary.expectedRequests;
   const behavior: {
     fatal: { kind: 'fail' | 'quarantine'; reasonCode: string; retryable: boolean } | null;
@@ -1143,6 +1217,22 @@ async function executeDailyRun(
           const remaining = expected.slice(index);
           if (count + remaining.length > policy.maxReservationsPerMoscowDate) {
             return { kind: 'stop' as const, reasonCode: 'QUOTA_EXHAUSTED', retryable: false };
+          }
+          const waitMs = safety?.next_allowed_at
+            ? Math.max(0, new Date(safety.next_allowed_at).getTime() - nowTx.getTime())
+            : 0;
+          const worstRemainingMs =
+            waitMs +
+            remaining.length * policy.requestTimeoutMs +
+            Math.max(0, remaining.length - 1) * policy.minSpacingMs;
+          const fitsWindow =
+            Number.isFinite(worstRemainingMs) &&
+            nowTx.getTime() + worstRemainingMs <= slot.closesAt.getTime() - policy.endMarginMs;
+          const fitsScope =
+            Number.isFinite(worstRemainingMs) &&
+            ctx.clock.monotonicMs() + worstRemainingMs <= scopeDeadlineMono;
+          if (!fitsWindow || !fitsScope) {
+            return { kind: 'stop' as const, reasonCode: 'WINDOW_INSUFFICIENT', retryable: false };
           }
           if (ordinal > 1) {
             const nextMs = safety?.next_allowed_at
@@ -2121,6 +2211,7 @@ export async function collectDailyCurrentDay(
   runtime: CollectionRuntime,
 ): Promise<CollectionResult> {
   const recovered = await recoverStaleDailyAttempts(session, ctx);
+  await expireUnknownDispatchLocks(session, ctx);
   await assertLivePreconditions(session, ctx);
   const now = await ctx.clock.wall();
   const marketDay = await localDateAt(session.db, ctx.config.market.tz, now);
@@ -2155,6 +2246,7 @@ export async function retryFailedDailyRun(
     throw new DailyError('INVALID_USAGE', '--run-id must be a canonical positive decimal bigint ID');
   }
   await recoverStaleDailyAttempts(session, ctx);
+  await expireUnknownDispatchLocks(session, ctx);
   await assertLivePreconditions(session, ctx);
   const origin = expectedOriginFor(ctx);
   const now = await ctx.clock.wall();
