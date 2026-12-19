@@ -1,24 +1,34 @@
 import type { ReviewedRequiredRequest } from './reviewed-config.js';
 
+export interface HttpMeta {
+  status: number;
+  finalUrl: string;
+  retryAfter: string | null;
+  mediaType: string | null;
+}
+
 export type WireResult =
-  | {
-      kind: 'response';
-      status: number;
-      finalUrl: string;
-      bytes: Uint8Array;
-      retryAfter: string | null;
-      mediaType: string | null;
-    }
+  | ({ kind: 'response'; bytes: Uint8Array } & HttpMeta)
+  | ({ kind: 'http_status'; bytesRead: number } & HttpMeta)
   | {
       kind: 'transport_error';
       code: 'DNS' | 'CONNECT' | 'TLS' | 'TIMEOUT' | 'RESET' | 'ABORTED';
       bytesRead: number | null;
+      status?: number | null;
+      retryable?: boolean;
     }
   | {
       kind: 'invalid_response';
-      code: 'TOO_LARGE' | 'UNSAFE_REDIRECT' | 'INVALID_BODY' | 'UNSUPPORTED_MEDIA';
+      code:
+        | 'TOO_LARGE'
+        | 'UNSAFE_REDIRECT'
+        | 'INVALID_BODY'
+        | 'TRUNCATED_BODY'
+        | 'UNSUPPORTED_MEDIA'
+        | 'UNSUPPORTED_CHARSET';
       status: number | null;
       bytesRead: number | null;
+      retryAfter?: string | null;
     };
 
 export interface DispatchInput {

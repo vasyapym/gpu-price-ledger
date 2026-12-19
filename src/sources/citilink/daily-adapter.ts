@@ -279,7 +279,8 @@ export class StrictCitilinkDailyAdapter implements Adapter {
     }
 
     const observedSlug = clean(productBase.slug);
-    if (observedSlug && observedSlug !== reviewedPath.slug) {
+    const slugKey = (value: string) => value.toLowerCase().replace(/-/g, '');
+    if (observedSlug && slugKey(observedSlug) !== slugKey(reviewedPath.slug)) {
       issues.push({ code: 'PRODUCT_URL_MISMATCH', severity: 'row', locator: 'productBase.slug', detail: 'product slug differs from reviewed URL path slug' });
     }
 
@@ -389,7 +390,7 @@ export class StrictCitilinkDailyAdapter implements Adapter {
       mpn,
       attrs: {
         productId: required.productId,
-        cityId: cityIds.filter((v): v is string => v !== null).join(','),
+        cityId: [...new Set(cityIds.filter((v): v is string => v !== null))].join(','),
         cityName: cityName ?? '',
         regionStatus: cityOK ? 'verified' : 'invalid',
         conditionRaw: 'Ret',

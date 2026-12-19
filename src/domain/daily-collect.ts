@@ -4,6 +4,7 @@ import type { Acquisition, DispatchInput, Reservation, WireResult } from './dail
 import { addDaysIso, listExpectedSlots, localDateAt, slotGeometry, type CalendarSlot } from './daily-calendar.js';
 import { DailyError } from './errors.js';
 import { saveEvidence } from './evidence.js';
+import { assertLiveStorageHeadroom, verifyLiveEvidenceRoot } from './live-evidence.js';
 import type { Tx } from './executor.js';
 import { stageInterpretationTx, type StageCaptureInput } from './interpretation.js';
 import { ensureBlobTx } from './persistence.js';
@@ -51,10 +52,25 @@ export interface CollectionResult {
   recovered: RecoveredRunSummary[];
 }
 
-export interface SimulationRuntime {
+export interface CollectionRuntime {
   acquisition: Acquisition;
-  /** Simulation-only reviewed verdict to exercise automatic publication after an explicit baseline. */
+  /**
+   * Legacy simulation-only flag retained for old tests; real daily gates decide publication
+   * from the reviewed comparable baseline. Never read by live production composition.
+   */
   automaticVerdict?: boolean;
+}
+export type SimulationRuntime = CollectionRuntime;
+
+async function assertLivePreconditions(session: WriterSession, ctx: DailyContext): Promise<void> {
+  if (ctx.profile !== 'live') return;
+  const verified = await verifyLiveEvidenceRoot(session, ctx);
+  const sources = Object.keys(ctx.config.sources).length;
+  await assertLiveStorageHeadroom(
+    verified.root,
+    ctx.config.safetyPolicy,
+    ctx.config.safetyPolicy.maxReservationsPerMoscowDate * sources,
+  );
 }
 
 const TRANSIENT_REASONS = new Set(['DNS', 'CONNECT', 'TIMEOUT', 'RESET', 'HTTP_TRANSIENT']);
@@ -68,14 +84,46 @@ function parseRetryAfter(value: string | null, completionAt: Date): Date | null 
   const trimmed = value.trim();
   if (trimmed.length === 0) return null;
   if (/^\d+$/.test(trimmed)) {
+    if (trimmed.length > 12) return new Date(8.64e15);
     const seconds = Number(trimmed);
     if (!Number.isSafeInteger(seconds) || seconds < 0) return null;
     return new Date(completionAt.getTime() + seconds * 1000);
   }
+  if (!/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(trimmed)) return null;
   const parsed = Date.parse(trimmed);
   if (Number.isNaN(parsed)) return null;
   const date = new Date(parsed);
-  return date.getTime() > completionAt.getTime() ? date : null;
+  return date.getTime() > completionAt.getTime() ? date : completionAt;
+}
+
+function nextLocalMidnight(instant: Date, timezone: string): Date {
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+  const parts = Object.fromEntries(
+    formatter
+      .formatToParts(instant)
+      .filter((part) => part.type !== 'literal')
+      .map((part) => [part.type, Number(part.value)]),
+  );
+  const localAsUtc = Date.UTC(
+    parts.year!,
+    parts.month! - 1,
+    parts.day!,
+    parts.hour ?? 0,
+    parts.minute ?? 0,
+    parts.second ?? 0,
+  );
+  const offsetMs = localAsUtc - instant.getTime();
+  const midnight = Date.UTC(parts.year!, parts.month! - 1, parts.day!) - offsetMs;
+  return new Date(midnight + 24 * 60 * 60 * 1000);
 }
 
 async function upsertNextAllowed(
@@ -943,7 +991,7 @@ interface OpenedRun {
 async function executeDailyRun(
   session: WriterSession,
   ctx: DailyContext,
-  runtime: SimulationRuntime,
+  runtime: CollectionRuntime,
   input: {
     slot: CalendarSlot;
     boundary: ReviewedBoundary;
@@ -1249,60 +1297,65 @@ async function executeDailyRun(
         let transientReason = '';
         let blockAfterOutcome = false;
 
-        if (wire.kind === 'response') {
+        const recordOutcome = async (input: {
+          outcome: 'transport_error' | 'http_error' | 'blocked' | 'invalid_response' | 'late' | 'not_sent';
+          reasonCode: string;
+          httpStatus: number | null;
+          byteCount: string | null;
+          retryAfterAt: Date | null;
+          detail: Record<string, unknown>;
+        }) => {
+          await recordSimpleOutcome(session, ctx, {
+            runId,
+            request,
+            reservation,
+            eventAt: completionAt,
+            elapsedMs,
+            spacingMs: policy.minSpacingMs,
+            ...input,
+          });
+        };
+
+        if (wire.kind === 'response' && wire.status === 200) {
           if (
             completionAt.getTime() >= slot.closesAt.getTime() ||
             completionAt.getTime() < slot.opensAt.getTime()
           ) {
-            await recordSimpleOutcome(session, ctx, {
-              runId,
-              request,
-              reservation,
-              eventAt: completionAt,
-              elapsedMs,
-              spacingMs: policy.minSpacingMs,
+            await recordOutcome({
               outcome: 'late',
               reasonCode: 'WINDOW_CLOSED',
-              httpStatus: wire.status,
+              httpStatus: 200,
               byteCount: String(wire.bytes.length),
               retryAfterAt: null,
-              detail: { late: true, status: wire.status },
+              detail: { late: true, status: 200 },
             });
             behavior.fatal = { kind: 'fail', reasonCode: 'WINDOW_CLOSED', retryable: false };
           } else if (wire.finalUrl !== request.url) {
-            await recordSimpleOutcome(session, ctx, {
-              runId,
-              request,
-              reservation,
-              eventAt: completionAt,
-              elapsedMs,
-              spacingMs: policy.minSpacingMs,
+            await recordOutcome({
               outcome: 'invalid_response',
               reasonCode: 'UNSAFE_REDIRECT',
-              httpStatus: wire.status,
+              httpStatus: 200,
               byteCount: String(wire.bytes.length),
               retryAfterAt: null,
-              detail: { finalUrl: wire.finalUrl },
+              detail: { finalUrl: 'mismatch' },
             });
             blockAfterOutcome = true;
             behavior.fatal = { kind: 'quarantine', reasonCode: 'UNSAFE_REDIRECT', retryable: false };
-          } else if (wire.status === 200) {
+          } else {
             let saved: { sha256: string; storageKey: string; sizeBytes: string } | null = null;
             if (ctx.evidenceDir) {
               try {
-                saved = await saveEvidence(ctx.evidenceDir, wire.bytes);
+                saved = await saveEvidence(
+                  ctx.evidenceDir,
+                  wire.bytes,
+                  ctx.profile === 'live' ? { createRoot: false } : {},
+                );
               } catch {
                 saved = null;
               }
             }
             if (!saved) {
-              await recordSimpleOutcome(session, ctx, {
-                runId,
-                request,
-                reservation,
-                eventAt: completionAt,
-                elapsedMs,
-                spacingMs: policy.minSpacingMs,
+              await recordOutcome({
                 outcome: 'http_error',
                 reasonCode: 'EVIDENCE_IO',
                 httpStatus: 200,
@@ -1310,7 +1363,7 @@ async function executeDailyRun(
                 retryAfterAt: null,
                 detail: { status: 200 },
               });
-              behavior.fatal = { kind: 'fail', reasonCode: 'EVIDENCE_IO', retryable: true };
+              behavior.fatal = { kind: 'fail', reasonCode: 'EVIDENCE_IO', retryable: false };
             } else {
               const capture = await recordCapturedOutcome(session, ctx, {
                 runId,
@@ -1329,87 +1382,120 @@ async function executeDailyRun(
               captured.set(request.key, capture);
               capturedThis = true;
             }
+          }
+        } else if (
+          wire.kind === 'response' ||
+          wire.kind === 'http_status'
+        ) {
+          const status = wire.status;
+          const retryRaw = wire.retryAfter;
+          const responseBytes =
+            wire.kind === 'response' ? wire.bytes.length : wire.bytesRead;
+          if (
+            completionAt.getTime() >= slot.closesAt.getTime() ||
+            completionAt.getTime() < slot.opensAt.getTime()
+          ) {
+            await recordOutcome({
+              outcome: 'late',
+              reasonCode: 'WINDOW_CLOSED',
+              httpStatus: status,
+              byteCount: String(responseBytes),
+              retryAfterAt: null,
+              detail: { late: true, status },
+            });
+            behavior.fatal = { kind: 'fail', reasonCode: 'WINDOW_CLOSED', retryable: false };
+          } else if (wire.kind === 'response' && wire.finalUrl !== request.url) {
+            await recordOutcome({
+              outcome: 'invalid_response',
+              reasonCode: 'UNSAFE_REDIRECT',
+              httpStatus: status,
+              byteCount: String(responseBytes),
+              retryAfterAt: null,
+              detail: { finalUrl: 'mismatch' },
+            });
+            blockAfterOutcome = true;
+            behavior.fatal = { kind: 'quarantine', reasonCode: 'UNSAFE_REDIRECT', retryable: false };
           } else {
-            const retryAfterAt = parseRetryAfter(wire.retryAfter, completionAt);
-            if (wire.status === 404 || wire.status === 410) {
-              await recordSimpleOutcome(session, ctx, {
-                runId,
-                request,
-                reservation,
-                eventAt: completionAt,
-                elapsedMs,
-                spacingMs: policy.minSpacingMs,
-                outcome: 'http_error',
-                reasonCode: 'HTTP_NOT_FOUND',
-                httpStatus: wire.status,
-                byteCount: String(wire.bytes.length),
+            const retryAfterAt = parseRetryAfter(retryRaw, completionAt);
+            if (status === 403) {
+              await recordOutcome({
+                outcome: 'blocked',
+                reasonCode: 'HTTP_403',
+                httpStatus: 403,
+                byteCount: String(responseBytes),
                 retryAfterAt,
-                detail: { status: wire.status },
+                detail: { status: 403 },
               });
-              behavior.fatal = { kind: 'quarantine', reasonCode: 'HTTP_NOT_FOUND', retryable: false };
-            } else if (wire.status === 401 || wire.status === 403 || wire.status === 451) {
-              await recordSimpleOutcome(session, ctx, {
-                runId,
-                request,
-                reservation,
-                eventAt: completionAt,
-                elapsedMs,
-                spacingMs: policy.minSpacingMs,
+              blockAfterOutcome = true;
+              behavior.fatal = { kind: 'quarantine', reasonCode: 'HTTP_403', retryable: false };
+            } else if (status === 401 || status === 451) {
+              await recordOutcome({
                 outcome: 'blocked',
                 reasonCode: 'HTTP_DENIED',
-                httpStatus: wire.status,
-                byteCount: String(wire.bytes.length),
+                httpStatus: status,
+                byteCount: String(responseBytes),
                 retryAfterAt,
-                detail: { status: wire.status },
+                detail: { status },
               });
+              blockAfterOutcome = true;
               behavior.fatal = { kind: 'quarantine', reasonCode: 'HTTP_DENIED', retryable: false };
-            } else if (wire.status === 408 || wire.status === 429 || wire.status >= 500) {
-              await recordSimpleOutcome(session, ctx, {
-                runId,
-                request,
-                reservation,
-                eventAt: completionAt,
-                elapsedMs,
-                spacingMs: policy.minSpacingMs,
+            } else if (status === 429) {
+              const imposed = retryAfterAt ?? nextLocalMidnight(completionAt, slot.timezone);
+              await recordOutcome({
+                outcome: 'http_error',
+                reasonCode: 'HTTP_429',
+                httpStatus: 429,
+                byteCount: String(responseBytes),
+                retryAfterAt: imposed,
+                detail: { status: 429 },
+              });
+              behavior.fatal = { kind: 'fail', reasonCode: 'HTTP_429', retryable: false };
+            } else if (status === 404 || status === 410) {
+              await recordOutcome({
+                outcome: 'http_error',
+                reasonCode: 'HTTP_NOT_FOUND',
+                httpStatus: status,
+                byteCount: String(responseBytes),
+                retryAfterAt,
+                detail: { status },
+              });
+              behavior.fatal = { kind: 'quarantine', reasonCode: 'HTTP_NOT_FOUND', retryable: false };
+            } else if (status === 500 || status === 502 || status === 503 || status === 504) {
+              await recordOutcome({
                 outcome: 'http_error',
                 reasonCode: 'HTTP_TRANSIENT',
-                httpStatus: wire.status,
-                byteCount: String(wire.bytes.length),
+                httpStatus: status,
+                byteCount: String(responseBytes),
                 retryAfterAt,
-                detail: { status: wire.status },
+                detail: { status },
               });
               transient = true;
               transientReason = 'HTTP_TRANSIENT';
             } else {
-              await recordSimpleOutcome(session, ctx, {
-                runId,
-                request,
-                reservation,
-                eventAt: completionAt,
-                elapsedMs,
-                spacingMs: policy.minSpacingMs,
+              await recordOutcome({
                 outcome: 'http_error',
-                reasonCode: 'HTTP_STATUS',
-                httpStatus: wire.status,
-                byteCount: String(wire.bytes.length),
+                reasonCode: status === 408 ? 'HTTP_408' : status >= 500 ? `HTTP_${status}` : 'HTTP_STATUS',
+                httpStatus: status,
+                byteCount: String(responseBytes),
                 retryAfterAt,
-                detail: { status: wire.status },
+                detail: { status },
               });
-              behavior.fatal = { kind: 'quarantine', reasonCode: 'HTTP_STATUS', retryable: false };
+              behavior.fatal = {
+                kind: 'quarantine',
+                reasonCode: status === 408 ? 'HTTP_408' : status >= 500 ? `HTTP_${status}` : 'HTTP_STATUS',
+                retryable: false,
+              };
             }
           }
         } else if (wire.kind === 'transport_error') {
+          const retryable =
+            wire.retryable ??
+            (wire.code === 'DNS' || wire.code === 'CONNECT' || wire.code === 'TIMEOUT' || wire.code === 'RESET');
           if (wire.code === 'ABORTED') {
             if (session.signal.aborted) {
               throw new SessionError('owner_lost', 'transport aborted by session loss');
             }
-            await recordSimpleOutcome(session, ctx, {
-              runId,
-              request,
-              reservation,
-              eventAt: completionAt,
-              elapsedMs,
-              spacingMs: policy.minSpacingMs,
+            await recordOutcome({
               outcome: 'transport_error',
               reasonCode: 'ABORTED',
               httpStatus: null,
@@ -1419,13 +1505,7 @@ async function executeDailyRun(
             });
             behavior.fatal = { kind: 'fail', reasonCode: 'ABORTED', retryable: false };
           } else if (wire.code === 'TLS') {
-            await recordSimpleOutcome(session, ctx, {
-              runId,
-              request,
-              reservation,
-              eventAt: completionAt,
-              elapsedMs,
-              spacingMs: policy.minSpacingMs,
+            await recordOutcome({
               outcome: 'transport_error',
               reasonCode: 'TLS',
               httpStatus: null,
@@ -1436,31 +1516,23 @@ async function executeDailyRun(
             blockAfterOutcome = true;
             behavior.fatal = { kind: 'fail', reasonCode: 'TLS', retryable: false };
           } else {
-            await recordSimpleOutcome(session, ctx, {
-              runId,
-              request,
-              reservation,
-              eventAt: completionAt,
-              elapsedMs,
-              spacingMs: policy.minSpacingMs,
+            await recordOutcome({
               outcome: 'transport_error',
               reasonCode: wire.code,
               httpStatus: null,
               byteCount: wire.bytesRead !== null ? String(wire.bytesRead) : null,
               retryAfterAt: null,
-              detail: {},
+              detail: { retryable },
             });
-            transient = true;
-            transientReason = wire.code;
+            if (retryable) {
+              transient = true;
+              transientReason = wire.code;
+            } else {
+              behavior.fatal = { kind: 'fail', reasonCode: wire.code, retryable: false };
+            }
           }
-        } else {
-          await recordSimpleOutcome(session, ctx, {
-            runId,
-            request,
-            reservation,
-            eventAt: completionAt,
-            elapsedMs,
-            spacingMs: policy.minSpacingMs,
+        } else if (wire.kind === 'invalid_response') {
+          await recordOutcome({
             outcome: 'invalid_response',
             reasonCode: wire.code,
             httpStatus: wire.status,
@@ -1470,6 +1542,9 @@ async function executeDailyRun(
           });
           if (wire.code === 'UNSAFE_REDIRECT') blockAfterOutcome = true;
           behavior.fatal = { kind: 'quarantine', reasonCode: wire.code, retryable: false };
+        } else {
+          // Exhaustive guard for future WireResult variants: never assume a body exists.
+          behavior.fatal = { kind: 'fail', reasonCode: 'INVALID_BODY', retryable: false };
         }
 
         if (blockAfterOutcome) {
@@ -1828,7 +1903,7 @@ function skippedResult(
 async function collectSlot(
   session: WriterSession,
   ctx: DailyContext,
-  runtime: SimulationRuntime,
+  runtime: CollectionRuntime,
   slot: CalendarSlot,
   initialNow: Date,
 ): Promise<AttemptResult> {
@@ -2045,12 +2120,10 @@ async function collectSlot(
 export async function collectDailyCurrentDay(
   session: WriterSession,
   ctx: DailyContext,
-  runtime: SimulationRuntime,
+  runtime: CollectionRuntime,
 ): Promise<CollectionResult> {
-  if (ctx.profile === 'live') {
-    throw new DailyError('NOT_IMPLEMENTED', 'live HTTP acquisition is not implemented in this head');
-  }
   const recovered = await recoverStaleDailyAttempts(session, ctx);
+  await assertLivePreconditions(session, ctx);
   const now = await ctx.clock.wall();
   const marketDay = await localDateAt(session.db, ctx.config.market.tz, now);
   const to = addDaysIso(marketDay, 1);
@@ -2076,17 +2149,15 @@ export async function collectDailyCurrentDay(
 export async function retryFailedDailyRun(
   session: WriterSession,
   ctx: DailyContext,
-  runtime: SimulationRuntime,
+  runtime: CollectionRuntime,
   input: { runId: string },
 ): Promise<AttemptResult> {
-  if (ctx.profile === 'live') {
-    throw new DailyError('NOT_IMPLEMENTED', 'live HTTP acquisition is not implemented in this head');
-  }
   const priorRunId = input.runId;
   if (!/^[1-9]\d{0,18}$/.test(priorRunId)) {
     throw new DailyError('INVALID_USAGE', '--run-id must be a canonical positive decimal bigint ID');
   }
   await recoverStaleDailyAttempts(session, ctx);
+  await assertLivePreconditions(session, ctx);
   const origin = expectedOriginFor(ctx);
   const now = await ctx.clock.wall();
   const prior = await session.db
