@@ -9,6 +9,7 @@ import {
   assertBoundedRange,
   buildProposedPreview,
   currentLocalDateForTimezone,
+  daysBetweenIso,
   getDailyStatus,
   listExpectedSlots,
   parseIsoDateStrict,
@@ -28,6 +29,13 @@ import { initializeLiveEvidenceRoot } from '../src/domain/live-evidence.js';
 import { inspectCaptureById, storageReport } from '../src/domain/live-operations.js';
 import { createLiveAcquisition } from '../src/domain/native-acquisition.js';
 import { createInitialDatabaseProfileGuard, getLedgerIdentity } from '../src/domain/profile-guard.js';
+import { createReadContext } from '../src/domain/read-context.js';
+import { ReadError } from '../src/domain/read-errors.js';
+import {
+  getOperationCoverage,
+  LIVE_READ_PROFILE,
+  renderOperationBrief,
+} from '../src/domain/operation-coverage.js';
 import { LIVE_WORKER_IMPLEMENTED, loadReviewedConfig, type ReviewedConfig, type ReviewedSourceKey } from '../src/domain/reviewed-config.js';
 import {
   ClockSkewError,
@@ -380,12 +388,44 @@ async function commandPlan(options: Record<string, string>) {
   });
 }
 
-async function commandStatus(options: Record<string, string>) {
+async function commandStatus(options: Record<string, string>): Promise<{
+  exitCode: number;
+  body: Record<string, unknown>;
+  text?: string;
+}> {
+  const brief = options.brief === 'true';
   const hasFrom = options.from !== undefined;
   const hasTo = options.to !== undefined;
   if (hasFrom !== hasTo) fail('INVALID_USAGE', '--from and --to must be supplied together');
+  if (brief && options.source !== undefined) {
+    fail('INVALID_USAGE', '--brief does not support --source');
+  }
   const sourceKey = sourceKeyOption(options.source);
   const config = await loadReviewedConfig();
+  if (brief) {
+    let requestedRange: { from: string; to: string } | undefined;
+    if (hasFrom && hasTo) {
+      const from = parseIsoDateStrict(options.from!, '--from');
+      const to = parseIsoDateStrict(options.to!, '--to');
+      const span = daysBetweenIso(from, to);
+      if (span <= 0 || span > 30) {
+        fail('INVALID_RANGE', '--brief range must cover 1 to 30 dates with an exclusive end');
+      }
+      requestedRange = { from, to };
+    }
+    const text = await readOperationalDb(async (db) => {
+      await requireLiveProfile(db);
+      const asOf = await dbEvaluationInstant(db);
+      const report = await getOperationCoverage(db, {
+        marketKey: config.market.key,
+        context: createReadContext(asOf, 'live'),
+        profile: LIVE_READ_PROFILE,
+        ...(requestedRange !== undefined ? { requestedRange } : {}),
+      });
+      return renderOperationBrief(report);
+    });
+    return { exitCode: 0, body: {}, text };
+  }
   return readOperationalDb(async (db) => {
     const { ledgerId } = await requireLiveProfile(db);
     const asOf = await dbEvaluationInstant(db);
@@ -767,7 +807,7 @@ async function commandReview(options: Record<string, string>, action: 'approve' 
   );
 }
 
-async function main(): Promise<{ exitCode: number; body: Record<string, unknown> }> {
+async function main(): Promise<{ exitCode: number; body: Record<string, unknown>; text?: string }> {
   const command = process.argv[2];
   const rest = process.argv.slice(3);
   if (!command) fail('INVALID_USAGE', 'usage: daily <command> [options]');
@@ -789,7 +829,7 @@ async function main(): Promise<{ exitCode: number; body: Record<string, unknown>
       return commandPlan(options);
     }
     case 'status': {
-      const options = parseOptions(rest, ['from', 'to', 'source']);
+      const options = parseOptions(rest, ['from', 'to', 'source', 'brief'], [], ['brief']);
       return commandStatus(options);
     }
     case 'enroll': {
@@ -882,9 +922,51 @@ async function main(): Promise<{ exitCode: number; body: Record<string, unknown>
   }
 }
 
+function looksLikeDbFailure(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const record = error as {
+    code?: unknown;
+    message?: unknown;
+    detail?: unknown;
+    hint?: unknown;
+    severity?: unknown;
+  };
+  if (typeof record.code === 'string') {
+    if (/^[0-9A-Z]{5}$/.test(record.code)) return true;
+    if (/^(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EPIPE|EHOSTUNREACH|EAI_AGAIN)/.test(record.code)) {
+      return true;
+    }
+  }
+  if (
+    typeof record.severity === 'string' ||
+    typeof record.detail === 'string' ||
+    typeof record.hint === 'string'
+  ) {
+    return true;
+  }
+  return (
+    typeof record.message === 'string' &&
+    /connection terminated|timeout exceeded|query read timeout|read timeout|connection timeout|terminating connection|timeout expired|cancel(l)?ing statement/i.test(
+      record.message,
+    )
+  );
+}
+
+const SAFE_READ_ERROR_MESSAGES: Record<string, string> = {
+  INVALID_QUERY: 'Invalid query',
+  INVALID_DATE: 'Invalid date',
+  INVALID_RANGE: 'Invalid range',
+  MARKET_NOT_FOUND: 'Market not found',
+  CONFIG_NOT_FOUND: 'Configuration not found',
+  READ_UNAVAILABLE: 'Ledger temporarily unavailable',
+  READ_INCONSISTENT: 'Ledger data is inconsistent',
+  INTERNAL_ERROR: 'Internal error',
+};
+
 try {
   const result = await main();
-  console.log(JSON.stringify(result.body, null, 2));
+  if (result.text !== undefined) console.log(result.text);
+  else console.log(JSON.stringify(result.body, null, 2));
   process.exitCode = result.exitCode;
 } catch (error) {
   if (error instanceof SessionError) {
@@ -903,9 +985,22 @@ try {
   } else if (error instanceof ClockSkewError) {
     console.log(JSON.stringify({ status: 'refused', code: 'CLOCK_SKEW', message: error.message }, null, 2));
     process.exitCode = 4;
+  } else if (error instanceof ReadError) {
+    const message = SAFE_READ_ERROR_MESSAGES[error.code] ?? 'Read failed';
+    console.log(JSON.stringify({ status: 'error', code: error.code, message }, null, 2));
+    process.exitCode = error.code.startsWith('INVALID_') ? 4 : 1;
   } else if (error instanceof DailyError) {
     console.log(JSON.stringify({ status: 'error', code: error.code, message: error.message }, null, 2));
     process.exitCode = 4;
+  } else if (looksLikeDbFailure(error)) {
+    console.log(
+      JSON.stringify(
+        { status: 'error', code: 'READ_UNAVAILABLE', message: 'Ledger temporarily unavailable' },
+        null,
+        2,
+      ),
+    );
+    process.exitCode = 1;
   } else {
     const message = error instanceof Error ? error.message : 'unknown error';
     const code = message.startsWith('CONFIG_DRIFT')
@@ -917,7 +1012,8 @@ try {
           : /not initialized|Unsupported ledger schema/i.test(message)
             ? 'NOT_PROVISIONED'
             : 'INTERNAL_ERROR';
-    console.log(JSON.stringify({ status: 'error', code, message }, null, 2));
+    const outputMessage = code === 'INTERNAL_ERROR' ? 'Unexpected failure' : message;
+    console.log(JSON.stringify({ status: 'error', code, message: outputMessage }, null, 2));
     process.exitCode = code === 'INTERNAL_ERROR' ? 1 : 4;
   }
 }

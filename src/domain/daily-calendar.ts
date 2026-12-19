@@ -2,6 +2,8 @@ import { sql } from 'kysely';
 import type { Db } from '../db.js';
 import type { Executor } from './executor.js';
 import { DailyError } from './errors.js';
+import { loadDailyFacts, summarizeSlot } from './daily-facts.js';
+import { withReadSnapshot } from './read-snapshot.js';
 
 export interface CalendarSlot {
   enrollmentId: string;
@@ -18,6 +20,13 @@ export interface CalendarSlot {
   sourceKey: string;
   enabled: boolean;
   windowState: 'scheduled' | 'open' | 'closed';
+  marketKey?: string | undefined;
+  storeName?: string | undefined;
+  boundaryVersion?: number | undefined;
+  adapterBuild?: string | undefined;
+  rulesVersion?: string | undefined;
+  catalogVersion?: string | undefined;
+  expectedRequests?: number | undefined;
 }
 
 export function parseIsoDateStrict(value: string, label = 'date'): string {
@@ -127,10 +136,17 @@ export async function slotGeometry(
 
 export async function listExpectedSlots(
   db: Executor,
-  input: { from: string; to: string; asOf: Date; sourceKey?: string | null },
+  input: {
+    from: string;
+    to: string;
+    asOf: Date;
+    sourceKey?: string | null;
+    marketKey?: string | null;
+  },
 ): Promise<CalendarSlot[]> {
   assertBoundedRange(input.from, input.to);
   const sourceKey = input.sourceKey ?? null;
+  const marketKey = input.marketKey ?? null;
   const result = await sql<{
     enrollment_id: string;
     scope_id: string;
@@ -146,6 +162,16 @@ export async function listExpectedSlots(
     source_key: string;
     enabled: boolean;
     window_state: 'scheduled' | 'open' | 'closed';
+    market_key: string | null;
+    store_name: string;
+    boundary_version: number;
+    adapter_build: string;
+    rules_version: string;
+    catalog_version: string;
+    expected_requests: number;
+    market_timezone: string;
+    opens_ok: boolean;
+    geometry_ok: boolean;
   }>`
     with bounds as (select ${input.from}::date lo, ${input.to}::date hi, ${input.asOf.toISOString()}::timestamptz at_time),
     spans as (
@@ -170,30 +196,58 @@ export async function listExpectedSlots(
       s.source_id::text, src.key as source_key, src.enabled,
       case when x.at_time < x.opens_at then 'scheduled'
            when x.at_time < x.closes_at then 'open'
-           else 'closed' end as window_state
+           else 'closed' end as window_state,
+      m.key as market_key, src.store_name,
+      s.boundary_version, x.adapter_build, x.rules_version, x.catalog_version,
+      coalesce(jsonb_array_length(x.boundary->'expectedRequests'), 0)::int as expected_requests,
+      m.tz as market_timezone,
+      (x.opens_local = time '09:00') as opens_ok,
+      (x.slot_key = (x.d::timestamp at time zone x.timezone)
+        and x.closes_at = ((x.d + 1)::timestamp at time zone x.timezone)
+        and x.opens_at < x.closes_at
+        and x.closes_at > x.slot_key) as geometry_ok
     from slots x
     join scope s on s.id = x.scope_id
     join source src on src.id = s.source_id
-    left join market m on m.id = s.market_id
+    join market m on m.id = s.market_id
     where (${sourceKey}::text is null or src.key = ${sourceKey}::text)
-    order by x.d, src.key, x.id
+      and (${marketKey}::text is null or m.key = ${marketKey}::text)
+    order by x.d, src.key, s.id, x.id
   `.execute(db);
-  return result.rows.map((row) => ({
-    enrollmentId: row.enrollment_id,
-    scopeId: row.scope_id,
-    policyId: row.policy_id,
-    timezone: row.timezone,
-    boundaryDigest: row.boundary_digest,
-    boundary: row.boundary,
-    localDate: row.local_date,
-    slotKey: new Date(row.slot_key),
-    opensAt: new Date(row.opens_at),
-    closesAt: new Date(row.closes_at),
-    sourceId: row.source_id,
-    sourceKey: row.source_key,
-    enabled: row.enabled,
-    windowState: row.window_state,
-  }));
+  const slots: CalendarSlot[] = [];
+  const seen = new Set<string>();
+  for (const row of result.rows) {
+    if (row.opens_ok !== true || row.geometry_ok !== true) {
+      throw new DailyError('CALENDAR_INVALID', 'enrollment schedule is inconsistent');
+    }
+    const key = JSON.stringify([row.enrollment_id, row.scope_id, row.local_date, new Date(row.slot_key).toISOString()]);
+    if (seen.has(key)) throw new DailyError('CALENDAR_INVALID', 'duplicate expected slot');
+    seen.add(key);
+    slots.push({
+      enrollmentId: row.enrollment_id,
+      scopeId: row.scope_id,
+      policyId: row.policy_id,
+      timezone: row.timezone,
+      boundaryDigest: row.boundary_digest,
+      boundary: row.boundary,
+      localDate: row.local_date,
+      slotKey: new Date(row.slot_key),
+      opensAt: new Date(row.opens_at),
+      closesAt: new Date(row.closes_at),
+      sourceId: row.source_id,
+      sourceKey: row.source_key,
+      enabled: row.enabled,
+      windowState: row.window_state,
+      marketKey: row.market_key ?? undefined,
+      storeName: row.store_name,
+      boundaryVersion: Number(row.boundary_version),
+      adapterBuild: row.adapter_build,
+      rulesVersion: row.rules_version,
+      catalogVersion: row.catalog_version,
+      expectedRequests: Number(row.expected_requests),
+    });
+  }
+  return slots;
 }
 
 export async function currentLocalDateForTimezone(db: Executor, timezone: string): Promise<string> {
@@ -285,7 +339,7 @@ function toIso(value: Date | string | null): string | null {
 }
 
 export async function getDailyStatus(
-  db: Db | Executor,
+  db: Db,
   input: {
     origin: 'live_http' | 'simulation';
     from: string;
@@ -294,174 +348,61 @@ export async function getDailyStatus(
     sourceKey?: string | null;
   },
 ): Promise<CalendarStatusRow[]> {
-  const slots = await listExpectedSlots(db, {
+  return withReadSnapshot(db, (tx) => getDailyStatusInSnapshot(tx, input), { statementTimeoutMs: 8000 });
+}
+
+export async function getDailyStatusInSnapshot(
+  tx: Executor,
+  input: {
+    origin: 'live_http' | 'simulation';
+    from: string;
+    to: string;
+    asOf: Date;
+    sourceKey?: string | null;
+  },
+): Promise<CalendarStatusRow[]> {
+  const slots = await listExpectedSlots(tx, {
     from: input.from,
     to: input.to,
     asOf: input.asOf,
     sourceKey: input.sourceKey ?? null,
   });
   if (slots.length === 0) return [];
-
-  const sourceIds = [...new Set(slots.map((slot) => slot.sourceId))];
-  const decisionRows: SourceDecisionRow[] = [];
-  for (const sourceId of sourceIds) {
-    const rows = await sql<{ source_id: string; action: string; decided_at: Date }>`
-      select source_id::text, action, decided_at
-      from ledger_decision
-      where source_id = ${sourceId}::bigint and action in ('disable','enable') and decided_at <= ${input.asOf.toISOString()}::timestamptz
-      order by decided_at, id
-    `.execute(db);
-    decisionRows.push(...rows.rows);
-  }
-  const decisionsBySource = new Map<string, SourceDecisionRow[]>();
-  for (const row of decisionRows) {
-    const list = decisionsBySource.get(row.source_id) ?? [];
-    list.push(row);
-    decisionsBySource.set(row.source_id, list);
-  }
-
+  const facts = await loadDailyFacts(tx, { slots, origin: input.origin, asOf: input.asOf });
   const rows: CalendarStatusRow[] = [];
-  for (const slot of slots) {
-    const attemptsResult = await sql<{
-      run_id: string;
-      attempt: number;
-      status: string;
-      reason_code: string | null;
-      retryable: boolean;
-      started_at: Date;
-      acquisition_completed_at: Date | null;
-      finished_at: Date | null;
-      initial_interpretation_id: string | null;
-      initial_interpretation_state: string | null;
-      initial_publication_id: string | null;
-      initial_published_at: Date | null;
-      stats: unknown;
-    }>`
-      select r.id::text as run_id, r.attempt, r.status, r.reason_code, r.retryable,
-        r.started_at, r.acquisition_completed_at, r.finished_at,
-        root.id::text as initial_interpretation_id, root.state as initial_interpretation_state,
-        first_pub.id::text as initial_publication_id, first_pub.published_at as initial_published_at,
-        r.stats
-      from run r
-      left join lateral (
-        select i.id, i.state from interpretation i
-        where i.run_id = r.id and i.supersedes_id is null order by i.id limit 1
-      ) root on true
-      left join lateral (
-        select p.id, p.published_at from publication p
-        where p.interpretation_id = root.id order by p.id limit 1
-      ) first_pub on true
-      where r.enrollment_id = ${slot.enrollmentId}::bigint
-        and r.local_date = ${slot.localDate}::date
-        and r.scope_id = ${slot.scopeId}::bigint
-        and r.scheduled_for = ${slot.slotKey.toISOString()}::timestamptz
-        and r.acquisition_origin = ${input.origin}
-      order by r.attempt, r.id
-    `.execute(db);
-    const attempts: AttemptStatusRow[] = attemptsResult.rows.map((row) => ({
-      runId: row.run_id,
-      attempt: Number(row.attempt),
-      status: row.status,
-      reasonCode: row.reason_code,
-      retryable: row.retryable,
-      startedAt: new Date(row.started_at).toISOString(),
-      acquisitionCompletedAt: toIso(row.acquisition_completed_at),
-      finishedAt: toIso(row.finished_at),
-      initialInterpretationId: row.initial_interpretation_id,
-      initialInterpretationState: row.initial_interpretation_state,
-      initialPublicationId: row.initial_publication_id,
-      initialPublishedAt: toIso(row.initial_published_at),
-      stats: row.stats,
+  for (const group of facts.slots) {
+    const summary = summarizeSlot(
+      group,
+      facts.policyTransitions,
+      input.asOf,
+      facts.originTransitions,
+    );
+    const slot = group.slot;
+    const attempts: AttemptStatusRow[] = summary.attempts.map((attempt) => ({
+      runId: attempt.runId,
+      attempt: attempt.attempt,
+      status: attempt.status,
+      reasonCode: attempt.reasonCode,
+      retryable: attempt.retryable,
+      startedAt: attempt.startedAt.toISOString(),
+      acquisitionCompletedAt: attempt.acquisitionCompletedAt
+        ? attempt.acquisitionCompletedAt.toISOString()
+        : null,
+      finishedAt: attempt.finishedAt ? attempt.finishedAt.toISOString() : null,
+      initialInterpretationId: attempt.initialInterpretationId,
+      initialInterpretationState: attempt.initialInterpretationState,
+      initialPublicationId: attempt.initialPublicationId,
+      initialPublishedAt: attempt.initialPublishedAt ? attempt.initialPublishedAt.toISOString() : null,
+      stats: attempt.stats,
     }));
-
-    const activeResult = await sql<{
-      publication_id: string;
-      interpretation_id: string;
-      published_at: Date;
-      interpretation_state: string;
-    }>`
-      select p.id::text as publication_id, p.interpretation_id::text, p.published_at, i.state as interpretation_state
-      from publication p
-      join interpretation i on i.id = p.interpretation_id
-      join run r on r.id = i.run_id
-      where p.scope_id = ${slot.scopeId}::bigint
-        and p.scheduled_for = ${slot.slotKey.toISOString()}::timestamptz
-        and p.superseded_at is null
-        and i.state = 'accepted'
-        and r.acquisition_origin = ${input.origin}
-        and r.enrollment_id = ${slot.enrollmentId}::bigint
-        and r.local_date = ${slot.localDate}::date
-      limit 1
-    `.execute(db);
-    const active = activeResult.rows[0];
-
-    const correctionRows = await sql<{ count: number }>`
-      select count(*)::int as count
-      from ledger_decision d
-      where d.action = 'correct'
-        and (d.prior_interpretation_id in (
-          select i.id from interpretation i join run r on r.id = i.run_id
-          where r.enrollment_id = ${slot.enrollmentId}::bigint and r.local_date = ${slot.localDate}::date
-            and r.acquisition_origin = ${input.origin}
-        ) or d.new_interpretation_id in (
-          select i.id from interpretation i join run r on r.id = i.run_id
-          where r.enrollment_id = ${slot.enrollmentId}::bigint and r.local_date = ${slot.localDate}::date
-            and r.acquisition_origin = ${input.origin}
-        ))
-    `.execute(db);
-    const correctionCount = Number(correctionRows.rows[0]?.count ?? 0);
-
-    // Suspension transitions: only disable rows create [disable, next_transition) intervals.
-    const transitions = decisionsBySource.get(slot.sourceId) ?? [];
-    const intervals: SuspensionInterval[] = [];
-    for (let index = 0; index < transitions.length; index += 1) {
-      const current = transitions[index]!;
-      if (current.action !== 'disable') continue;
-      const next = transitions[index + 1];
-      const startMs = Math.max(new Date(current.decided_at).getTime(), slot.opensAt.getTime());
-      const endCandidateMs = Math.min(
-        next ? new Date(next.decided_at).getTime() : input.asOf.getTime(),
-        input.asOf.getTime(),
-        slot.closesAt.getTime(),
-      );
-      if (startMs < endCandidateMs) {
-        intervals.push({
-          from: new Date(startMs).toISOString(),
-          to: new Date(endCandidateMs).toISOString(),
-        });
-      }
-    }
-    const latestTransition = transitions[transitions.length - 1];
-    const policyHistoryInconsistent =
-      latestTransition !== undefined &&
-      ((latestTransition.action === 'disable' && slot.enabled) ||
-        (latestTransition.action === 'enable' && !slot.enabled));
-    const fullWindowCovered =
-      slot.closesAt.getTime() <= input.asOf.getTime() &&
-      intervals.some(
-        (interval) =>
-          new Date(interval.from).getTime() <= slot.opensAt.getTime() &&
-          new Date(interval.to).getTime() >= slot.closesAt.getTime(),
-      );
-    const suspensionKind: 'none' | 'partial' | 'full' =
-      intervals.length === 0 ? 'none' : fullWindowCovered ? 'full' : 'partial';
-
-    const rejectionRows = await sql<{ count: number }>`
-      select count(*)::int as count
-      from ledger_decision d
-      join interpretation i on i.id = d.prior_interpretation_id
-      join run r on r.id = i.run_id
-      where d.action = 'reject'
-        and r.enrollment_id = ${slot.enrollmentId}::bigint
-        and r.local_date = ${slot.localDate}::date
-        and r.acquisition_origin = ${input.origin}
-    `.execute(db);
-    const rejected = Number(rejectionRows.rows[0]?.count ?? 0) > 0;
     const latestAttempt = attempts[attempts.length - 1] ?? null;
     const rootAttempt = attempts.find((attempt) => attempt.initialInterpretationId !== null) ?? null;
     const originalInterpretationState = rootAttempt?.initialInterpretationState ?? null;
     const initialPublicationAt = rootAttempt?.initialPublishedAt ?? null;
-    const acquisitionComplete = attempts.some((attempt) => attempt.acquisitionCompletedAt !== null);
+    const activePublication = summary.acceptedPublication;
+    const acquisitionComplete = summary.attempts.some(
+      (attempt) => attempt.acquisitionCompletedAt !== null,
+    );
     let derivedState: CalendarStatusRow['derivedState'];
     if (!latestAttempt) {
       derivedState =
@@ -470,27 +411,25 @@ export async function getDailyStatus(
           : slot.windowState === 'open'
             ? 'due_unattempted'
             : 'scheduled';
+    } else if (activePublication) {
+      derivedState = 'published';
+    } else if (summary.effectiveDecision === 'rejected') {
+      derivedState = 'rejected';
+    } else if (summary.effectiveDecision === 'review-required') {
+      derivedState = 'review_required';
+    } else if (summary.effectiveDecision === 'quarantined') {
+      derivedState = 'quarantined';
+    } else if (summary.effectiveDecision === 'accepted') {
+      derivedState = 'accepted';
     } else if (latestAttempt.status === 'running') {
       derivedState = 'running';
     } else if (latestAttempt.status === 'failed') {
       derivedState = 'failed';
     } else if (latestAttempt.status === 'quarantined') {
       derivedState = 'quarantined';
-    } else if (originalInterpretationState === 'review_required' && rejected && !active) {
-      derivedState = 'rejected';
-    } else if (originalInterpretationState === 'review_required') {
-      derivedState = 'review_required';
-    } else if (active) {
-      derivedState = 'published';
-    } else if (originalInterpretationState === 'accepted') {
-      derivedState = 'accepted';
     } else {
       derivedState = 'quarantined';
     }
-    const approvedLater =
-      originalInterpretationState === 'review_required' &&
-      active !== undefined &&
-      active.interpretation_id !== rootAttempt?.initialInterpretationId;
     rows.push({
       enrollmentId: slot.enrollmentId,
       scopeId: slot.scopeId,
@@ -505,9 +444,12 @@ export async function getDailyStatus(
       windowState: slot.windowState,
       enabledNow: slot.enabled,
       derivedState,
-      suspensionIntervals: intervals,
-      suspensionKind,
-      policyHistoryInconsistent,
+      suspensionIntervals: summary.policy.suspensionIntervals.map((interval) => ({
+        from: interval.from.toISOString(),
+        to: interval.to.toISOString(),
+      })),
+      suspensionKind: summary.policy.suspensionKind,
+      policyHistoryInconsistent: summary.policy.policyHistoryInconsistent,
       acquisitionComplete,
       originalRunOutcome: latestAttempt
         ? {
@@ -521,12 +463,13 @@ export async function getDailyStatus(
         : null,
       originalInterpretationState,
       initialPublicationAt,
-      effectivePublicationId: active?.publication_id ?? null,
-      effectiveInterpretationId: active?.interpretation_id ?? null,
-      effectivePublishedAt: active ? toIso(active.published_at) : null,
-      approvedLater,
-      corrected: correctionCount > 0 || (originalInterpretationState === 'accepted' && active !== undefined && active.interpretation_id !== rootAttempt?.initialInterpretationId),
-      retryableAtFailure: latestAttempt?.status === 'failed' && latestAttempt.retryable,
+      effectivePublicationId: activePublication?.publicationId ?? null,
+      effectiveInterpretationId: activePublication?.interpretationId ?? null,
+      effectivePublishedAt: activePublication ? activePublication.publishedAt.toISOString() : null,
+      approvedLater: summary.flags.approvedLater,
+      corrected: summary.flags.corrected,
+      retryableAtFailure:
+        latestAttempt?.status === 'failed' && latestAttempt.retryable === true,
       attempts,
     });
   }

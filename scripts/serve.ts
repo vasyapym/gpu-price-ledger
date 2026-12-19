@@ -2,6 +2,7 @@ import path from 'node:path';
 import { closeDb, createDb } from '../src/db.js';
 import { createInitialDatabaseProfileGuard } from '../src/domain/profile-guard.js';
 import { createLiveReadContext } from '../src/domain/read-context.js';
+import { LIVE_READ_PROFILE } from '../src/domain/operation-coverage.js';
 import { createHttpApp } from '../src/http.js';
 import { createOperationalDatabase } from './lib/embedded-db.js';
 import { createFixtureServeApp } from './lib/fixture-serve.js';
@@ -36,6 +37,7 @@ try {
     app = await createHttpApp(db, {
       profileGuard: createInitialDatabaseProfileGuard(),
       readContextResolver: () => createLiveReadContext(),
+      ledgerProfile: LIVE_READ_PROFILE,
     });
     await app.listen(port, '127.0.0.1');
     console.log(`GPU Price Ledger (live read-only, real UTC clock) listening on http://127.0.0.1:${port}`);
@@ -51,10 +53,15 @@ try {
       `GPU Price Ledger (${handle.readContext.dataMode}, as of ${handle.readContext.asOf.toISOString()}) listening on http://127.0.0.1:${port}`,
     );
   }
-} catch (error) {
-  console.error(error);
-  if (cleanup) await cleanup();
-  else if (app) await app.close();
+} catch {
+  // Never print raw driver/connection errors; the failure is controlled and safe.
+  console.error(live ? 'GPU Price Ledger live startup failed.' : 'GPU Price Ledger startup failed.');
+  try {
+    if (cleanup) await cleanup();
+    else if (app) await app.close();
+  } catch {
+    // ignore cleanup failure while reporting startup failure
+  }
   process.exit(1);
 }
 

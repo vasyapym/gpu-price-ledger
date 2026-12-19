@@ -319,8 +319,27 @@ export interface Database {
 
 export type Db = Kysely<Database>;
 
-export function createDb(databaseUrl: string): Db {
-  const pool = new pg.Pool({ connectionString: databaseUrl, max: 5 });
+export interface CreateDbOptions {
+  connectionTimeoutMillis?: number;
+  queryTimeoutMillis?: number;
+}
+
+export function createDb(databaseUrl: string, options: CreateDbOptions = {}): Db {
+  // Bounded read-serving pool waits. Writer sessions use their own single pg.Client.
+  const connectionTimeoutMillis = Math.max(
+    100,
+    Math.min(60_000, Math.trunc(options.connectionTimeoutMillis ?? 5000)),
+  );
+  const queryTimeoutMillis = Math.max(
+    100,
+    Math.min(120_000, Math.trunc(options.queryTimeoutMillis ?? 7000)),
+  );
+  const pool = new pg.Pool({
+    connectionString: databaseUrl,
+    max: 5,
+    connectionTimeoutMillis,
+    query_timeout: queryTimeoutMillis,
+  });
   // pg pools emit 'error' when the server terminates an idle connection (e.g. local shutdown).
   pool.on('error', (error) => {
     if (process.env.OPENCODE_DEBUG_PG !== '1') return;

@@ -4,6 +4,7 @@ import { addDaysIso, localDateAt, parseIsoDateStrict } from './daily-calendar.js
 import { DailyError } from './errors.js';
 import type { Tx } from './executor.js';
 import { getLedgerIdentity, type LedgerProfile } from './profile-guard.js';
+import { reviewedOriginForSource as reviewedOriginForSourceShared } from './reviewed-origins.js';
 import type { ReviewedBoundary, ReviewedConfig, ReviewedSourceKey } from './reviewed-config.js';
 import { ensureMarket, ensurePolicy, ensureScope, ensureSource } from './registry.js';
 import { seedCatalogTx } from './catalog.js';
@@ -794,9 +795,7 @@ export async function enableSource(
 }
 
 export function reviewedOriginForSource(sourceKey: string): string {
-  if (sourceKey === 'regard') return 'https://www.regard.ru';
-  if (sourceKey === 'citilink') return 'https://www.citilink.ru';
-  throw new DailyError('UNKNOWN_SOURCE', `unknown reviewed source: ${sourceKey}`);
+  return reviewedOriginForSourceShared(sourceKey);
 }
 
 export async function clearOrigin(

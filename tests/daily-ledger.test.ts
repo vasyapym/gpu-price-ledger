@@ -899,7 +899,7 @@ test('vertical: first hold -> offline approval -> publication -> idempotence -> 
       asOf: new Date('2026-12-19T07:00:00.000Z'),
     });
     const regardStatusAfter = statusAfter.find((row) => row.sourceKey === 'regard')!;
-    assert.equal(regardStatusAfter.derivedState, 'review_required');
+    assert.equal(regardStatusAfter.derivedState, 'published');
     assert.equal(regardStatusAfter.originalInterpretationState, 'review_required');
     assert.equal(regardStatusAfter.initialPublicationAt, null);
     assert.equal(regardStatusAfter.approvedLater, true);
@@ -1343,7 +1343,7 @@ test('disable hides offers immediately, repeated disable is idempotent, enable C
       asOf: new Date((await setup.clock.wall()).getTime() + 1000).toISOString(),
     });
     assert.equal(afterHide.groups.flatMap((group) => group.offers).length, 0);
-    assert.equal(afterHide.coverage.configuredSources, 2);
+    assert.equal(afterHide.coverage.configuredSources, 1);
     assert.equal(afterHide.coverage.publishedSources, 0);
     const provenanceHidden = await getOffersWithProvenance(
       setup.db,

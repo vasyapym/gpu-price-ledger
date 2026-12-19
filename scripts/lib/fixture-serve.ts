@@ -6,6 +6,7 @@ import { migrateFixtureDatabase } from '../../src/domain/profile-guard.js';
 import { seedCatalog } from '../../src/domain/catalog.js';
 import { ingestSyntheticFeed } from '../../src/domain/ingest.js';
 import type { ReadContext } from '../../src/domain/read-context.js';
+import { FIXTURE_READ_PROFILE } from '../../src/domain/operation-coverage.js';
 import { createHttpApp } from '../../src/http.js';
 import { createFixtureDatabase, type DatabaseTarget } from './embedded-db.js';
 import { resolveSyntheticFixtureReadContext } from './fixture-time.js';
@@ -49,7 +50,10 @@ export async function createFixtureServeApp(options: FixtureServeOptions): Promi
       const result = await ingestWatchlistFixtures(db, options.evidenceDir);
       readContext = result.readContext;
     }
-    app = await createHttpApp(db, { readContextResolver: () => readContext });
+    app = await createHttpApp(db, {
+      readContextResolver: () => readContext,
+      ledgerProfile: FIXTURE_READ_PROFILE,
+    });
     return {
       db,
       target,
