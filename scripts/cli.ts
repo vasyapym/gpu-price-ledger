@@ -10,7 +10,11 @@ import { migrateFixtureDatabase } from '../src/domain/profile-guard.js';
 import { ClockSkewError, SessionError, runWithWriterSession } from '../src/domain/writer-session.js';
 import { createFixtureDatabase, createOperationalDatabase } from './lib/embedded-db.js';
 
-const SUPPORTED_MIGRATIONS = new Set(['0001_init.sql', '0002_daily_ledger.sql']);
+const SUPPORTED_MIGRATIONS = new Set([
+  '0001_init.sql',
+  '0002_daily_ledger.sql',
+  '0003_live_watchlist.sql',
+]);
 
 async function runOperationalMigrate(url: string, migrationsDir: string): Promise<string[]> {
   const files = (await readdir(migrationsDir)).filter((file) => file.endsWith('.sql')).sort();
@@ -61,55 +65,64 @@ async function runOperationalMigrate(url: string, migrationsDir: string): Promis
   return opened.value;
 }
 
-const command = process.argv[2];
-if (command !== 'migrate' && command !== 'ingest') {
-  console.error('usage: tsx scripts/cli.ts migrate|ingest');
-  process.exit(2);
+async function main(): Promise<void> {
+  const command = process.argv[2];
+  if (command !== 'migrate' && command !== 'ingest') {
+    console.error('usage: tsx scripts/cli.ts migrate|ingest');
+    process.exitCode = 2;
+    return;
+  }
+
+  try {
+    if (command === 'migrate') {
+      const explicitUrl = process.env.DATABASE_URL;
+      if (!explicitUrl || explicitUrl.trim().length === 0) {
+        console.error('DATABASE_URL is required for migrate (explicit external target)');
+        process.exitCode = 2;
+        return;
+      }
+      const target = createOperationalDatabase(explicitUrl);
+      const applied = await runOperationalMigrate(target.url, path.resolve('db/migrations'));
+      console.log(JSON.stringify({ migrationsApplied: applied }));
+    } else {
+      // Synthetic fixture ingest ONLY ever runs on a disposable embedded database, ignoring DATABASE_URL.
+      const fixtureDb = await createFixtureDatabase();
+      const db = createDb(fixtureDb.url);
+      try {
+        await migrateFixtureDatabase(db, path.resolve('db/migrations'));
+        const catalog = JSON.parse(await readFile(path.resolve('fixtures/synthetic/step2/catalog.json'), 'utf8')) as unknown;
+        await seedCatalog(db, catalog as never);
+        const raw = await readFile(path.resolve('fixtures/synthetic/step2/feed.json'));
+        const feed = JSON.parse(raw.toString('utf8')) as unknown;
+        const result = await ingestSyntheticFeed(db, feed as never, {
+          rawBytes: raw,
+          evidenceDir: path.resolve('.local/evidence'),
+        });
+        console.log(JSON.stringify(result, null, 2));
+      } finally {
+        await closeDb(db);
+        await fixtureDb.stop();
+      }
+    }
+  } catch (error) {
+    if (error instanceof SessionError) {
+      console.error(JSON.stringify({ status: 'indeterminate', code: error.kind === 'owner_lost' ? 'SESSION_LOST' : 'COMMIT_UNKNOWN', message: error.message }));
+      process.exitCode = 6;
+      return;
+    }
+    if (error instanceof ClockSkewError) {
+      console.error(JSON.stringify({ status: 'refused', code: 'CLOCK_SKEW', message: error.message }));
+      process.exitCode = 4;
+      return;
+    }
+    if (error instanceof DailyError) {
+      console.error(JSON.stringify({ status: 'error', code: error.code, message: error.message }));
+      process.exitCode = error.code === 'BUSY' ? 3 : 4;
+      return;
+    }
+    console.error(JSON.stringify({ status: 'error', code: 'INTERNAL_ERROR', message: 'migration failed' }));
+    process.exitCode = 6;
+  }
 }
 
-try {
-  if (command === 'migrate') {
-    const explicitUrl = process.env.DATABASE_URL;
-    if (!explicitUrl || explicitUrl.trim().length === 0) {
-      console.error('DATABASE_URL is required for migrate (explicit external target)');
-      process.exit(2);
-    }
-    const target = createOperationalDatabase(explicitUrl);
-    const applied = await runOperationalMigrate(target.url, path.resolve('db/migrations'));
-    console.log(JSON.stringify({ migrationsApplied: applied }));
-  } else {
-    // Synthetic fixture ingest ONLY ever runs on a disposable embedded database, ignoring DATABASE_URL.
-    const fixtureDb = await createFixtureDatabase();
-    const db = createDb(fixtureDb.url);
-    try {
-      await migrateFixtureDatabase(db, path.resolve('db/migrations'));
-      const catalog = JSON.parse(await readFile(path.resolve('fixtures/synthetic/step2/catalog.json'), 'utf8')) as unknown;
-      await seedCatalog(db, catalog as never);
-      const raw = await readFile(path.resolve('fixtures/synthetic/step2/feed.json'));
-      const feed = JSON.parse(raw.toString('utf8')) as unknown;
-      const result = await ingestSyntheticFeed(db, feed as never, {
-        rawBytes: raw,
-        evidenceDir: path.resolve('.local/evidence'),
-      });
-      console.log(JSON.stringify(result, null, 2));
-    } finally {
-      await closeDb(db);
-      await fixtureDb.stop();
-    }
-  }
-} catch (error) {
-  if (error instanceof SessionError) {
-    console.error(JSON.stringify({ status: 'indeterminate', code: error.kind === 'owner_lost' ? 'SESSION_LOST' : 'COMMIT_UNKNOWN', message: error.message }));
-    process.exit(6);
-  }
-  if (error instanceof ClockSkewError) {
-    console.error(JSON.stringify({ status: 'refused', code: 'CLOCK_SKEW', message: error.message }));
-    process.exit(4);
-  }
-  if (error instanceof DailyError) {
-    console.error(JSON.stringify({ status: 'error', code: error.code, message: error.message }));
-    process.exit(error.code === 'BUSY' ? 3 : 4);
-  }
-  console.error(error instanceof Error ? error.message : 'migration failed');
-  process.exit(6);
-}
+await main();

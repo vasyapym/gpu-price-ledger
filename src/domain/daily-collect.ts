@@ -52,6 +52,27 @@ export interface CollectionResult {
   recovered: RecoveredRunSummary[];
 }
 
+const ORDINARY_NO_WORK_SKIP = new Set([
+  'PRE_OPEN',
+  'NOT_ENROLLED',
+  'WINDOW_CLOSED',
+  'POLICY_DISABLED',
+  'ALREADY_PUBLISHED',
+]);
+
+/** Shared CLI classification: any non-ordinary skip, hold, quarantine or failure needs attention. */
+export function attemptNeedsAttention(result: AttemptResult): boolean {
+  if (result.status === 'failed' || result.status === 'quarantined' || result.status === 'review_required') {
+    return true;
+  }
+  if (result.status === 'skipped') return !ORDINARY_NO_WORK_SKIP.has(result.reasonCode);
+  return false;
+}
+
+export function collectExitCode(results: readonly AttemptResult[]): number {
+  return results.some(attemptNeedsAttention) ? 2 : 0;
+}
+
 export interface CollectionRuntime {
   acquisition: Acquisition;
   /**

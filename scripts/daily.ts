@@ -24,7 +24,7 @@ import {
   requireNonBlank,
 } from '../src/domain/daily-ledger.js';
 import { inspectInterpretation, reviewInterpretation } from '../src/domain/daily-review.js';
-import { collectDailyCurrentDay, retryFailedDailyRun, type AttemptResult } from '../src/domain/daily-collect.js';
+import { collectDailyCurrentDay, collectExitCode, retryFailedDailyRun } from '../src/domain/daily-collect.js';
 import { initializeLiveEvidenceRoot } from '../src/domain/live-evidence.js';
 import { inspectCaptureById, storageReport } from '../src/domain/live-operations.js';
 import { createLiveAcquisition } from '../src/domain/native-acquisition.js';
@@ -609,22 +609,6 @@ async function commandClearOrigin(options: Record<string, string>) {
   };
 }
 
-const ORDINARY_NO_WORK_SKIP = new Set([
-  'PRE_OPEN',
-  'NOT_ENROLLED',
-  'WINDOW_CLOSED',
-  'POLICY_DISABLED',
-  'ALREADY_PUBLISHED',
-]);
-
-function resultNeedsAttention(result: AttemptResult): boolean {
-  if (result.status === 'failed' || result.status === 'quarantined' || result.status === 'review_required') {
-    return true;
-  }
-  if (result.status === 'skipped') return !ORDINARY_NO_WORK_SKIP.has(result.reasonCode);
-  return false;
-}
-
 async function commandCollect(options: Record<string, string>) {
   if (options.live !== 'true') fail('INVALID_USAGE', 'collect requires --live');
   const url = requireDatabaseUrl();
@@ -633,19 +617,19 @@ async function commandCollect(options: Record<string, string>) {
   const acquisition = createLiveAcquisition(config);
   const opened = await runWithWriterSession(
     url,
-    { requireSchema: true, verifyClock: true, expectedProfile: 'live' },
+    { requireSchema: true, verifyClock: true, expectedProfile: 'live', coldStartRetry: true },
     async (session) => {
       const ctx = withContext(session, config, evidenceDir);
       return collectDailyCurrentDay(session, ctx, { acquisition });
     },
   );
   if (opened.busy) return { exitCode: 3, body: { status: 'busy', pid: opened.pid } };
-  const attention = opened.value.results.some(resultNeedsAttention);
+  const exitCode = collectExitCode(opened.value.results);
   return {
-    exitCode: attention ? 2 : 0,
+    exitCode,
     body: {
       ...opened.value,
-      status: attention ? 'partial' : 'ok',
+      status: exitCode === 2 ? 'partial' : 'ok',
       command: 'collect',
       ledgerId: opened.ledgerId,
       profile: 'live',
@@ -665,7 +649,7 @@ async function commandRetry(options: Record<string, string>) {
   const acquisition = createLiveAcquisition(config);
   const opened = await runWithWriterSession(
     url,
-    { requireSchema: true, verifyClock: true, expectedProfile: 'live' },
+    { requireSchema: true, verifyClock: true, expectedProfile: 'live', coldStartRetry: true },
     async (session) => {
       const ctx = withContext(session, config, evidenceDir);
       return retryFailedDailyRun(session, ctx, { acquisition }, { runId });

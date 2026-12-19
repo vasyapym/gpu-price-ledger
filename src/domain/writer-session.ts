@@ -8,6 +8,9 @@ export const WRITER_LOCK_KEY = { classId: 1196444748, objId: 5 } as const;
 export const WRITER_LOCK_SQL_FRAGMENT = 'pg_try_advisory_lock(1196444748::int, 5::int)';
 export const CLOCK_SKEW_TOLERANCE_MS = 5000;
 export const MAX_CLOCK_RTT_MS = 2000;
+export const WRITER_STARTUP_STATEMENT_TIMEOUT_MS = 10_000;
+export const COLD_START_CONNECT_ATTEMPTS = 3;
+export const COLD_START_RETRY_DELAYS_MS = [1_000, 3_000] as const;
 
 export type SessionErrorKind = 'owner_lost' | 'commit_unknown';
 
@@ -30,13 +33,21 @@ export class ClockSkewError extends Error {
   }
 }
 
+export interface WriterTransactionOptions {
+  isolationLevel?: 'repeatable read';
+  readOnly?: boolean;
+}
+
 export interface WriterSession {
   readonly db: Db;
   readonly backendPid: number;
   readonly signal: AbortSignal;
   readonly ledgerId: string;
   assertOwned(): Promise<void>;
-  transaction<T>(body: (trx: Transaction<Database>) => Promise<T>): Promise<T>;
+  transaction<T>(
+    body: (trx: Transaction<Database>) => Promise<T>,
+    options?: WriterTransactionOptions,
+  ): Promise<T>;
   now(): Promise<Date>;
 }
 
@@ -46,6 +57,107 @@ export interface WriterSessionOptions {
   verifyClock?: boolean;
   applicationName?: string;
   connectTimeoutMs?: number;
+  /** Bounded pre-session cold-start connection retry for live collect/retry only. */
+  coldStartRetry?: boolean;
+}
+
+export interface ConnectablePgClient {
+  connect(): Promise<void>;
+  on(event: 'error', listener: (error: Error) => void): unknown;
+  end(): Promise<void>;
+}
+
+export interface ConnectWriterClientOptions {
+  attempts?: number;
+  delaysMs?: readonly number[];
+  connectTimeoutMs?: number;
+  statementTimeoutMs?: number;
+  createClient?: (config: pg.ClientConfig) => ConnectablePgClient;
+  wait?: (ms: number) => Promise<void>;
+}
+
+const TRANSIENT_CONNECT_CODES = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'EAI_AGAIN',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  '57P03',
+]);
+
+/**
+ * Affirmative whitelist of pre-session connection failures. Authentication, TLS validation,
+ * malformed config, bad hostnames (ENOTFOUND) and pooler refusals are never retried.
+ */
+export function isTransientConnectFailure(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = (error as { code?: unknown }).code;
+  if (typeof code === 'string' && TRANSIENT_CONNECT_CODES.has(code)) return true;
+  const message = (error as { message?: unknown }).message;
+  // pg's connectionTimeoutMillis destroys the socket with this exact Error shape.
+  return typeof message === 'string' && message === 'timeout expired';
+}
+
+function attachConnectAttempt(error: unknown, attempts: number): void {
+  if (error && typeof error === 'object') {
+    try {
+      (error as { writerConnectAttempts?: number }).writerConnectAttempts = attempts;
+    } catch {
+      // Frozen error objects keep their original shape; attempt count is still returned on success.
+    }
+  }
+}
+
+function defaultColdStartWait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export async function connectWriterClient<T extends ConnectablePgClient = pg.Client>(
+  connectionString: string,
+  options: ConnectWriterClientOptions = {},
+): Promise<{ client: T; attempts: number }> {
+  const attempts = Math.max(1, Math.trunc(options.attempts ?? 1));
+  const delays = options.delaysMs ?? [];
+  const connectTimeoutMs = Math.max(100, Math.trunc(options.connectTimeoutMs ?? 10_000));
+  const statementTimeoutMs = Math.max(1, Math.trunc(options.statementTimeoutMs ?? WRITER_STARTUP_STATEMENT_TIMEOUT_MS));
+  const wait = options.wait ?? defaultColdStartWait;
+  const createClient =
+    options.createClient ??
+    ((config: pg.ClientConfig) => new pg.Client(config) as unknown as ConnectablePgClient);
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    let client: ConnectablePgClient | null = null;
+    try {
+      client = createClient({
+        connectionString,
+        connectionTimeoutMillis: connectTimeoutMs,
+        statement_timeout: statementTimeoutMs,
+      });
+      // Avoid unhandled 'error' events on a failed connection attempt; ownership listeners are
+      // attached only after connect succeeds.
+      client.on('error', () => {});
+      await client.connect();
+      return { client: client as T, attempts: attempt };
+    } catch (error) {
+      lastError = error;
+      if (client) {
+        try {
+          await client.end();
+        } catch {
+          // broken connect attempts are discarded
+        }
+      }
+      if (!isTransientConnectFailure(error) || attempt >= attempts) {
+        attachConnectAttempt(error, attempt);
+        throw error;
+      }
+      const delay = delays[Math.min(attempt - 1, delays.length - 1)] ?? 0;
+      await wait(delay);
+    }
+  }
+  attachConnectAttempt(lastError, attempts);
+  throw lastError;
 }
 
 export type WriterSessionResult<T> =
@@ -80,10 +192,14 @@ export async function runWithWriterSession<T>(
     throw new Error('WRITER_SESSION_REQUIRED: direct PostgreSQL session required; transaction pooler endpoints are refused.');
   }
 
-  const client = new pg.Client({
-    connectionString,
-    connectionTimeoutMillis: options.connectTimeoutMs ?? 10000,
+  const coldStart = options.coldStartRetry === true;
+  const connected = await connectWriterClient<pg.Client>(connectionString, {
+    attempts: coldStart ? COLD_START_CONNECT_ATTEMPTS : 1,
+    delaysMs: coldStart ? COLD_START_RETRY_DELAYS_MS : [],
+    connectTimeoutMs: options.connectTimeoutMs ?? 10000,
+    statementTimeoutMs: WRITER_STARTUP_STATEMENT_TIMEOUT_MS,
   });
+  const client = connected.client;
   const abortController = new AbortController();
   let lost = false;
   let lostError: unknown = undefined;
@@ -188,7 +304,6 @@ export async function runWithWriterSession<T>(
   };
 
   try {
-    await client.connect();
     await rawQuery(`set application_name = 'gpu-price-ledger-daily'`);
     // Operational DML resolves public first and falls back to pg_catalog.
     await rawQuery(`set search_path = public, pg_catalog`);
@@ -219,6 +334,10 @@ export async function runWithWriterSession<T>(
       ledgerId = identity.ledgerId;
     }
 
+    // Startup lock/identity/clock/readiness queries are bounded; command bodies (including
+    // long maintenance work) run without this startup deadline.
+    await rawQuery(`set statement_timeout = 0`);
+
     let bodyCompleted = false;
     const session: WriterSession = {
       db,
@@ -228,12 +347,19 @@ export async function runWithWriterSession<T>(
       async assertOwned(): Promise<void> {
         await assertOwnedRow();
       },
-      async transaction<T>(txBody: (trx: Transaction<Database>) => Promise<T>): Promise<T> {
+      async transaction<T>(
+        txBody: (trx: Transaction<Database>) => Promise<T>,
+        txOptions?: WriterTransactionOptions,
+      ): Promise<T> {
         if (lost) throw new SessionError('owner_lost', 'PostgreSQL session was lost');
         await assertOwnedRow();
         bodyCompleted = false;
         try {
-          const value = await db.transaction().execute(async (trx) => {
+          let builder = db.transaction();
+          if (txOptions?.isolationLevel) builder = builder.setIsolationLevel(txOptions.isolationLevel);
+          if (txOptions?.readOnly) builder = builder.setAccessMode('read only');
+          const value = await builder.execute(async (trx) => {
+            if (txOptions?.readOnly) await sql`set transaction read only`.execute(trx);
             const result = await txBody(trx);
             bodyCompleted = true;
             return result;
