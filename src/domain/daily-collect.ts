@@ -1707,8 +1707,6 @@ async function executeDailyRun(
             priorInterpretationId: null,
             purpose: 'initial',
             createdAt: nowFinal,
-            explicitVerdict:
-              runtime.automaticVerdict === true && baseline.eligible ? { accept: true } : undefined,
             baseline: {
               eligible: baseline.eligible,
               baselineInterpretationId: baseline.interpretationId,
