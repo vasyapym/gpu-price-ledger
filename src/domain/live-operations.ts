@@ -6,6 +6,7 @@ import { DailyError } from './errors.js';
 import { filesystemAvailableBytes, readVerifiedEvidence } from './evidence.js';
 import { verifyLiveEvidenceRoot } from './live-evidence.js';
 import { parseInertHtml, screenInertDenial } from '../sources/html-document.js';
+import { readRegardRegionEvidence } from '../sources/regard/daily-adapter.js';
 import type { WriterSession } from './writer-session.js';
 
 function isBinaryName(name: string): boolean {
@@ -335,7 +336,14 @@ export async function inspectCaptureById(
     }
     regardProductCount = products;
     if (products === 0) issues.push({ code: 'STRUCTURE_UNRECOGNIZED', locator: 'jsonld:Product' });
-    regionStatus = 'REGION_EVIDENCE_UNVERIFIED';
+    const region = readRegardRegionEvidence(doc);
+    if (region.verified) {
+      regionStatus = 'verified';
+      selectedCityId = region.townId;
+      selectedCityName = region.townName;
+    } else {
+      regionStatus = 'REGION_EVIDENCE_UNVERIFIED';
+    }
   } else {
     const nextScripts = doc.scripts.filter((script) => script.id === '__NEXT_DATA__');
     citilinkNextData = nextScripts.length === 1;

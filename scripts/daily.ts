@@ -211,7 +211,7 @@ async function operatorSourceSummary(
       nextAllowedAt: safetyRow?.next_allowed_at_text ?? null,
       liveWorkerImplemented: LIVE_WORKER_IMPLEMENTED,
       transportImplemented: true,
-      reviewedRegionRuleAvailable: key !== 'regard',
+      reviewedRegionRuleAvailable: true,
       approvedLiveBaselinePresent: baseline.rows[0]?.present === true,
     });
   }
@@ -419,12 +419,8 @@ async function commandPlan(options: Record<string, string>) {
         : config.boundary(slot.sourceKey as ReviewedSourceKey).boundaryDigest !== slot.boundaryDigest
           ? 'CONFIG_DRIFT'
           : null,
-      publicationEligible: slot.enabled && slot.sourceKey !== 'regard',
-      publicationBlocker: !slot.enabled
-        ? 'POLICY_DISABLED'
-        : slot.sourceKey === 'regard'
-          ? 'REGION_EVIDENCE_UNVERIFIED'
-          : null,
+      publicationEligible: slot.enabled,
+      publicationBlocker: !slot.enabled ? 'POLICY_DISABLED' : null,
     }));
     const proposedSlots =
       options['proposed-start'] !== undefined

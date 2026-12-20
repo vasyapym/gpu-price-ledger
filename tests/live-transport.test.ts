@@ -181,7 +181,7 @@ test('production live acquisition maps six reviewed requests, exact headers and 
   assert.equal(seen.length, 6);
 });
 
-test('strict daily adapters: Regard stays fail-closed on region; Citilink requires exact selected city', async () => {
+test('strict daily adapters: Regard compact fixture without town state stays fail-closed; Citilink requires exact selected city', async () => {
   const config = await loadReviewedConfig();
   const regardReq = config.boundary('regard').boundary.expectedRequests.find((r) => r.productId === '493607')!;
   const citilinkReq = config
@@ -225,4 +225,46 @@ test('strict daily adapters: Regard stays fail-closed on region; Citilink requir
     citilinkReq,
   );
   assert.ok(wrongCity.issues.some((issue) => issue.code === 'REGION_MISMATCH'));
+});
+
+test('Regard live price-region rule: Moscow town state verifies; missing or mismatched state stays quarantined', async () => {
+  const config = await loadReviewedConfig();
+  const regardReq = config.boundary('regard').boundary.expectedRequests.find((r) => r.productId === '493607')!;
+  const base = (
+    await readFile(path.resolve('fixtures/sources/regard/pages/2026-12-19/product-493607.html'))
+  ).toString('utf8');
+  const withState = (cookieTownId: number, townId: number, townName: string, scheduleCityId: number) =>
+    Buffer.from(
+      base.replace(
+        '</head>',
+        `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
+          props: {
+            initialState: {
+              town: {
+                cookieTownId,
+                townsHits: [{ id: townId, name: townName, country_id: 1 }],
+              },
+              meta: { schedule: { cityId: scheduleCityId } },
+            },
+          },
+        })}</script></head>`,
+      ),
+    );
+  const decode = (bytes: Uint8Array) =>
+    new StrictRegardDailyAdapter().decodeRequired(scope, captureFor(regardReq, bytes), regardReq);
+
+  const verified = decode(withState(44, 44, 'Москва', 44));
+  assert.deepEqual(verified.issues, []);
+  assert.equal(verified.rows[0]?.attrs.regionStatus, 'verified');
+  assert.equal(verified.rows[0]?.regionEvidence, 'Москва');
+
+  for (const mismatched of [
+    withState(137, 137, 'Санкт-Петербург', 137),
+    withState(44, 44, 'Санкт-Петербург', 44),
+    withState(44, 44, 'Москва', 137),
+  ]) {
+    const page = decode(mismatched);
+    assert.equal(page.rows[0]?.attrs.regionStatus, 'REGION_EVIDENCE_UNVERIFIED');
+    assert.ok(page.issues.some((issue) => issue.code === 'REGION_EVIDENCE_UNVERIFIED'));
+  }
 });

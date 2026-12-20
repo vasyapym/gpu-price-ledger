@@ -15,6 +15,7 @@ import {
   HtmlDocumentError,
   parseInertHtml,
   screenInertDenial,
+  type InertDocument,
 } from '../html-document.js';
 
 type JsonRecord = Record<string, unknown>;
@@ -120,6 +121,78 @@ function predecessorZero(value: unknown): boolean {
   return value !== null && value !== undefined;
 }
 
+export interface RegardRegionEvidence {
+  verified: boolean;
+  townId: string | null;
+  townName: string | null;
+  scheduleCityId: string | null;
+}
+
+const REGARD_MOSCOW_TOWN_ID = '44';
+const REGARD_MOSCOW_TOWN_NAME = 'Москва';
+
+function canonicalTownId(value: unknown): string | null {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value > 0 ? String(value) : null;
+  }
+  if (typeof value === 'string' && /^[1-9]\d*$/.test(value)) return value;
+  return null;
+}
+
+/**
+ * Reviewed Regard Moscow price-region rule, established from retained live product page state:
+ * the page assigns town 44 (Москва) in `town.cookieTownId`, names that town in `townsHits`, and
+ * selects city 44 in `meta.schedule.cityId`. Missing or mismatched state stays fail-closed.
+ */
+export function readRegardRegionEvidence(doc: InertDocument): RegardRegionEvidence {
+  const unverified = (
+    townId: string | null = null,
+    scheduleCityId: string | null = null,
+  ): RegardRegionEvidence => ({
+    verified: false,
+    townId,
+    townName: null,
+    scheduleCityId,
+  });
+  const scripts = doc.scripts.filter((script) => script.id === '__NEXT_DATA__');
+  if (scripts.length !== 1) return unverified();
+  const script = scripts[0]!;
+  const essence = (script.type ?? '').split(';', 1)[0]?.trim().toLowerCase();
+  if (essence !== 'application/json' || script.hasSrc || !script.hasStartTag || !script.hasEndTag) {
+    return unverified();
+  }
+  if (script.text.trim().length === 0) return unverified();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(script.text);
+  } catch {
+    return unverified();
+  }
+  const root = record(parsed);
+  const props = record(root?.props);
+  const initialState = record(props?.initialState);
+  const town = record(initialState?.town);
+  const schedule = record(record(initialState?.meta)?.schedule);
+  const townId = canonicalTownId(town?.cookieTownId);
+  const scheduleCityId = canonicalTownId(schedule?.cityId);
+  if (townId !== REGARD_MOSCOW_TOWN_ID || scheduleCityId !== REGARD_MOSCOW_TOWN_ID) {
+    return unverified(townId, scheduleCityId);
+  }
+  const hits = Array.isArray(town?.townsHits) ? town.townsHits : [];
+  const matches = hits
+    .map((entry) => record(entry))
+    .filter(
+      (entry): entry is JsonRecord =>
+        entry !== null && canonicalTownId(entry.id) === REGARD_MOSCOW_TOWN_ID,
+    );
+  if (matches.length !== 1) return unverified(townId, scheduleCityId);
+  const townName = nonBlank(matches[0]!.name, 128);
+  if (townName !== REGARD_MOSCOW_TOWN_NAME || matches[0]!.country_id !== 1) {
+    return unverified(townId, scheduleCityId);
+  }
+  return { verified: true, townId, townName, scheduleCityId };
+}
+
 export class StrictRegardDailyAdapter implements Adapter {
   readonly key = 'regard';
   readonly version: string;
@@ -132,7 +205,7 @@ export class StrictRegardDailyAdapter implements Adapter {
     throw new Error('REVIEWED_REQUIRED_REQUEST_REQUIRED: strict Regard decoder needs the reviewed request');
   }
 
-  decodeRequired(_scope: SourceScope, capture: Capture, required: DailyRequiredRequest): Page {
+  decodeRequired(scope: SourceScope, capture: Capture, required: DailyRequiredRequest): Page {
     const issues: Issue[] = [];
     const fail = (code: string, detail: string, locator = 'document'): Page => ({
       rows: [],
@@ -153,6 +226,8 @@ export class StrictRegardDailyAdapter implements Adapter {
     }
     const denial = screenInertDenial(doc);
     if (denial) return fail(denial, 'page class is a challenge or denial/interstitial');
+    const region = readRegardRegionEvidence(doc);
+    const regionVerified = region.verified && region.townName === scope.region;
 
     const ldScripts = doc.scripts.filter((script) => {
       const essence = (script.type ?? '').split(';', 1)[0]?.trim().toLowerCase();
@@ -257,14 +332,15 @@ export class StrictRegardDailyAdapter implements Adapter {
       issues.push({ code: 'AVAILABILITY_UNKNOWN', severity: 'row', locator: 'offers.availability', detail: 'explicit recognized availability required' });
     }
 
-    // Reviewed live policy remains fail-closed until real product-page price-region evidence exists.
-    const regionUnverified = true;
-    issues.push({
-      code: 'REGION_EVIDENCE_UNVERIFIED',
-      severity: 'scope',
-      locator: 'product-price-region',
-      detail: 'ADR 0009 commissioning blocker: no reviewed Regard live price-region selector',
-    });
+    if (!regionVerified) {
+      issues.push({
+        code: 'REGION_EVIDENCE_UNVERIFIED',
+        severity: 'scope',
+        locator: 'props.initialState.town.cookieTownId',
+        detail:
+          'Regard reviewed Moscow town evidence (cookieTownId 44 / Москва with schedule cityId 44) missing or mismatched',
+      });
+    }
 
     const locator = 'jsonld:Product';
     if (!title || !offerUrl) {
@@ -287,7 +363,7 @@ export class StrictRegardDailyAdapter implements Adapter {
         sku: required.productId,
         availabilityRaw: typeof offer.availability === 'string' ? offer.availability : '',
         conditionRaw: typeof offer.itemCondition === 'string' ? offer.itemCondition : '',
-        regionStatus: regionUnverified ? 'REGION_EVIDENCE_UNVERIFIED' : 'verified',
+        regionStatus: regionVerified ? 'verified' : 'REGION_EVIDENCE_UNVERIFIED',
         priceBasis: 'observed_jsonld_offer',
         locator,
       },
@@ -298,7 +374,7 @@ export class StrictRegardDailyAdapter implements Adapter {
       price,
       currency: currency ?? '',
       shipping: null,
-      regionEvidence: 'unverified:regard-live',
+      regionEvidence: regionVerified ? (region.townName ?? scope.region ?? '') : 'unverified:regard-live',
       locator,
     };
     return { rows: [row], next: [], terminal: true, issues };

@@ -886,13 +886,28 @@ export async function reviewInterpretation(
     if (!source.enabled) {
       throw new DailyError('POLICY_DISABLED', `source ${source.key} is disabled; review publication refused`);
     }
+    const targetQuality =
+      target.qualityReport && typeof target.qualityReport === 'object'
+        ? (target.qualityReport as Record<string, unknown>)
+        : {};
+    const targetHardReasons = stringArray(targetQuality.hardReasons);
+    // One-time reviewed exception (2026-12-20): allow the Regard interpretation quarantined
+    // solely for REGION_EVIDENCE_UNVERIFIED to be replayed offline under the existing pinned
+    // boundary for the reviewed Moscow town-evidence rule. Explicit digest approval still gates
+    // any publication. Other unpublished hold/quarantine replays still require a build change.
+    const regionEvidenceQuarantineReplay =
+      target.state === 'quarantined' &&
+      target.sourceKey === 'regard' &&
+      targetHardReasons.length > 0 &&
+      targetHardReasons.every((reason) => reason === 'REGION_EVIDENCE_UNVERIFIED');
     if (
       (target.state === 'review_required' || target.state === 'rejected' || target.state === 'quarantined') &&
       input.action === 'replay' &&
       ctx.profile === 'live' &&
       target.adapterBuild === currentBoundary.adapterBuild &&
       target.rulesVersion === currentBoundary.rulesVersion &&
-      target.catalogVersion === currentBoundary.catalogVersion
+      target.catalogVersion === currentBoundary.catalogVersion &&
+      !regionEvidenceQuarantineReplay
     ) {
       throw new DailyError('REVIEW_BUILD_CHANGED', 'replay of an unpublished hold/quarantine requires a reviewed build/rules change');
     }

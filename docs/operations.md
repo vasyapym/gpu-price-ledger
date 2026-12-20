@@ -188,7 +188,7 @@ Prerequisite for an ordinary commissioned day: [boundaries](#operating-model-and
 | Session loss, timeout or unmatched reservation | inspect status/attempts and reconcile under ordinary writer or checkpoint before considering another invocation; preserve unknown-dispatch stop + dispatch budget, no blind repeat; timeout poisons the session and disposes its transport without replay |
 | One source succeeds, other blocked | retain successful independent publication, overall attention, missing cell for other; address only affected origin |
 
-3. **Regard region evidence unresolved:** clean two-source sign-off impossible while true. If real authorized sample needed, commission shadow observation under ordinary prospective daily enrollment + normal budget. Preserve first result; if in intended two-scope study it stays in original seven dates. No live preflight command/clandestine off-budget probe; one scope alone is not study.
+3. **Regard region evidence:** the reviewed Moscow town rule (ADR 0012) verifies `__NEXT_DATA__` town 44/`Москва` + schedule city 44; missing or mismatched state stays `REGION_EVIDENCE_UNVERIFIED` quarantine. Clean two-source sign-off still needs Citilink and seven clean dates; one scope alone is not study.
 4. **Next separately authorized commissioning observation:** after resumption checks and confirmation of current eligibility and origin restrictions, observe one ordinary invocation without external warming. If it works, pursue the first retained candidate and review; if it fails, use its last phase and durable state to decide the next change. Do not add more infrastructure in anticipation of that evidence.
 
 ### First-candidate review

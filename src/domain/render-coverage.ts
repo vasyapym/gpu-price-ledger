@@ -267,9 +267,6 @@ function renderAttentionSection(report: OperationReport): string {
   ) || report.outstandingReviews.items.some((item) =>
     item.reasons.some((reason) => reason.code === 'REGION_EVIDENCE_UNVERIFIED'),
   );
-  const hasRegard =
-    report.ledgerMode === 'live' &&
-    report.shopping.sources.some((source) => source.sourceKey === 'regard');
   const items: string[] = [];
   const reviews = report.outstandingReviews;
   if (reviews.total === 0) {
@@ -335,9 +332,9 @@ function renderAttentionSection(report: OperationReport): string {
         .join(', ')} — no fresh eligible prices.</li>`,
     );
   }
-  if (regionUncommissioned || hasRegard) {
+  if (regionUncommissioned) {
     items.push(
-      '<li><strong>Commissioning limitation:</strong> Live region verification remains uncommissioned for Regard until a reviewed price-region rule exists.</li>',
+      '<li><strong>Region evidence:</strong> One or more slots lack verified Moscow region evidence.</li>',
     );
   }
   for (const notice of report.notices) {
