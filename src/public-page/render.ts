@@ -193,5 +193,5 @@ export function renderPriceSheet(edition: Edition): string {
 </div>
 </body>
 </html>
-`;
+`.replace(/[ \t]+$/gm, '');
 }
