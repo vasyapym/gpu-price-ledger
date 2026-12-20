@@ -25,6 +25,7 @@ Other local entry points:
 | `npm run demo` | Synthetic end-to-end example |
 | `npm run regard` | Single-source saved example with provenance |
 | `npm run watchlist` | Regard and Citilink comparison |
+| `npm run page:manual` | Render the manual public price sheet to `.local/public-page/` |
 | `npm run validate` | Typecheck, tests and documentation budgets |
 
 ## How it fits together

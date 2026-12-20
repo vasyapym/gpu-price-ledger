@@ -12,13 +12,13 @@ Open round: none.
 
 ## Last round
 
-**R1 · Working architecture** — replaced the delivery diary with a bounded start, a [map of the software](architecture.md) and a Git-backed round workflow. No application, policy, operational data or deployment change.
+**R2 · Moscow GPU price sheet** — added the public Russian price sheet (manual empty edition plus a pure historical presentation renderer and private populated examples), its original GPU illustration, and the portfolio catalog entry linking directly to `/gpu-price-ledger/`. The portfolio hosts the manually rendered empty edition; no trusted exporter, live collection, policy or deployment change, and Step 5 remains OPEN.
 
 ## Last observed
 
 As of 2026-12-20 00:43 MSK, operator handoff; not a live status feed. Neon was provisioned, the private evidence root bound, and both Moscow scopes enrolled for `[2026-12-19, 2026-12-26)`. On Dec 19 Citilink returned 429 and Regard timed out; no captures, interpretations, publications or observations. Off-VPN diagnostics succeeded, not a collection. Manual foreground operation; no scheduler installed.
 
-The portfolio has a manual status snapshot, not an exporter. Step 6 automated public-static delivery is not implemented.
+The portfolio now carries a manual, source-rendered Moscow price sheet at `/gpu-price-ledger/`; an exporter and Step 6 automated public-static delivery are not implemented.
 
 ## Owed
 

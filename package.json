@@ -17,6 +17,7 @@
     "ingest": "tsx scripts/cli.ts ingest",
     "regard": "tsx scripts/regard.ts",
     "watchlist": "tsx scripts/watchlist.ts",
+    "page:manual": "tsx scripts/page-manual.ts",
     "records:check": "node scripts/records-check.mjs",
     "validate": "npm run typecheck && npm test && npm run records:check"
   },

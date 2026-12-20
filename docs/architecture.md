@@ -73,7 +73,7 @@ The shopping view selects eligible claims from accepted snapshots, not the last 
 - Operator coverage and reasons: `daily-facts.ts` (`loadDailyFacts`), `operation-coverage.ts` (`getOperationCoverage`, `readOperationProjection`), `render-coverage.ts` (`renderCoveragePage`); field meanings in [0010](decisions/0010-step5-coverage-and-reliability.md), “Operational field dictionary”.
 - HTTP and read isolation: `src/http.ts`, `read-context.ts`, `read-snapshot.ts`. Check `tests/coverage-http.test.ts` and `tests/operation-coverage.test.ts`.
 
-HTTP is read-only. The operator surface is not a public export schema. The planned static product must preserve provenance, freshness and honest gaps without exposing private evidence, credentials or an operator database connection. Consult [0010](decisions/0010-step5-coverage-and-reliability.md), “Step 6 static-export contract”, before designing that boundary. A manually published page does not implement it.
+HTTP is read-only. The operator surface is not a public export schema. The public price sheet at `/gpu-price-ledger/` is rendered from `src/public-page/render.ts` as presentation only (manual empty edition or a historical presentation path) and copied to the portfolio's `portfolio/shell/public/gpu-price-ledger/index.html`. It is not an exporter: preserve provenance, freshness and honest gaps, and consult [0010](decisions/0010-step5-coverage-and-reliability.md), “Step 6 static-export contract”, before designing that boundary.
 
 **Change boundary:** presentation may explain an eligibility or reliability result; it must not independently reimplement the decision. A new public surface should consume the intended projection rather than expose operator internals.
 
