@@ -2,29 +2,33 @@
 
 ## Product
 
-Daily, provenance-backed GPU comparisons, RF first. The working comparison is a curated Moscow watchlist, not nationwide coverage.
+Daily, provenance-backed GPU comparisons in two independently pinned live editions: United States (`us-online`, USD) and Moscow (`ru-moscow`, RUB). Curated exact-board watchlists, not a census of either market.
 
 ## Now
 
-**Step 5 OPEN — live commissioning.** The daily ledger, live worker, coverage views and recovery tooling are implemented. Engineering acceptance is not evidence of successful collection, publication, reliability or restore.
+**Step 5 OPEN — live operation.** Ledger, collector, review, paired sheet, projection and recovery tooling are implemented. One operator runs foreground commands sequentially; no scheduler, reliability certification or restore proof is established.
 
 Open round: none.
 
 ## Last round
 
-**R3 · Foreground collector** — `npm run daily -- collect --live` and explicit `retry --live --run-id` now share a 15 s client-side deadline for ordinary writer SQL (both raw and Kysely paths), poison and boundedly dispose a timed-out session, preserve missing-commit-ack versus known-rejection and confirmed-commit semantics, emit sanitized phase lines on stderr, and check the reviewed provision digest before dispatch. The runbook is a short ordinary-day hierarchy; offline tests cover the boundaries. No live wake, collection, publication, reliability or rehearsal is claimed.
+**R4 · US online edition** — added four US source contracts, sparse `us-1` catalog/watchlist, separate US live database/evidence binding, currency/market selector, typed projections, combined US-first/Moscow second static sheet and paired portfolio sync. [ADR 0013](decisions/0013-us-online-market-and-sparse-coverage.md) records the deployment, uncommissioned ASUS gap and the commissioning exception: the live US ledger was bound before the literal pin freeze/PCNation opportunity and ratified post-binding with zero digest change (authoritative commit `ba56e1b`). No scheduler, Step 6 acceptance or reliability claim.
 
 ## Last observed
 
-As of 2026-12-20 16:43 MSK (operator observation, not a live status feed): Neon provisioned, evidence root bound, both Moscow scopes enrolled for `[2026-12-19, 2026-12-26)`. Dec 19: Citilink 429, Regard timeouts; no facts retained. Dec 20: an ordinary collect was stopped after 42m31s without a result (stall cause unlocated); a later 16:24–16:25 off-VPN foreground `collect --live` finished in ~79 s with visible phases: Regard retained 3 live captures, Citilink HTTP_429 (cooldown to window close); an owner-approved cooldown-override retry (run 6) also returned HTTP_429. Under the reviewed Moscow town rule (ADR 0012), interpretation 1 was replayed offline and approved (publication 1): Regard published 3 fresh board observations for Dec 20 (51,990 / 119,990 / 219,990 RUB); Citilink remains unpublished. Manual foreground operation; no scheduler.
+As of 2026-12-20 ~22:07 MSK (operator observation):
 
-The portfolio sheet at `/gpu-price-ledger/` renders the Dec 20 Regard publication via `npm run page:public` (3 prices, Citilink gaps) and publication-producing live commands refresh the sibling portfolio sheet automatically when present; no scheduler or Step 6 acceptance is claimed.
+- **US (`us-online`):** ledger `547a0244-9aea-41e5-94f7-fa23bbbeb5ee`, enrollment `[2026-12-20, 2026-12-27)` Eastern. Dec 20 collect: three captured/held baselines approved by literal digest (decisions 7–9, publications 1–3): Beach Audio MSI `G506T-16V2CBP` **$962.02** (tax excluded), HSSL same MSI **$967.88** (tax excluded), both shipping unknown — one same-lane comparison; Staples PNY `VCG50608DFXPB1-O` **$461.29** (tax unknown, shipping unknown). ASUS eShop failed `CONNECT` before HTTP; ordinary retry ineligible, retained unpriced gap. PCNation untested (no traffic).
+- **RF (`ru-moscow`):** publication 1 unchanged — Regard 3 boards (51,990 / 119,990 / 219,990 ₽; checked 16:25 МСК, edition 16:42 МСК); Citilink remains a tracked gap with its stop/cooldown. RF enrollment and golden identity unchanged.
+- **Public:** deployed `https://vasyapym.github.io/gpu-price-ledger/` renders the combined static sheet (6 amount links: 3 US + 3 RF; independent datelines; no JS) from accepted publications; paired sync sheet commits `2c8a74c`, `659e39a`, `bae9360`; final resync `unchanged`.
 
 ## Owed
 
-- **Acquisition:** establish Citilink retained captures and continue both sources daily. Regard published its first live Moscow baseline (3 boards) on Dec 20; Citilink returned HTTP 429. Before any next authorized day recheck VPN off, status, enrollment, Moscow window, cooldown and origin stops; one `D collect --live`. Reviewed quota/cooldown stands; no backfill. [Operations](operations.md)
-- **Source trust:** inspect the first retained Citilink candidate and approve only on verified semantics; Regard's reviewed Moscow town rule and first baseline are established (ADR 0012). Two-source sign-off still waits on Citilink. [Register](sources/register.md)
-- **Recovery:** restore not rehearsed (exit 4; PostgreSQL 18 dump/restore clients unavailable at handoff). Require a genuine successful rehearsal. Separately, no Neon backup yet; settle private destination, independent recovery copy, acceptable loss and retention. [Recovery](recovery.md)
-- **Commissioning:** verify provider, TLS, connection/session and operating conditions; decide scheduling. Report the fixed first seven dates, a later clean window and rolling target separately. No two-source reliability sign-off while the source gate is unresolved. Next: Citilink first live capture/review; continue enrolled days `[2026-12-19, 2026-12-26)` with one ordinary `collect --live` per authorized day after resumption checks, without external warming; scheduling decision remains open. [Operations](operations.md)
+- **US acquisition:** next ordinary enrolled Eastern slot (ordinarily Dec 21 from 09:00 ET, `[09:00, next midnight)` America/New_York) after Moscow-date allowance/stop checks; include ASUS eShop USA and inspect its first successful baseline separately. No same-slot retry, backfill or automatic extension; later enrolled days are manual operator work.
+- **RF acquisition:** continue Regard daily and establish Citilink retained captures after resumption checks; Citilink 429/stop and two-source sign-off remain open. One `collect --live` per authorized day; no backfill. [Operations](operations.md)
+- **Sources:** PCNation remains an untested expansion lead (missed pre-freeze opportunity); any positive needs supplemental admission and deployment-evolution path. Quill non-independent; Staples TUF excluded. [Register](sources/register.md)
+- **Delivery/commissioning:** paired export needs explicit `GPU_LEDGER_OTHER_DATABASE_URL`; run publication writers and portfolio sync sequentially; repair failed delivery from accepted ledger without reacquiring. Verify next ordinary day and deployed URL; scheduling decision open.
+- **Recovery:** restore not rehearsed (PG18 clients unavailable; exit 4); no Neon backup yet — settle destination, independent copy, loss/retention. [Recovery](recovery.md)
+- **Reliability:** partial enrollment, missing/held cells, ASUS gap and Citilink stop mean no reliability or clean-window claim. Step 5 OPEN.
 
-These are independent gates, not instructions to perform live work. A collection can succeed without a publication; a publication does not prove a reliable study.
+These are independent gates, not requests to run live work. A collection can succeed without publication; publication does not prove a reliable study.

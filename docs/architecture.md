@@ -19,7 +19,7 @@ This is a map of the working system. [State](STATE.md) records what has actually
 
 A strict TypeScript modular monolith, separately runnable jobs and HTTP reads, SQL-first PostgreSQL migrations, Kysely queries and a private evidence store. One operator can run a daily job without keeping a server alive. The database is durable; the web process is not the ledger. No queue, event platform or second mutable current-offers database.
 
-The first comparison is a curated overlap of new desktop GPUs in Moscow, not a census of Russia. Regional price authority is a source-specific fact. Daily publication is not a promise of uninterrupted uptime. Future countries can add scopes; a source that only emits deltas needs different completeness semantics, not a flag that pretends it supplied a snapshot.
+The first comparison was a curated Moscow desktop-GPU overlap, not a census of Russia; US and Moscow now share one codebase as independent pinned deployments. Regional price authority is a source-specific fact, and daily publication is not uptime. New markets add reviewed descriptors; a delta-only source needs different completeness semantics, not a flag pretending it supplied a snapshot.
 
 Follow a price in this order:
 
@@ -37,7 +37,7 @@ Failure, quarantine, rejection and a missing date are meaningful outcomes. The c
 
 A GPU family, a configuration and a physical board are different identities. So are the source, seller and listing. Do not merge configurations with different memory or promote a configuration-only match to an exact board. Preserve original identifiers and the history needed to interpret reused keys. Compare prices only in the appropriate market, condition and eligibility lane. Missing is not sold; demand proxies must be named as proxies.
 
-Start at `identity.ts`, `catalog.ts` and `registry.ts` for identity, `money.ts` for amounts, and `db/migrations/0001_init.sql` for persisted relationships. The reviewed live boundary starts at `reviewed-config.ts` (`loadReviewedConfig`, `REVIEWED_PINS`) and `fixtures/watchlist-v1.json` and `fixtures/catalog/watchlist-v1.json`. Do not substitute another similarly named fixture for the reviewed configuration. See `tests/identity.test.ts` and `tests/watchlist-compare.test.ts`.
+Start at `identity.ts`, `catalog.ts` and `registry.ts` for identity, `money.ts` for amounts, and `db/migrations/0001_init.sql` for persisted relationships. The reviewed live boundary starts at `reviewed-config.ts` (`loadReviewedConfig`, closed `ru-moscow`/`us-online` descriptors and pins): RF uses `watchlist-v1.json` + `catalog/watchlist-v1.json`, US the `*-us-v1.json` pair; `GPU_LEDGER_MARKET` selects one. See `tests/identity.test.ts`, `tests/us-reviewed-config.test.ts` and `tests/watchlist-compare.test.ts`.
 
 **Change boundary:** adding another board to a reviewed acquisition scope is not necessarily the same change as adding a catalog identity. Find out which one the request actually requires before editing either.
 
@@ -45,7 +45,7 @@ Start at `identity.ts`, `catalog.ts` and `registry.ts` for identity, `money.ts` 
 
 Source feasibility, allowed collection, successful transport, correct interpretation and permission to publish are separate questions. Prefer stable structured facts. Store-specific meaning belongs in the source adapter, not in a shopping query. Keep the saved-page path distinct from the stricter live path. A fixture proving a decoder is not evidence of a live region or a reviewed baseline.
 
-- Source rules and evidence: [register](sources/register.md), [public-source policy](decisions/0003-public-source-policy.md), `src/sources/{regard,citilink}/adapter.ts` and `daily-adapter.ts`.
+- Source rules and evidence: [register](sources/register.md), [public-source policy](decisions/0003-public-source-policy.md) and [ADR 0013](decisions/0013-us-online-market-and-sparse-coverage.md), source adapters under `src/sources/` and `us-routes.ts`.
 - Live collection and transport: `scripts/daily.ts` → `daily-collect.ts` (`collectDailyCurrentDay`, `retryFailedDailyRun`); transport boundary in `native-acquisition.ts` (`fetchBounded`, `createLiveAcquisition`). Check `tests/live-transport.test.ts`.
 - Evidence and interpretation: `live-evidence.ts`, `interpretation.ts` (`stageInterpretationTx`), `watchlist-gate.ts` (`evaluateDailyGateTx`). Check `tests/live-evidence.test.ts`, `tests/regard-adapter.test.ts` and `tests/citilink-adapter.test.ts`.
 
@@ -73,7 +73,7 @@ The shopping view selects eligible claims from accepted snapshots, not the last 
 - Operator coverage and reasons: `daily-facts.ts` (`loadDailyFacts`), `operation-coverage.ts` (`getOperationCoverage`, `readOperationProjection`), `render-coverage.ts` (`renderCoveragePage`); field meanings in [0010](decisions/0010-step5-coverage-and-reliability.md), “Operational field dictionary”.
 - HTTP and read isolation: `src/http.ts`, `read-context.ts`, `read-snapshot.ts`. Check `tests/coverage-http.test.ts` and `tests/operation-coverage.test.ts`.
 
-HTTP is read-only. The operator surface is not a public export schema. The public price sheet at `/gpu-price-ledger/` is rendered from `src/public-page/render.ts` as presentation only: `page:manual` renders the empty edition and `page:public` reads the latest active accepted live publication from the reviewed live ledger into a historical edition (explicit `DATABASE_URL`, live-only filter, explicit field allowlist, freshness check), then copied to the portfolio's `portfolio/shell/public/gpu-price-ledger/index.html`; publication-producing live commands refresh that sibling sheet automatically when present. Preserve provenance, freshness and honest gaps; consult [0010](decisions/0010-step5-coverage-and-reliability.md), “Step 6 static-export contract”, before widening that boundary.
+HTTP is read-only; the operator surface is not a public export schema. The public sheet at `/gpu-price-ledger/` is presentation only from typed accepted projections (`market-projection.ts`, `combined-sheet.ts`, `production-sheet.ts`, `two-market-sheet.ts`): `page:manual` renders the empty notice; `page:public` reads both selected ledgers (`DATABASE_URL` + explicit `GPU_LEDGER_OTHER_DATABASE_URL`) into independent historical editions and writes local paired HTML; `page:sync`/publication commands refresh the tracked portfolio path (footer-only no-op, paired failure fails closed). Preserve provenance, freshness, gaps and conservative delivery; see [0010](decisions/0010-step5-coverage-and-reliability.md) and [0013](decisions/0013-us-online-market-and-sparse-coverage.md).
 
 **Change boundary:** presentation may explain an eligibility or reliability result; it must not independently reimplement the decision. A new public surface should consume the intended projection rather than expose operator internals.
 
@@ -94,6 +94,6 @@ Read by question, not number. An ADR can contain an enduring decision, a propose
 - Why a snapshot ledger rather than an importer or an event platform? [0001](decisions/0001-architecture.md), especially “One-way parts” and “What would reopen this decision”. Its proposed delivery path is not a list of implemented features.
 - Which sources were feasible? [0002](decisions/0002-source-gate-step-1.md) → [0003](decisions/0003-public-source-policy.md) supersedes the permission conclusion → [0004](decisions/0004-source-onboarding-step-1b.md) records actual onboarding evidence.
 - How did the comparison acquire its semantics? [0005](decisions/0005-step2-walking-vertical-slice.md) slice, [0006](decisions/0006-step3-regard-real-adapter.md) evidence and replay, [0007](decisions/0007-step4-second-source-common-scope.md) common scope and comparison lanes.
-- Why these operational boundaries? [0008](decisions/0008-step5-daily-ledger.md) calendar and review, [0009](decisions/0009-step5-live-watchlist.md) live source gates, [0010](decisions/0010-step5-coverage-and-reliability.md) reliability and public contract, [0011](decisions/0011-step5-recovery-and-commissioning.md) recovery design and original proof boundary.
+- Why these operational boundaries? [0008](decisions/0008-step5-daily-ledger.md) calendar and review, [0009](decisions/0009-step5-live-watchlist.md) live source gates, [0010](decisions/0010-step5-coverage-and-reliability.md) reliability and public contract, [0011](decisions/0011-step5-recovery-and-commissioning.md) recovery design, [0013](decisions/0013-us-online-market-and-sparse-coverage.md) two-market deployment.
 
 For procedures use [operations](operations.md) and [recovery](recovery.md), not historical command examples. For what is owed now use [STATE](STATE.md). If a current implementation contradicts an accepted rule, investigate the disagreement rather than inferring a policy change from the code.
