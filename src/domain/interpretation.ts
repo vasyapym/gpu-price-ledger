@@ -9,7 +9,7 @@ import {
 } from './catalog.js';
 import { ensureListing, ensureSeller, ensureSourceSeller } from './registry.js';
 import type { Tx } from './executor.js';
-import { digestValue } from './reviewed-config.js';
+import { digestValue, reviewedCurrencyForMarket, reviewedRegionForEvidence } from './reviewed-config.js';
 import { evaluateDailyGateTx, type DailyGateResult } from './watchlist-gate.js';
 import type { ReviewedRequiredRequest } from './reviewed-config.js';
 
@@ -41,6 +41,8 @@ export interface StageInterpretationInput {
   daily: boolean;
   marketCountry: string;
   marketRegion: string | null;
+  marketKey?: string | undefined;
+  marketCurrency?: string | undefined;
   scopeSpec: SourceScope;
   captures: StageCaptureInput[];
   priorInterpretationId: string | null;
@@ -112,6 +114,8 @@ export async function stageInterpretationTx(
   trx: Tx,
   input: StageInterpretationInput,
 ): Promise<StageInterpretationResult> {
+  const marketKey = input.marketKey ?? 'ru-moscow';
+  const expectedCurrency = input.marketCurrency ?? reviewedCurrencyForMarket(marketKey) ?? 'RUB';
   const inserted = await trx
     .insertInto('interpretation')
     .values({
@@ -298,14 +302,14 @@ export async function stageInterpretationTx(
           if (candidate.listingKey !== `product:${req.productId}`) reasons.push('PRODUCT_MISMATCH');
           if (candidate.sellerKey !== req.sellerKey) reasons.push('PRODUCT_MISMATCH');
           if (candidate.url !== req.url) reasons.push('PRODUCT_MISMATCH');
-          if (candidate.regionEvidence !== input.scopeSpec.region) {
-            reasons.push(
-              candidate.attrs.regionStatus === 'REGION_EVIDENCE_UNVERIFIED'
-                ? 'REGION_EVIDENCE_UNVERIFIED'
-                : 'REGION_MISMATCH',
-            );
-          }
-          if (candidate.currency !== 'RUB') reasons.push('PRICE_INVALID');
+          const region = reviewedRegionForEvidence(
+            marketKey,
+            candidate.regionEvidence,
+            candidate.attrs,
+            input.scopeSpec.region,
+          );
+          if (!region.ok) reasons.push(region.code);
+          if (candidate.currency !== expectedCurrency) reasons.push('PRICE_INVALID');
           if (candidate.condition !== 'new' || candidate.terms !== 'regular') reasons.push('PRODUCT_MISMATCH');
           if (candidate.stock === 'unknown') reasons.push('AVAILABILITY_UNKNOWN');
           if (!candidate.mpn) {
@@ -326,6 +330,16 @@ export async function stageInterpretationTx(
           }
         }
       } else {
+        const region = reviewedRegionForEvidence(
+          marketKey,
+          candidate.regionEvidence,
+          candidate.attrs,
+          input.scopeSpec.region,
+        );
+        if (!region.ok) reasons.push(region.code);
+        if (candidate.currency !== null && candidate.currency !== expectedCurrency) {
+          reasons.push('PRICE_INVALID');
+        }
         if (candidate.mpn) identity = await resolveBoardByMpn(trx, candidate.mpn);
         if (!identity) identity = await resolveConfigByIdentityEvidence(trx, candidate.title);
         if (!identity) reasons.push('IDENTITY_UNRESOLVED');
@@ -427,6 +441,7 @@ export async function stageInterpretationTx(
       scheduledFor: input.scheduledFor,
       rows: acceptedGateRows,
       priorInterpretationId: input.priorInterpretationId,
+      currency: expectedCurrency,
     });
     baselineInterpretationId = dailyGate.baselineInterpretationId;
     if (input.purpose === 'approval') {

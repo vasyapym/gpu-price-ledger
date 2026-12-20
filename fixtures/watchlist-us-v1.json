@@ -1,0 +1,108 @@
+{
+  "version": "us-1",
+  "market": {
+    "key": "us-online",
+    "country": "US",
+    "region": null,
+    "displayName": "United States",
+    "tz": "America/New_York"
+  },
+  "sources": {
+    "beachaudio": {
+      "sourceKey": "beachaudio",
+      "storeName": "Beach Audio",
+      "homepage": "https://www.beachaudio.com",
+      "enabled": true,
+      "policyVersion": 1,
+      "rights": "Owner policy ADR 0003: public-page parsing approved for this project",
+      "trustClass": "B",
+      "locale": "en-US",
+      "channel": "web",
+      "assortment": "watchlist:rtx-5060-ti-16gb-gddr7-desktop",
+      "boundaryVersion": 1,
+      "region": null,
+      "requestHeaders": {
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "items": [
+        {
+          "mpn": "G506T-16V2CBP",
+          "productId": "21290716",
+          "url": "https://www.beachaudio.com/msi-rtx5060ti16gventus2xocblackplus-vga-msi-rtx-5060-ti-16g-ventus-2x-oc-black-plus-r/"
+        }
+      ]
+    },
+    "hssl": {
+      "sourceKey": "hssl",
+      "storeName": "HSSL Technologies",
+      "homepage": "https://hssl.us",
+      "enabled": true,
+      "policyVersion": 1,
+      "rights": "Owner policy ADR 0003: public-page parsing approved for this project",
+      "trustClass": "B",
+      "locale": "en-US",
+      "channel": "web",
+      "assortment": "watchlist:rtx-5060-ti-16gb-gddr7-desktop",
+      "boundaryVersion": 1,
+      "region": null,
+      "requestHeaders": {
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "items": [
+        {
+          "mpn": "G506T-16V2CBP",
+          "productId": "HS-MSI-G506T-16V2CBP",
+          "url": "https://hssl.us/msi-nvidia-geforce-rtx-5060-ti-pci-express-5-0-x16-16gb-gddr7-displayport-x-3-v2-1b-hdmi-x-1-as-specified-in-hdmi-2-1b-up-to-4k-480hz-or-8k-120hz-with-dsc-gaming-vrr-hdr-g506t-16v2cbp/"
+        }
+      ]
+    },
+    "staples": {
+      "sourceKey": "staples",
+      "storeName": "Staples",
+      "homepage": "https://www.staples.com",
+      "enabled": true,
+      "policyVersion": 1,
+      "rights": "Owner policy ADR 0003: public-page parsing approved for this project",
+      "trustClass": "B",
+      "locale": "en-US",
+      "channel": "web",
+      "assortment": "watchlist:rtx-5060-8gb-gddr7-desktop",
+      "boundaryVersion": 1,
+      "region": null,
+      "requestHeaders": {
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "items": [
+        {
+          "mpn": "VCG50608DFXPB1-O",
+          "productId": "24645449",
+          "url": "https://www.staples.com/pny-geforce-rtx-5060-gddr7-gen-5-nvidia-geforce-pci-express-5-0-8gb-gaming-graphics-card-28-mhz-black-vcg50608dfxpb1-o/product_24645449"
+        }
+      ]
+    },
+    "asus-eshop-us": {
+      "sourceKey": "asus-eshop-us",
+      "storeName": "ASUS eShop USA",
+      "homepage": "https://eshop.asus.com",
+      "enabled": true,
+      "policyVersion": 1,
+      "rights": "Owner policy ADR 0003: public-page parsing approved for this project",
+      "trustClass": "B",
+      "locale": "en-US",
+      "channel": "web",
+      "assortment": "watchlist:rtx-5060-8gb-gddr7-desktop",
+      "boundaryVersion": 1,
+      "region": null,
+      "requestHeaders": {
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "items": [
+        {
+          "mpn": "PRIME-RTX5060-O8G",
+          "productId": "38884",
+          "url": "https://eshop.asus.com/us/90yv0n10-mvaa00-asus-prime-geforce-rtxtm-5060-8gb-gddr7-oc-edition.html"
+        }
+      ]
+    }
+  }
+}

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { closeDb, createDb } from '../src/db.js';
 import { createInitialDatabaseProfileGuard } from '../src/domain/profile-guard.js';
+import { loadReviewedConfig, resolveReviewedMarketKey } from '../src/domain/reviewed-config.js';
 import { createLiveReadContext } from '../src/domain/read-context.js';
 import { LIVE_READ_PROFILE } from '../src/domain/operation-coverage.js';
 import { createHttpApp } from '../src/http.js';
@@ -26,6 +27,8 @@ let cleanup: (() => Promise<void>) | null = null;
 
 try {
   if (live) {
+    const marketKey = resolveReviewedMarketKey(process.env.GPU_LEDGER_MARKET);
+    const config = await loadReviewedConfig({ marketKey });
     // DATABASE_URL is read only for the explicitly selected live read-only mode.
     const target = createOperationalDatabase(process.env.DATABASE_URL);
     const db = createDb(target.url);
@@ -35,9 +38,10 @@ try {
       await target.stop();
     };
     app = await createHttpApp(db, {
-      profileGuard: createInitialDatabaseProfileGuard(),
+      profileGuard: createInitialDatabaseProfileGuard(config),
       readContextResolver: () => createLiveReadContext(),
       ledgerProfile: LIVE_READ_PROFILE,
+      config,
     });
     await app.listen(port, '127.0.0.1');
     console.log(`GPU Price Ledger (live read-only, real UTC clock) listening on http://127.0.0.1:${port}`);

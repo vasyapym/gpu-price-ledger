@@ -1,209 +1,380 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { parse, type DefaultTreeAdapterMap } from 'parse5';
-import { manualEdition, type HistoricalEdition, type PublishedOffer } from '../src/public-page/edition.ts';
-import { renderPriceSheet } from '../src/public-page/render.ts';
-import { full, lanes, noEligible, partial, stress } from './public-page-examples.ts';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { safePublicHref } from '../src/domain/public-link.js';
+import { PublicSheetDeliveryError, renderCombinedSheet } from '../src/public-page/combined-sheet.js';
+import { manualEdition } from '../src/public-page/edition.js';
+import { productionPublicSheetMode } from '../src/public-page/production-sheet.js';
+import { marketClock, sheetMoney } from '../src/public-page/sheet-format.js';
+import { renderCombinedPriceSheet, renderManualPriceSheet } from '../src/public-page/two-market-sheet.js';
+import {
+  asus, beach, citilink, eshop, exampleBoard, exampleFacts, exampleLane, exampleMarket, exampleOffer,
+  exampleRow, hssl, msi, palit, pny, regard, ruAsOf, ruExamples, ruMarket, source, staples, usAsOf, usExamples, usMarket,
+} from './two-market-examples.js';
 
-type Node = DefaultTreeAdapterMap['node'];
-type Element = DefaultTreeAdapterMap['element'];
-
-function all(node: Node, tag: string, className?: string): Element[] {
-  const match = 'tagName' in node && node.tagName === tag &&
-    (!className || attr(node, 'class')?.split(/\s+/).includes(className));
-  const children = 'childNodes' in node ? node.childNodes.flatMap((child) => all(child, tag, className)) : [];
-  return match && 'tagName' in node ? [node, ...children] : children;
+function count(text: string, needle: string): number {
+  return text.split(needle).length - 1;
+}
+function between(text: string, start: string, end: string): string {
+  const a = text.indexOf(start);
+  const b = text.indexOf(end, a + start.length);
+  assert.ok(a >= 0 && b > a, `Expected ordered delimiters: ${start}, ${end}`);
+  return text.slice(a, b);
+}
+function withoutFooter(document: string): string {
+  return document.replace(/<footer class="imprint">[\s\S]*?<\/footer>/, '');
+}
+function body(document: string): string {
+  return between(document, '<body>', '</body>');
+}
+function visibleText(markup: string): string {
+  return markup
+    .replace(/<span class="sr">[\s\S]*?<\/span>/g, '')
+    .replace(/<[^>]+>/g, '')
+    .replaceAll('&#160;', ' ')
+    .replace(/\s+/g, ' ').trim();
 }
 
-function attr(node: Element, name: string): string | undefined {
-  return node.attrs.find((item) => item.name === name)?.value;
-}
+test('one static publication, one engraving, real anchors and independently dated editions', () => {
+  const artifact = renderCombinedPriceSheet(exampleFacts());
+  const html = artifact.document;
+  assert.equal(artifact.offers, 7);
+  assert.equal(artifact.asOf, usAsOf);
+  assert.match(html, /^<!doctype html>\n<html lang="en">/);
+  assert.match(html, /<title>Graphics card prices — United States &amp; Moscow \| GPU Price Ledger<\/title>/);
+  assert.equal(count(html, '<h1>'), 1);
+  assert.equal(count(html, '<svg class="engraving"'), 1);
+  assert.equal(count(html, '<main>'), 1);
+  assert.equal(count(html, '<footer class="imprint">'), 1);
+  assert.match(html, /<nav class="index" aria-label="Markets">/);
+  assert.match(html, /href="#us-online">United States/);
+  assert.match(html, /href="#ru-moscow" hreflang="ru">Moscow/);
+  const us = between(html, 'id="us-online" lang="en"', 'id="ru-moscow" lang="ru"');
+  const ru = between(html, 'id="ru-moscow" lang="ru"', '</main>');
+  assert.match(visibleText(us), /As of December 20, 2026, 12:45 PM EST/);
+  assert.match(visibleText(us), /Checked 10:25 AM EST/);
+  assert.match(visibleText(ru), /Данные на 19 декабря 2026, 19:00 МСК/);
+  assert.match(visibleText(ru), /Проверено 14:10 МСК/);
+  assert.match(us, /Advertised prices per card, not checkout totals\./);
+  assert.ok(!ru.includes('checkout'));
+  assert.ok(!us.includes(ruAsOf));
+  assert.ok(!ru.includes(usAsOf));
+  assert.equal(count(html, exampleFacts().generatedAt), 1);
+  assert.match(visibleText(html.slice(html.indexOf('<footer'))), /Page generated December 20, 2026, 6:00 PM UTC/);
+  assert.doesNotMatch(html, /<script\b|<iframe\b|<link\b|onclick=|role="tab|aria-selected=|Как сравниваем|gap-note|freshUntil/);
+});
 
-function text(node: Node): string {
-  if ('value' in node) return node.value;
-  return 'childNodes' in node ? node.childNodes.map(text).join('') : '';
-}
+test('the sparse US matrix is not expanded into a four-shop rectangle', () => {
+  const html = renderCombinedPriceSheet(exampleFacts()).document;
+  const us = between(html, 'id="us-online" lang="en"', 'id="ru-moscow" lang="ru"');
+  const first = between(us, 'id="us-online-board-1"', 'id="us-online-board-2"');
+  const second = between(us, 'id="us-online-board-2"', 'id="us-online-board-3"');
+  const third = us.slice(us.indexOf('id="us-online-board-3"'));
+  assert.equal(count(us, 'class="quote"'), 4);
+  assert.equal(count(us, 'class="gap"'), 0);
+  assert.equal(count(first, 'class="lane-label"'), 1);
+  assert.equal(count(first, 'class="quote"'), 2);
+  assert.match(first, /MSI VENTUS 2X OC BLACK PLUS/);
+  assert.match(first, /G506T-16V2CBP/);
+  assert.match(first, /16 GB · GDDR7/);
+  assert.match(first, /Tax excluded/);
+  assert.ok(first.indexOf('Beach Audio') < first.indexOf('HSSL Technologies'));
+  assert.match(visibleText(first), /\$648\.07/);
+  assert.match(visibleText(first), /\$679\.90/);
+  assert.doesNotMatch(first, /Staples|ASUS eShop USA/);
+  assert.equal(count(second, 'class="quote"'), 1);
+  assert.match(second, /PNY OC Dual Fan/);
+  assert.match(second, /VCG50608DFXPB1-O/);
+  assert.match(second, /Staples/);
+  assert.doesNotMatch(second, /Beach Audio|HSSL Technologies|ASUS eShop USA/);
+  assert.match(third, /ASUS PRIME OC Edition/);
+  assert.match(third, /PRIME-RTX5060-O8G/);
+  assert.match(third, /ASUS eShop USA/);
+  assert.match(third, /Tax treatment unknown/);
+  assert.doesNotMatch(third, /90YV0N10|Staples|HSSL Technologies/);
+  assert.equal(count(us, 'Shipping unknown'), 3);
+  assert.equal(count(first, 'class="shared-shipping"'), 1);
+  assert.equal(count(first, 'class="shipping"'), 0);
+  assert.equal(count(second, 'class="shipping"'), 1);
+  assert.equal(count(third, 'class="shipping"'), 1);
+  assert.doesNotMatch(us, /Sold by|Free shipping|Best price|Winner|Savings/);
+});
 
-function one(node: Node, tag: string, className?: string): Element {
-  const found = all(node, tag, className);
-  assert.equal(found.length, 1, `${tag}.${className ?? ''}`);
-  return found[0]!;
-}
+test('Moscow keeps exact board identity and one genuine gap per missing position', () => {
+  const html = renderCombinedPriceSheet(exampleFacts()).document;
+  const ru = between(html, 'id="ru-moscow" lang="ru"', '</main>');
+  assert.equal(count(ru, 'class="gap"'), 3);
+  assert.equal(count(ru, 'class="quote"'), 3);
+  assert.equal(count(ru, '<bdi>Ситилинк</bdi>'), 3);
+  assert.equal(count(ru, '<bdi>Регард</bdi>'), 3);
+  assert.equal(count(ru, 'class="sr">Нет цены'), 3);
+  assert.match(ru, /Palit Infinity 2 OC/);
+  assert.match(ru, /ASUS Dual OC/);
+  assert.match(ru, /Gigabyte Gaming OC/);
+  assert.match(ru, /12 ГБ · GDDR6/);
+  assert.match(ru, /TEST-PALIT-12GB/);
+  assert.match(visibleText(ru), /41 800 ₽/);
+  assert.match(ru, /Стоимость доставки неизвестна/);
+  assert.match(ru, /Неизвестно, включён ли налог/);
+  assert.match(ru, /href="https:\/\/www\.regard\.ru\/product\/palit-rtx3060-infinity-2-oc-12gb"/);
+  assert.doesNotMatch(ru, /Продавец:|Нет в наличии|Распродано|https:\/\/www\.citilink/);
+});
 
-function body(edition: typeof manualEdition | HistoricalEdition): Element {
-  return one(parse(renderPriceSheet(edition)), 'body');
-}
+test('tax lanes remain separate; a tracked gap is outside both, and an empty board stays empty', () => {
+  const other = source('fixture-third', 'Third shop', false);
+  const lower = exampleOffer(msi, hssl, '40000', 'included');
+  const higher = exampleOffer(msi, beach, '50000', 'excluded');
+  const us = exampleMarket(usMarket, [
+    exampleRow(msi, [beach, hssl, other], [exampleLane(higher), exampleLane(lower)]),
+    exampleRow(asus, [{ ...eshop, state: 'tracked-without-eligible-offer' }], []),
+  ], usAsOf);
+  const html = renderCombinedPriceSheet(exampleFacts(us)).document;
+  const first = between(html, 'id="us-online-board-1"', 'id="us-online-board-2"');
+  const last = between(html, 'id="us-online-board-2"', 'id="ru-moscow" lang="ru"');
+  assert.equal(count(first, 'class="lane-label"'), 2);
+  assert.ok(first.indexOf('Tax excluded') < first.indexOf('Tax included'));
+  assert.ok(first.indexOf('$500.00') < first.indexOf('$400.00'));
+  assert.equal(count(first, 'Third shop'), 1);
+  assert.equal(count(first, 'class="gap"'), 1);
+  assert.ok(first.lastIndexOf('</ol>') < first.indexOf('Third shop'));
+  assert.equal(count(last, 'class="gap"'), 1);
+  assert.match(last, /ASUS eShop USA/);
+  assert.doesNotMatch(last, /class="lane"|class="price"|Tax treatment|Checked|Shipping/);
+  assert.doesNotMatch(first, /comparison|winner|save /i);
+});
 
-test('manual sheet: exact reviewed identities, one cut, six honest gaps and no offers', () => {
-  const html = renderPriceSheet(manualEdition);
-  const document = parse(html);
-  const page = one(document, 'body');
-  assert.equal(attr(one(document, 'html'), 'lang'), 'ru');
-  assert.equal(text(one(page, 'h1')), 'Цены на видеокарты');
-  assert.equal(attr(one(page, 'a'), 'href'), '/');
-  assert.equal(attr(one(page, 'svg', 'engraving'), 'aria-hidden'), 'true');
-  for (const graphic of all(page, 'svg')) {
-    assert.equal(attr(graphic, 'aria-hidden'), 'true');
-    assert.equal(attr(graphic, 'focusable'), 'false');
+test('accepted zero-offer market is dated, not a missing publication or a manual notice', () => {
+  const empty = exampleMarket(usMarket, [
+    exampleRow(pny, [{ ...staples, state: 'tracked-without-eligible-offer' }], []),
+  ], usAsOf);
+  const artifact = renderCombinedPriceSheet(exampleFacts(empty));
+  const us = between(artifact.document, 'id="us-online" lang="en"', 'id="ru-moscow" lang="ru"');
+  assert.equal(artifact.offers, 3);
+  assert.match(us, /No verified prices in this edition\./);
+  assert.match(us, /datetime="2026-12-20T17:45:00.000Z"/);
+  assert.match(us, /Staples/);
+  assert.doesNotMatch(us, /class="price"|checkout totals|Архивный/);
+  const emptyRu = exampleMarket(ruMarket, [exampleRow(palit, [citilink, { ...regard, state: 'tracked-without-eligible-offer' }], [])], ruAsOf);
+  const both = renderCombinedPriceSheet(exampleFacts(empty, emptyRu));
+  assert.equal(both.offers, 0);
+  assert.match(both.document, /На эту дату нет цен для сравнения\./);
+  assert.equal(count(body(both.document), 'class="gap"'), 3);
+  assert.equal(count(body(both.document), 'class="price"'), 0);
+  assert.equal(count(body(both.document), '<footer class="imprint">'), 1);
+});
+
+test('manual notice is separate, has six archival positions and no operational clock or offers', () => {
+  const html = renderManualPriceSheet(manualEdition);
+  assert.match(html, /<html lang="ru">/);
+  assert.match(html, /Архивный выпуск · 20 декабря 2026/);
+  assert.match(html, /На эту дату проверенных цен нет\./);
+  assert.equal(count(body(html), 'class="gap"'), 6);
+  assert.doesNotMatch(body(html), /<time\b|<footer\b|class="price"|href="https:|#us-online|Проверено|MPN/);
+});
+
+test('the edition clock follows the market calendar and the seasonal Eastern abbreviation', () => {
+  const summer = marketClock(usMarket, '2026-07-04T04:15:00.000Z');
+  assert.match(visibleText(summer.dateline), /July 4, 2026, 12:15 AM EDT/);
+  assert.match(visibleText(summer.verification('2026-07-04T03:59:00.000Z')), /July 3, 2026, 11:59 PM EDT/);
+  assert.equal(visibleText(summer.verification('2026-07-04T04:10:00.000Z')), '12:10 AM EDT');
+  assert.match(summer.verification('2026-07-04T04:10:00.000Z'), /<span class="sr">July 4, 2026, <\/span>/);
+  assert.doesNotMatch(summer.verification('2026-07-04T03:59:00.000Z'), /class="sr"/);
+  const fall = marketClock(usMarket, '2026-11-01T07:15:00.000Z');
+  assert.equal(visibleText(fall.verification('2026-11-01T05:30:00.000Z')), '1:30 AM EDT');
+  assert.equal(visibleText(fall.verification('2026-11-01T06:30:00.000Z')), '1:30 AM EST');
+  const ru = marketClock(ruMarket, '2026-12-20T21:10:00.000Z');
+  assert.match(visibleText(ru.dateline), /21 декабря 2026, 00:10 МСК/);
+  assert.match(visibleText(ru.verification('2026-12-20T20:55:00.000Z')), /20 декабря 2026, 23:55 МСК/);
+});
+
+test('minor units stay exact, including cents, kopecks, zero shipping and int64-sized amounts', () => {
+  const usd = (minor: string) => sheetMoney({ currency: 'USD', minor });
+  const rub = (minor: string) => sheetMoney({ currency: 'RUB', minor });
+  assert.equal(usd('189980'), '$1,899.80');
+  assert.equal(usd('100'), '$1.00');
+  assert.equal(usd('1'), '$0.01');
+  assert.equal(usd('0'), '$0.00');
+  assert.equal(usd('9223372036854775807'), '$92,233,720,368,547,758.07');
+  assert.equal(rub('5199000'), '51 990 ₽');
+  assert.equal(rub('5199001'), '51 990,01 ₽');
+  assert.equal(rub('9223372036854775807'), '92 233 720 368 547 758,07 ₽');
+  const offer = { ...exampleOffer(msi, beach, '189980', 'excluded'), shipping: { currency: 'USD', minor: '0' } };
+  const us = exampleMarket(usMarket, [exampleRow(msi, [beach], [exampleLane(offer)])], usAsOf);
+  const html = renderCombinedPriceSheet(exampleFacts(us)).document;
+  assert.match(visibleText(body(html)), /\$1,899\.80/);
+  assert.match(html, /Shipping: \$0\.00/);
+  assert.match(html, /aria-label="\$1,899\.80 — Beach Audio/);
+  assert.match(html, /<span class="amount">\$1,899\.80<\/span>/);
+  assert.match(html, /<span class="amount">41&#160;800&#160;₽<\/span>/);
+  const huge = { ...offer, price: { ...offer.price, minor: '9223372036854775807' } };
+  const hugeUs = exampleMarket(usMarket, [exampleRow(msi, [beach], [exampleLane(huge)])], usAsOf);
+  const large = renderCombinedPriceSheet(exampleFacts(hugeUs)).document;
+  assert.match(large, /class="amount extended">\$92,<wbr>233,<wbr>/);
+  assert.match(large, /<span class="amount-end">758\.07<\/span>/);
+  assert.match(visibleText(body(large)), /\$92,233,720,368,547,758\.07/);
+});
+
+test('shipping is shared only when every offer in that lane has unknown shipping', () => {
+  const a = exampleOffer(msi, beach, '65000', 'excluded');
+  const b = exampleOffer(msi, hssl, '67000', 'excluded');
+  const known = { ...b, shipping: { minor: '1595', currency: 'USD' } };
+  const market = exampleMarket(usMarket, [exampleRow(msi, [beach, hssl], [exampleLane(a, known)])], usAsOf);
+  const html = renderCombinedPriceSheet(exampleFacts(market)).document;
+  const us = between(html, 'id="us-online" lang="en"', 'id="ru-moscow" lang="ru"');
+  assert.equal(count(us, 'class="shared-shipping"'), 0);
+  assert.equal(count(us, 'class="shipping"'), 2);
+  assert.equal(count(us, 'Shipping unknown'), 1);
+  assert.equal(count(us, 'Shipping: $15.95'), 1);
+  const first = between(us, '<bdi>Beach Audio</bdi>', '<bdi>HSSL Technologies</bdi>');
+  assert.match(first, /Shipping unknown/);
+  assert.doesNotMatch(first, /\$15\.95/);
+});
+
+test('known shipping amounts remain attached to each quote even when identical', () => {
+  const shipping = { minor: '1000', currency: 'USD' };
+  const a = { ...exampleOffer(msi, beach, '65000', 'excluded'), shipping };
+  const b = { ...exampleOffer(msi, hssl, '67000', 'excluded'), shipping };
+  const market = exampleMarket(usMarket, [exampleRow(msi, [beach, hssl], [exampleLane(a, b)])], usAsOf);
+  const html = renderCombinedPriceSheet(exampleFacts(market)).document;
+  const us = between(html, 'id="us-online" lang="en"', 'id="ru-moscow" lang="ru"');
+  assert.equal(count(us, 'Shipping: $10.00'), 2);
+  assert.equal(count(us, 'class="shared-shipping"'), 0);
+  assert.doesNotMatch(us, /Shipping unknown/);
+});
+
+test('many quotes, distinct seller, long MPN and non-RTX identity use the same reading order', () => {
+  const longPart = 'ABC-1234567890'.repeat(6);
+  const board = exampleBoard('arc-example', 'Example', 'Limited Edition', longPart, 'Intel Arc B580', 12288);
+  const sources = Array.from({ length: 6 }, (_, index) => source(`fixture-${index}`, index === 0 ? 'A Very Long Independent Graphics Hardware Store Name' : `Shop ${index}`));
+  const offers = sources.map((position, index) => ({
+    ...exampleOffer(board, position, String(30000 + index)),
+    ...(index === 0 ? { seller: { key: 'different', name: 'Partner & Co.' }, shipping: { minor: '1209', currency: 'USD' } } : {}),
+  }));
+  const first = offers[0];
+  assert.ok(first);
+  const us = exampleMarket(usMarket, [exampleRow(board, sources, [exampleLane(first, ...offers.slice(1))])], usAsOf);
+  const html = renderCombinedPriceSheet(exampleFacts(us)).document;
+  const section = between(html, 'id="us-online" lang="en"', 'id="ru-moscow" lang="ru"');
+  assert.equal(count(section, 'class="quote"'), 6);
+  assert.equal(count(section, 'class="seller"'), 1);
+  assert.match(section, /Sold by <bdi>Partner &amp; Co\.<\/bdi>/);
+  assert.match(section, /Shipping: \$12\.09/);
+  assert.match(section, /Intel Arc B580/);
+  assert.match(section, /12 GB · GDDR7/);
+  assert.ok(section.includes(longPart));
+  assert.ok(section.indexOf('Independent Graphics') < section.indexOf('class="price"'));
+  assert.ok(section.indexOf('class="price"') < section.indexOf('class="details"'));
+  assert.doesNotMatch(section, /RTX|GeForce/);
+  const radeon = exampleBoard('radeon', 'Example', 'OC', 'RX-A', 'Radeon RX 9070 XT', 16384);
+  const amd = exampleMarket(usMarket, [exampleRow(radeon, [{ ...beach, state: 'tracked-without-eligible-offer' }], [])], usAsOf);
+  assert.match(renderCombinedPriceSheet(exampleFacts(amd)).document, /Radeon RX 9070 XT/);
+});
+
+test('all external price targets are passed through the source-aware link guard; labels are escaped', () => {
+  const example = exampleOffer(palit, regard, '120001', 'included');
+  for (const url of ['javascript:alert(1)', 'http://www.regard.ru/product/test', 'https://example.org/product/test', 'https://www.regard.ru/product/test#fragment']) {
+    assert.equal(safePublicHref(url, 'regard'), null);
+    const ru = exampleMarket(ruMarket, [exampleRow(palit, [regard], [exampleLane({ ...example, url })])], ruAsOf);
+    assert.throws(() => renderCombinedPriceSheet(exampleFacts(usExamples, ru)), /Unsafe price sheet product link/);
   }
-  assert.equal(all(document, 'script').length, 0);
-  assert.equal(all(document, 'link').length, 0);
-  assert.equal(all(document, 'img').length, 0);
-  assert.equal(all(document, 'iframe').length, 0);
-  for (const use of all(document, 'use')) assert.match(attr(use, 'href')!, /^#gp-/);
-  assert.doesNotMatch(html, /fictional-layout-study|Вымышленн|www\.citilink\.ru|www\.regard\.ru/);
-  assert.doesNotMatch(text(one(document, 'style')), /@import|url\(\s*['"]?https?:/i);
-  assert.equal(attr(one(page, 'time'), 'datetime'), '2026-12-19T21:43:00.000Z');
-  assert.match(text(page), /Данные на 20 декабря 2026, 00:43 МСК/);
-  assert.match(text(page), /На эту дату проверенных цен нет\./);
-  assert.doesNotMatch(text(page), /₽|Страница сформирована|Проверено|HTTP|Neon|сегодня|сейчас/i);
-  const identities = all(page, 'h3').map((heading) => [
-    text(one(heading, 'span', 'model')), text(one(heading, 'span', 'memory')), text(one(heading, 'span', 'version')),
-  ]);
-  assert.deepEqual(identities, [
-    ['GeForce RTX 3060', '12 ГБ · GDDR6', 'Palit Infinity 2 OC'],
-    ['GeForce RTX 5060 Ti', '16 ГБ · GDDR7', 'ASUS Dual OC'],
-    ['GeForce RTX 5070 Ti', '16 ГБ · GDDR7', 'Gigabyte Gaming OC'],
-  ]);
-  const gaps = all(page, 'dl', 'empty');
-  assert.equal(gaps.length, 6);
-  for (const gap of gaps) {
-    assert.match(text(gap), /—Нет цены для сравнения/);
-    assert.equal(attr(all(gap, 'span')[0]!, 'aria-hidden'), 'true');
+  const odd = source('fixture-odd', 'Example "Shop" <svg onload="x">');
+  const board = exampleBoard('escape', 'A&B', 'A < B', 'TEST"><script>bad()</script>', 'Arc A770');
+  const offer = { ...exampleOffer(board, odd, '12345'), seller: { key: 'other', name: 'A&B "Seller"' } };
+  const us = exampleMarket(usMarket, [exampleRow(board, [odd], [exampleLane(offer)])], usAsOf);
+  const html = renderCombinedPriceSheet(exampleFacts(us)).document;
+  assert.match(html, /Example &quot;Shop&quot; &lt;svg onload=&quot;x&quot;&gt;/);
+  assert.match(html, /TEST&quot;&gt;&lt;script&gt;bad\(\)&lt;\/script&gt;/);
+  assert.match(html, /A&amp;B &quot;Seller&quot;/);
+  assert.doesNotMatch(html, /<script>|<svg onload=/);
+  assert.match(html, /href="https:\/\/fixture-odd\.example\/product\/escape" rel="nofollow noreferrer"/);
+  assert.equal(count(body(html), 'rel="nofollow noreferrer"'), 4);
+});
+
+test('unsafe US links also fail rendering rather than becoming inert or invented prices', () => {
+  const original = exampleOffer(msi, beach, '65000', 'excluded');
+  for (const url of [
+    'javascript:alert(1)',
+    'data:text/html,example',
+    'http://fixture-beach.example/product/example-msi',
+    'https://user:password@fixture-beach.example/product/example-msi',
+    'https://fixture-beach.example/product/example-msi#details',
+    'https://fixture-beach.example/product/example-msi\n',
+  ]) {
+    const us = exampleMarket(usMarket, [exampleRow(msi, [beach], [exampleLane({ ...original, url })])], usAsOf);
+    assert.throws(() => renderCombinedPriceSheet(exampleFacts(us)), /Unsafe price sheet product link/);
   }
-  assert.equal(all(page, 'p', 'gap-note').length, 0);
-  assert.equal(all(page, 'footer').length, 0);
-  assert.doesNotMatch(text(page), /Указана цена товара|Как сравниваем|Прочерк означает/);
-  assert.deepEqual(all(page, 'dt').map(text), ['Ситилинк', 'Регард', 'Ситилинк', 'Регард', 'Ситилинк', 'Регард']);
 });
 
-test('partial historical sheet binds store and board keys, keeps all three clocks and separates zero shipping', () => {
-  const page = body(partial);
-  const rows = all(page, 'section', 'board');
-  assert.equal(rows.length, 3);
-  const second = rows[1]!;
-  const cells = all(second, 'dl');
-  assert.equal(text(one(cells[0]!, 'dt')), 'Ситилинк');
-  assert.match(text(cells[0]!), /Нет цены/);
-  assert.equal(text(one(cells[1]!, 'dt')), 'Регард');
-  const price = one(second, 'a', 'price');
-  assert.equal(text(one(price, 'span', 'amount')), '65 432,07 ₽');
-  assert.match(attr(price, 'aria-label')!, /5060 Ti.*ASUS Dual OC.*Регард.*Вымышленная/);
-  assert.equal(attr(price, 'href'), 'https://www.regard.ru/product/fictional-layout-study-21/');
-  assert.match(text(second), /Доставка: 0 ₽/);
-  assert.match(text(rows[0]!), /Стоимость доставки неизвестна/);
-  assert.equal(all(rows[2]!, 'dl', 'empty').length, 2);
-  assert.equal(all(page, 'a', 'price').length, 3);
-  assert.equal(all(page, 'svg', 'out').length, 3);
-  assert.equal(all(page, 'p', 'verified').length, 3);
-  assert.equal(attr(one(price, 'svg'), 'aria-hidden'), 'true');
-  assert.equal(all(page, 'time').length, 5);
-  assert.match(text(page), /Данные на 16 февраля 2024, 00:20 МСК/);
-  assert.match(text(second), /Проверено 15 февраля 2024, 22:07 МСК/);
-  assert.match(text(one(page, 'footer')), /Страница сформирована 16 февраля 2024, 04:35 МСК/);
-  assert.doesNotMatch(text(page), /проверенных цен нет|сейчас|сегодня|лучшая цена/i);
-  assert.equal(all(page, 'p', 'gap-note').length, 0);
+test('rendering does not manufacture a comparison from distinct tax treatments', () => {
+  const included = exampleOffer(msi, beach, '70000', 'included');
+  const unknown = exampleOffer(msi, hssl, '69000', 'unknown');
+  const market = exampleMarket(usMarket, [exampleRow(msi, [beach, hssl], [exampleLane(included), exampleLane(unknown)])], usAsOf);
+  const html = renderCombinedPriceSheet(exampleFacts(market)).document;
+  const us = between(html, 'id="us-online" lang="en"', 'id="ru-moscow" lang="ru"');
+  assert.equal(count(us, 'class="lane-label"'), 2);
+  assert.equal(count(us, 'class="shared-shipping"'), 0);
+  assert.equal(count(us, 'Shipping unknown'), 2);
+  assert.ok(us.indexOf('Tax included') < us.indexOf('Tax treatment unknown'));
+  assert.ok(us.indexOf('$700.00') < us.indexOf('$690.00'));
 });
 
-test('full sheet has six single links, no spurious gaps, exact native amounts and common seller identity', () => {
-  const page = body(full);
-  assert.equal(all(page, 'a', 'price').length, 6);
-  assert.equal(all(page, 'dl', 'empty').length, 0);
-  assert.equal(all(page, 'p', 'gap-note').length, 0);
-  assert.equal(all(page, 'p', 'seller').length, 0);
-  assert.equal(all(page, 'time').length, 8);
-  assert.doesNotMatch(text(page), /Указана цена товара|Как сравниваем|выборка, а не весь рынок/);
-  assert.match(text(page), /108 490,35 ₽/);
-  assert.match(text(page), /Доставка: 125,50 ₽/);
-  assert.match(text(page), /Неизвестно, включён ли налог/);
-  assert.match(text(page), /Налог включён/);
-  assert.doesNotMatch(text(page), /Прочерк|проверенных цен нет/);
+test('reviewed memory notation is legible without branching on the GPU product family', () => {
+  const base = exampleBoard('memory-example', 'Example', 'Reference', 'REF-001', 'Arc B580', 12288);
+  const board = { ...base, config: { ...base.config, memoryType: 'gddr6' } };
+  const market = exampleMarket(usMarket, [exampleRow(board, [{ ...beach, state: 'tracked-without-eligible-offer' }], [])], usAsOf);
+  assert.match(renderCombinedPriceSheet(exampleFacts(market)).document, /12 GB · GDDR6/);
 });
 
-test('incompatible lanes remain horizontal subrows; repeated sellers and listings survive in order', () => {
-  const page = body(lanes);
-  const rows = all(page, 'section', 'board');
-  const subrows = all(rows[0]!, 'section', 'line');
-  assert.equal(subrows.length, 3);
-  assert.deepEqual(subrows.map((row) => all(row, 'dl').map((cell) => all(cell, 'a').length)), [[2, 0], [0, 1], [0, 1]]);
-  assert.match(text(one(subrows[0]!, 'h4')), /RUB · Налог включён/);
-  assert.match(text(one(subrows[1]!, 'h4')), /RUB · Налог не включён/);
-  assert.match(text(one(subrows[2]!, 'h4')), /USD · Неизвестно/);
-  for (const row of subrows) {
-    assert.equal(text(one(row, 'span', 'lane-terms')), 'Новая карта · обычная цена');
-    assert.deepEqual(all(row, 'dt').map(text), ['Ситилинк', 'Регард']);
-  }
-  assert.match(text(subrows[2]!), /345,67 \$/);
-  const pair = all(subrows[0]!, 'a');
-  assert.deepEqual(pair.map((link) => text(one(link, 'span', 'amount'))), ['24 123,01 ₽', '24 999 ₽']);
-  assert.match(attr(pair[1]!, 'aria-label')!, /предложение 2 из 2/);
-  const sameName = all(rows[1]!, 'p', 'seller');
-  assert.equal(sameName.length, 2);
-  assert.equal(text(sameName[0]!), text(sameName[1]!));
-  assert.equal(all(page, 'a', 'price').length, 8);
-});
-
-test('zero eligible historical rows do not become a manual notice or a claim of no observations', () => {
-  const page = body(noEligible);
-  assert.match(text(page), /На эту дату нет цен, которые отвечают условиям сравнения/);
-  assert.doesNotMatch(text(page), /проверенных цен нет|наблюдений нет/);
-  assert.equal(all(page, 'time').length, 2);
-  assert.equal(all(page, 'dl', 'empty').length, 6);
-});
-
-function withOffer(change: (offer: PublishedOffer) => PublishedOffer): HistoricalEdition {
-  const section = partial.sections[0]!;
-  const group = section.groups[0]!;
-  return { ...partial, sections: [{ ...section, groups: [{ ...group, offers: [change(group.offers[0]!)] }] }] };
-}
-
-test('seller and attributes are escaped; unknown placement and unsafe links fail instead of moving a price', () => {
-  const name = 'Тест "><img src=x> & <script>не код</script>';
-  const page = body(withOffer((offer) => ({ ...offer, seller: { key: 'different', name } })));
-  assert.equal(all(page, 'img').length, 0);
-  assert.equal(all(page, 'script').length, 0);
-  assert.equal(text(one(page, 'bdi')), name);
-  assert.ok(attr(one(page, 'a', 'price'), 'aria-label')!.includes(name));
-  assert.throws(() => body(withOffer((offer) => ({ ...offer, url: 'javascript:alert(1)' }))), /Unsafe sheet link/);
-  assert.throws(() => body(withOffer((offer) => ({ ...offer, url: 'https://www.citilink.ru/product/fictional/' }))), /Unsafe sheet link/);
-  assert.throws(() => body(withOffer((offer) => ({ ...offer, board: { slug: 'palit-rtx3060-infinity-2-oc-12gb' } }))), /does not belong/);
-  assert.throws(() => body(withOffer((offer) => ({ ...offer, match: 'config' } as unknown as PublishedOffer))), /does not belong/);
-  assert.throws(() => body(withOffer((offer) => ({ ...offer, store: { key: 'other' } } as unknown as PublishedOffer))), /does not belong/);
-  assert.throws(() => body({ ...partial, sections: [partial.sections[0]!, partial.sections[0]!] }), /repeated/);
-  const section = partial.sections[0]!;
-  assert.throws(() => body({ ...partial, sections: [{ ...section, groups: [section.groups[0]!, section.groups[0]!] }] }), /Repeated sheet lane/);
-  assert.throws(() => body(withOffer((offer) => ({ ...offer, price: { ...offer.price, currency: 'USD' } }))), /does not belong/);
-  assert.throws(() => body(withOffer((offer) => ({ ...offer, price: { ...offer.price, tax: 'included' } }))), /does not belong/);
-});
-
-test('large exact figures, independent shipping currency and translated seller are retained', () => {
-  const page = body(stress);
-  const price = one(page, 'a', 'price');
-  assert.equal(text(one(price, 'span', 'amount')), '123 456 789 012 345,67 ₽');
-  assert.equal(text(one(price, 'span', 'money-end')), '345,67 ₽');
-  assert.match(text(page), /Доставка: 123,45 €/);
-  assert.match(text(one(page, 'bdi')), /МежрегиональныйПоставщик/);
-  assert.equal(all(page, 'dl', 'empty').length, 5);
-});
-
-test('equal displayed cut and generation minutes remain separate machine instants', () => {
-  const page = body({ ...noEligible, generatedAt: '2024-02-15T21:20:39.000Z' });
-  const clocks = all(page, 'time');
-  assert.equal(clocks.length, 2);
-  assert.equal(text(clocks[0]!), text(clocks[1]!));
-  assert.notEqual(attr(clocks[0]!, 'datetime'), attr(clocks[1]!, 'datetime'));
-  assert.match(text(page), /Данные на 16 февраля 2024, 00:20 МСК/);
-  assert.match(text(page), /Страница сформирована 16 февраля 2024, 00:20 МСК/);
-});
-
-test('all board and lane accessible references resolve uniquely', () => {
-  const page = body(lanes);
-  const headings = ['h2', 'h3', 'h4'].flatMap((tag) => all(page, tag));
-  const ids = headings.map((heading) => attr(heading, 'id'));
+test('references are unique and resolvable, and every linked amount names the board and shop', () => {
+  const html = body(renderCombinedPriceSheet(exampleFacts()).document);
+  const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]);
   assert.equal(new Set(ids).size, ids.length);
-  for (const section of all(page, 'section')) {
-    const references = attr(section, 'aria-labelledby');
-    assert.ok(references);
-    for (const id of references.split(' ')) assert.ok(ids.includes(id), id);
+  for (const match of html.matchAll(/\saria-labelledby="([^"]+)"/g)) {
+    for (const id of (match[1] ?? '').split(' ')) assert.ok(ids.includes(id), `Unresolved label ${id}`);
   }
+  for (const match of html.matchAll(/href="#([^"]+)"/g)) assert.ok(ids.includes(match[1]));
+  const anchors = [...html.matchAll(/<a class="price"[^>]*aria-label="([^"]+)"/g)];
+  assert.equal(anchors.length, 7);
+  for (const link of anchors) assert.match(link[1] ?? '', /View product|Открыть страницу товара/);
+  assert.match(anchors[0]?.[1] ?? '', /Beach Audio.*GeForce RTX 5060 Ti.*G506T-16V2CBP/);
+  assert.match(html, /<a class="back" href="\/">/);
+  assert.equal(count(html, 'class="lane-label"'), 6);
+});
+
+test('selector and build clock do not affect substantive HTML; latest edition metadata is independent', () => {
+  const facts = exampleFacts();
+  const a = renderCombinedPriceSheet(facts);
+  const b = renderCombinedPriceSheet({ ...facts, selectedMarketKey: 'ru-moscow' });
+  const c = renderCombinedPriceSheet({ ...facts, generatedAt: '2026-12-22T12:00:00.000Z' });
+  assert.deepEqual(a, b);
+  assert.notEqual(a.document, c.document);
+  assert.equal(withoutFooter(a.document), withoutFooter(c.document));
+  const newer = { ...ruExamples, asOf: '2026-12-20T17:55:00.000Z' };
+  const next = renderCombinedPriceSheet(exampleFacts(usExamples, newer));
+  assert.equal(next.asOf, newer.asOf);
+  assert.notEqual(withoutFooter(a.document), withoutFooter(next.document));
+  assert.throws(() => renderCombinedPriceSheet({ ...facts, markets: [ruExamples, usExamples] }), /market order/);
+});
+
+test('production and local public command both require paired delivery; manual output is isolated', async () => {
+  const mode = productionPublicSheetMode();
+  assert.equal(mode.kind, 'combined');
+  if (mode.kind !== 'combined') throw new Error('Expected paired renderer');
+  assert.equal(mode.render, renderCombinedPriceSheet);
+  assert.deepEqual(await mode.render(exampleFacts()), renderCombinedPriceSheet(exampleFacts()));
+  let called = false;
+  await assert.rejects(renderCombinedSheet({
+    selectedMarketKey: 'ru-moscow', databaseUrl: 'postgresql://user@localhost/example', otherDatabaseUrl: undefined,
+    render: (facts) => { called = true; return renderCombinedPriceSheet(facts); },
+  }), (error: unknown) => error instanceof PublicSheetDeliveryError);
+  assert.equal(called, false);
+  const publicCommand = readFileSync('scripts/page-public.ts', 'utf8');
+  const manualCommand = readFileSync('scripts/page-manual.ts', 'utf8');
+  assert.match(publicCommand, /await renderCombinedSheet\(/);
+  assert.match(publicCommand, /GPU_LEDGER_OTHER_DATABASE_URL/);
+  assert.match(publicCommand, /productionPublicSheetMode\(\)/);
+  assert.doesNotMatch(publicCommand, /renderLivePublicSheet|manualEdition|portfolio\/shell/);
+  assert.match(manualCommand, /renderManualPriceSheet\(manualEdition\)/);
+  assert.match(manualCommand, /'manual\.html'/);
+  assert.doesNotMatch(manualCommand, /DATABASE_URL|portfolio\/shell|page:sync/);
 });

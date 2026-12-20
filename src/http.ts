@@ -31,18 +31,30 @@ import {
 import { ReadError, type ReadErrorCode } from './domain/read-errors.js';
 import { DailyError } from './domain/errors.js';
 import { escapeHtml } from './domain/html.js';
+import { reviewedDescriptorForMarket, type ReviewedConfig } from './domain/reviewed-config.js';
 
 export type ReadContextResolver = () => ReadContext;
 
 export const DB_TOKEN = 'DB';
 export const READ_CONTEXT_TOKEN = 'READ_CONTEXT';
 export const LEDGER_PROFILE_TOKEN = 'LEDGER_PROFILE';
+export const BOUND_MARKET_TOKEN = 'BOUND_MARKET';
 
 export interface HttpAppOptions {
   readContextResolver?: ReadContextResolver;
   profileGuard?: DatabaseProfileGuard;
   /** Trusted startup-composed ledger read profile. Defaults to the fixture profile. */
   ledgerProfile?: LedgerReadProfile;
+  /** Bound reviewed deployment market; defaults to ru-moscow fixture compatibility. */
+  marketKey?: string;
+  /** Alias for the bound default market. */
+  defaultMarketKey?: string;
+  /** Alias for the bound default market. */
+  deploymentMarketKey?: string;
+  /** Bound deployment descriptor object. */
+  deployment?: { marketKey: string };
+  /** Selected deployment config, when composed at startup. */
+  config?: ReviewedConfig;
 }
 
 interface HttpRequestLike {
@@ -93,9 +105,9 @@ function validateSlug(value: string): string {
   return value;
 }
 
-function marketFromQuery(query: ReadonlyMap<string, string>): string {
+function marketFromQuery(query: ReadonlyMap<string, string>, defaultMarketKey: string): string {
   const value = query.get('market');
-  return value === undefined ? 'ru-moscow' : validateSlug(value);
+  return value === undefined ? defaultMarketKey : validateSlug(value);
 }
 
 function optionalSlug(query: ReadonlyMap<string, string>, key: string): string | undefined {
@@ -126,6 +138,7 @@ export class AppController {
     @Inject(DB_TOKEN) private readonly db: Db,
     @Inject(READ_CONTEXT_TOKEN) private readonly resolveReadContext: ReadContextResolver,
     @Inject(LEDGER_PROFILE_TOKEN) private readonly ledgerProfile: LedgerReadProfile,
+    @Inject(BOUND_MARKET_TOKEN) private readonly boundMarketKey: string,
   ) {}
 
   @Get('/')
@@ -133,7 +146,7 @@ export class AppController {
   @Header('Cache-Control', 'no-store')
   async home(@Req() request: HttpRequestLike): Promise<string> {
     const query = parseReadQuery(queryString(request), new Set(['market', 'config', 'board']));
-    const marketKey = marketFromQuery(query);
+    const marketKey = marketFromQuery(query, this.boundMarketKey);
     const configSlug = optionalSlug(query, 'config');
     const boardSlug = optionalSlug(query, 'board');
     const readContext = this.resolveReadContext();
@@ -171,7 +184,7 @@ export class AppController {
   ) {
     const query = parseReadQuery(queryString(request), new Set(['market', 'board']));
     const configSlug = validateSlug(slug);
-    const marketKey = marketFromQuery(query);
+    const marketKey = marketFromQuery(query, this.boundMarketKey);
     const boardSlug = optionalSlug(query, 'board');
     const readContext = this.resolveReadContext();
     return getOffers(this.db, {
@@ -186,7 +199,7 @@ export class AppController {
   @Header('Cache-Control', 'no-store')
   async coverage(@Req() request: HttpRequestLike) {
     const query = parseReadQuery(queryString(request), new Set(['market']));
-    const marketKey = marketFromQuery(query);
+    const marketKey = marketFromQuery(query, this.boundMarketKey);
     const readContext = this.resolveReadContext();
     return getCoverage(this.db, marketKey, readContext);
   }
@@ -196,7 +209,7 @@ export class AppController {
   @Header('Cache-Control', 'no-store')
   async coveragePage(@Req() request: HttpRequestLike): Promise<string> {
     const query = parseReadQuery(queryString(request), new Set(['market', 'from', 'to']));
-    const marketKey = marketFromQuery(query);
+    const marketKey = marketFromQuery(query, this.boundMarketKey);
     const requestedRange = parseRequestedRange(query.get('from'), query.get('to'));
     const readContext = this.resolveReadContext();
     const report = await getOperationCoverage(this.db, {
@@ -212,7 +225,7 @@ export class AppController {
   @Header('Cache-Control', 'no-store')
   async operationCoverage(@Req() request: HttpRequestLike) {
     const query = parseReadQuery(queryString(request), new Set(['market', 'from', 'to']));
-    const marketKey = marketFromQuery(query);
+    const marketKey = marketFromQuery(query, this.boundMarketKey);
     const requestedRange = parseRequestedRange(query.get('from'), query.get('to'));
     const readContext = this.resolveReadContext();
     return getOperationCoverage(this.db, {
@@ -383,7 +396,11 @@ export class ReadHttpExceptionFilter implements ExceptionFilter {
 
 export function buildAppModule(
   db: Db,
-  options: { readContextResolver: ReadContextResolver; ledgerProfile: LedgerReadProfile },
+  options: {
+    readContextResolver: ReadContextResolver;
+    ledgerProfile: LedgerReadProfile;
+    boundMarketKey: string;
+  },
 ) {
   class AppModule {}
   Module({
@@ -392,6 +409,7 @@ export function buildAppModule(
       { provide: DB_TOKEN, useValue: db },
       { provide: READ_CONTEXT_TOKEN, useValue: options.readContextResolver },
       { provide: LEDGER_PROFILE_TOKEN, useValue: options.ledgerProfile },
+      { provide: BOUND_MARKET_TOKEN, useValue: options.boundMarketKey },
     ],
   })(AppModule);
   return AppModule;
@@ -403,8 +421,16 @@ export async function createHttpApp(db: Db, options: HttpAppOptions = {}): Promi
   }
   const readContextResolver = options.readContextResolver ?? (() => createLiveReadContext());
   const ledgerProfile = profileOrDefault(options.ledgerProfile);
+  const boundMarketKey =
+    options.config?.market.key ??
+    options.marketKey ??
+    options.defaultMarketKey ??
+    options.deploymentMarketKey ??
+    options.deployment?.marketKey ??
+    'ru-moscow';
+  reviewedDescriptorForMarket(boundMarketKey);
   const app = await NestFactory.create(
-    buildAppModule(db, { readContextResolver, ledgerProfile }),
+    buildAppModule(db, { readContextResolver, ledgerProfile, boundMarketKey }),
     { logger: false },
   );
   app.useGlobalFilters(new ReadHttpExceptionFilter());

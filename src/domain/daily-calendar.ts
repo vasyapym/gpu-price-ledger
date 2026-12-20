@@ -346,6 +346,7 @@ export async function getDailyStatus(
     to: string;
     asOf: Date;
     sourceKey?: string | null;
+    marketKey?: string | null;
   },
 ): Promise<CalendarStatusRow[]> {
   return withReadSnapshot(db, (tx) => getDailyStatusInSnapshot(tx, input), { statementTimeoutMs: 8000 });
@@ -359,6 +360,7 @@ export async function getDailyStatusInSnapshot(
     to: string;
     asOf: Date;
     sourceKey?: string | null;
+    marketKey?: string | null;
   },
 ): Promise<CalendarStatusRow[]> {
   const slots = await listExpectedSlots(tx, {
@@ -366,6 +368,7 @@ export async function getDailyStatusInSnapshot(
     to: input.to,
     asOf: input.asOf,
     sourceKey: input.sourceKey ?? null,
+    marketKey: input.marketKey ?? null,
   });
   if (slots.length === 0) return [];
   const facts = await loadDailyFacts(tx, { slots, origin: input.origin, asOf: input.asOf });

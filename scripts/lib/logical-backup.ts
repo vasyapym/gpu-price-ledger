@@ -24,9 +24,8 @@ import { EVIDENCE_MANIFEST_NAME, verifyLiveEvidenceRoot } from '../../src/domain
 import { getLedgerIdentity, createInitialDatabaseProfileGuard, type LedgerIdentity } from '../../src/domain/profile-guard.js';
 import {
   buildReviewedConfigFromRaw,
-  REVIEWED_ADAPTER_BUILDS,
-  REVIEWED_CATALOG_VERSION,
-  REVIEWED_RULES_VERSION,
+  DEFAULT_REVIEWED_MARKET_KEY,
+  reviewedDescriptorForMarket,
   type ReviewedConfig,
   type ReviewedSourceKey,
 } from '../../src/domain/reviewed-config.js';
@@ -120,12 +119,16 @@ function emptyStatuses(): Record<BodyStatus, number> {
 
 export async function loadReviewedConfigSnapshot(
   rootDir = path.resolve('.'),
+  options: { marketKey?: string } = {},
 ): Promise<ReviewedConfigSnapshot> {
-  const watchlistRaw = await readFile(path.join(rootDir, 'fixtures/watchlist-v1.json'));
-  const catalogRaw = await readFile(path.join(rootDir, 'fixtures/catalog/watchlist-v1.json'));
+  const marketKey = options.marketKey ?? DEFAULT_REVIEWED_MARKET_KEY;
+  const descriptor = reviewedDescriptorForMarket(marketKey);
+  const watchlistRaw = await readFile(path.join(rootDir, descriptor.watchlistPath));
+  const catalogRaw = await readFile(path.join(rootDir, descriptor.catalogPath));
   const config = buildReviewedConfigFromRaw(
     JSON.parse(watchlistRaw.toString('utf8')) as unknown,
     JSON.parse(catalogRaw.toString('utf8')) as unknown,
+    { marketKey },
   );
   return {
     config,
@@ -169,7 +172,7 @@ async function assertReviewedDatabaseProjection(db: Executor, config: ReviewedCo
     throw new DailyError('CONFIG_DRIFT', 'provisioned source set differs from reviewed config');
   }
   for (const key of Object.keys(config.sources) as ReviewedSourceKey[]) {
-    const expected = config.sources[key];
+    const expected = config.sources[key]!;
     const source = sources.find((row) => row.key === key);
     if (!source || source.store_name !== expected.storeName || source.homepage !== expected.homepage) {
       throw new DailyError('CONFIG_DRIFT', `provisioned source differs from reviewed config: ${key}`);
@@ -276,7 +279,7 @@ export async function prepareCheckpoint(
     if (ctx.profile === 'live') {
       if (!ctx.evidenceDir) throw new DailyError('EVIDENCE_DIR_REQUIRED', 'explicit GPU_LEDGER_EVIDENCE_DIR is required');
       try {
-        await createInitialDatabaseProfileGuard().assertOperationalDatabase(session.db);
+        await createInitialDatabaseProfileGuard(ctx.config).assertOperationalDatabase(session.db);
       } catch {
         throw new DailyError('CONFIG_DRIFT', 'live ledger projection differs from reviewed config');
       }
@@ -331,7 +334,7 @@ function reviewedPolicyMatches(
   if (!Object.hasOwn(config.sources, sourceKey)) {
     return { ok: false, reason: 'SOURCE_NOT_REVIEWED' };
   }
-  const expected = config.sources[sourceKey as ReviewedSourceKey];
+  const expected = config.sources[sourceKey as ReviewedSourceKey]!;
   if (
     !policy ||
     Number(policy.version) !== expected.policyVersion ||
@@ -1241,13 +1244,12 @@ export async function readPolicyScheduleProjection(
       semanticConfigDigest: config.semanticConfigDigest,
       provisionDigest: config.provisionDigest,
       pins: config.pins,
-      boundaryDigests: {
-        regard: config.boundary('regard').boundaryDigest,
-        citilink: config.boundary('citilink').boundaryDigest,
-      },
-      adapterBuilds: REVIEWED_ADAPTER_BUILDS,
-      rulesVersion: REVIEWED_RULES_VERSION,
-      catalogVersion: REVIEWED_CATALOG_VERSION,
+      boundaryDigests: Object.fromEntries(
+        config.sourceKeys.map((sourceKey) => [sourceKey, config.boundary(sourceKey).boundaryDigest]),
+      ),
+      adapterBuilds: config.adapterBuilds,
+      rulesVersion: config.rulesVersion,
+      catalogVersion: config.catalogVersion,
       safetyPolicy: config.safetyPolicy,
     },
     market: market.map((row) => ({

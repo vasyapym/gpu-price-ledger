@@ -14,6 +14,7 @@ import { ingestWatchlistFixtures } from './watchlist-ingest.js';
 
 export interface FixtureServeOptions {
   evidenceDir: string;
+  marketKey?: string;
   loadSynthetic?: boolean;
   migrationsDir?: string;
   catalogPath?: string;
@@ -53,6 +54,7 @@ export async function createFixtureServeApp(options: FixtureServeOptions): Promi
     app = await createHttpApp(db, {
       readContextResolver: () => readContext,
       ledgerProfile: FIXTURE_READ_PROFILE,
+      marketKey: options.marketKey ?? 'ru-moscow',
     });
     return {
       db,

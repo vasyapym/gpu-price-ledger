@@ -19,6 +19,7 @@
     "watchlist": "tsx scripts/watchlist.ts",
     "page:manual": "tsx scripts/page-manual.ts",
     "page:public": "tsx scripts/page-public.ts",
+    "page:sync": "tsx scripts/page-sync.ts",
     "records:check": "node scripts/records-check.mjs",
     "validate": "npm run typecheck && npm test && npm run records:check"
   },

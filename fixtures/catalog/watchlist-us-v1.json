@@ -1,0 +1,85 @@
+{
+  "version": "us-1",
+  "families": [
+    {
+      "slug": "nvidia-geforce-rtx-5060",
+      "vendor": "NVIDIA",
+      "model": "GeForce RTX 5060"
+    },
+    {
+      "slug": "nvidia-geforce-rtx-5060-ti",
+      "vendor": "NVIDIA",
+      "model": "GeForce RTX 5060 Ti"
+    }
+  ],
+  "configs": [
+    {
+      "slug": "rtx-5060-8gb-gddr7-desktop",
+      "familySlug": "nvidia-geforce-rtx-5060",
+      "vramMiB": 8192,
+      "memoryType": "GDDR7",
+      "form": "desktop"
+    },
+    {
+      "slug": "rtx-5060-ti-16gb-gddr7-desktop",
+      "familySlug": "nvidia-geforce-rtx-5060-ti",
+      "vramMiB": 16384,
+      "memoryType": "GDDR7",
+      "form": "desktop"
+    }
+  ],
+  "boards": [
+    {
+      "slug": "pny-rtx-5060-8gb-oc-dual-fan",
+      "configSlug": "rtx-5060-8gb-gddr7-desktop",
+      "brand": "PNY",
+      "variant": "OC Dual Fan",
+      "revision": "",
+      "identifiers": [
+        {
+          "kind": "mpn",
+          "namespace": "global",
+          "value": "VCG50608DFXPB1-O"
+        }
+      ]
+    },
+    {
+      "slug": "asus-prime-rtx-5060-8gb-oc",
+      "configSlug": "rtx-5060-8gb-gddr7-desktop",
+      "brand": "ASUS",
+      "variant": "PRIME OC Edition",
+      "revision": "",
+      "identifiers": [
+        {
+          "kind": "mpn",
+          "namespace": "global",
+          "value": "PRIME-RTX5060-O8G"
+        },
+        {
+          "kind": "sku",
+          "namespace": "asus-us-part-number",
+          "value": "90YV0N10-MVAA00"
+        }
+      ]
+    },
+    {
+      "slug": "msi-rtx-5060-ti-16gb-ventus-2x-oc-black-plus",
+      "configSlug": "rtx-5060-ti-16gb-gddr7-desktop",
+      "brand": "MSI",
+      "variant": "VENTUS 2X OC BLACK PLUS",
+      "revision": "",
+      "identifiers": [
+        {
+          "kind": "mpn",
+          "namespace": "global",
+          "value": "G506T-16V2CBP"
+        },
+        {
+          "kind": "gtin",
+          "namespace": "upc-a",
+          "value": "824142445044"
+        }
+      ]
+    }
+  ]
+}

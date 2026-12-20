@@ -479,6 +479,7 @@ async function buildInspection(
       scopeId: target.scopeId,
       scheduledFor: target.scheduledFor,
       rows: [],
+      currency: ctx.config.currency,
     });
     baselineProjection = baseline.baselineProjection;
   } catch {
@@ -1036,6 +1037,8 @@ export async function reviewInterpretation(
       daily: true,
       marketCountry: scopeSpec.country,
       marketRegion: scopeSpec.region,
+      marketKey: ctx.config.market.key,
+      marketCurrency: ctx.config.currency,
       scopeSpec,
       captures: stageCaptures,
       priorInterpretationId: target.id,

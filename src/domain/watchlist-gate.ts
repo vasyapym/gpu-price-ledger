@@ -60,8 +60,10 @@ export async function evaluateDailyGateTx(
     scheduledFor: Date;
     rows: GateRowInput[];
     priorInterpretationId?: string | null;
+    currency?: string;
   },
 ): Promise<DailyGateResult> {
+  const currency = input.currency ?? 'RUB';
   const runInfo = await sql<{
     origin: string;
     enrollment_id: string | null;
@@ -120,7 +122,7 @@ export async function evaluateDailyGateTx(
       and e.boundary->>'comparisonDigest' = ${run.comparison_digest}
       and o.condition = 'new'
       and o.terms = 'regular'
-      and o.currency = 'RUB'
+      and o.currency = ${currency}
       and o.stock = 'in_stock'
       and o.price_minor is not null
     order by b.slug, p.scheduled_for desc, p.published_at desc, p.id desc, o.id desc
@@ -183,7 +185,7 @@ export async function evaluateDailyGateTx(
         join observation o on o.interpretation_id = i.id
         join board b on b.id = o.board_id
         where p.id = ${same.publication_id}::bigint
-          and o.condition = 'new' and o.terms = 'regular' and o.currency = 'RUB'
+          and o.condition = 'new' and o.terms = 'regular' and o.currency = ${currency}
           and o.stock = 'in_stock' and o.price_minor is not null
         order by b.slug, o.id desc
       `.execute(trx)).rows;
@@ -217,7 +219,7 @@ export async function evaluateDailyGateTx(
   const reasons = new Set<string>();
   const comparisons: DailyComparison[] = [];
   for (const row of input.rows) {
-    if (row.stock !== 'in_stock' || row.currency !== 'RUB' || row.priceMinor.length === 0) continue;
+    if (row.stock !== 'in_stock' || row.currency !== currency || row.priceMinor.length === 0) continue;
     const baseline = byBoard.get(row.boardSlug);
     if (!baseline) {
       reasons.add('NEW_COMPARABLE_BASELINE_REQUIRED');

@@ -293,6 +293,7 @@ export async function inspectCaptureById(
   const denial = screenInertDenial(doc);
   if (denial) issues.push({ code: denial, locator: 'document' });
   const isRegard = row.sourceKey === 'regard';
+  const isCitilink = row.sourceKey === 'citilink';
   let regardProductCount: number | null = null;
   let productId: string | null = null;
   let selectedCityId: string | null = null;
@@ -344,7 +345,7 @@ export async function inspectCaptureById(
     } else {
       regionStatus = 'REGION_EVIDENCE_UNVERIFIED';
     }
-  } else {
+  } else if (isCitilink) {
     const nextScripts = doc.scripts.filter((script) => script.id === '__NEXT_DATA__');
     citilinkNextData = nextScripts.length === 1;
     if (nextScripts.length > 1) issues.push({ code: 'STRUCTURE_UNRECOGNIZED', locator: 'script#__NEXT_DATA__ duplicate' });
@@ -379,6 +380,13 @@ export async function inspectCaptureById(
         issues.push({ code: 'NEXT_DATA_PARSE_ERROR', locator: 'script#__NEXT_DATA__' });
       }
     }
+  } else {
+    const expectedRequest = expectedRequests
+      .map((item) => record(item))
+      .find((item) => item?.key === row.request_key);
+    productId = boundedScalar(expectedRequest?.productId, 128);
+    productPriceCurrentPresent = null;
+    regionStatus = null;
   }
   return {
     ledgerId: session.ledgerId,

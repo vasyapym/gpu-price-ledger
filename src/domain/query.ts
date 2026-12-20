@@ -3,6 +3,7 @@ import type { Db } from '../db.js';
 import type { Executor } from './executor.js';
 import { validatePublicProductUrl } from './public-link.js';
 import { ReadError } from './read-errors.js';
+import { reviewedCurrencyForMarket, reviewedRegionForEvidence } from './reviewed-config.js';
 import { withReadSnapshot } from './read-snapshot.js';
 import {
   createLiveReadContext,
@@ -123,6 +124,7 @@ export interface CurrentObservationRow {
   form: 'desktop' | 'mobile';
   vendor: string;
   model: string;
+  stagePayload: unknown;
 }
 
 export interface ClassifiedObservation {
@@ -324,10 +326,37 @@ export function resolveOffersReadContext(input: {
   return createLiveReadContext();
 }
 
+function stageCandidateRegion(row: CurrentObservationRow): {
+  present: boolean;
+  evidence: string;
+  attrs: Record<string, string>;
+} {
+  const payload =
+    row.stagePayload && typeof row.stagePayload === 'object' && !Array.isArray(row.stagePayload)
+      ? (row.stagePayload as Record<string, unknown>)
+      : null;
+  const candidate =
+    payload?.candidate && typeof payload.candidate === 'object' && !Array.isArray(payload.candidate)
+      ? (payload.candidate as Record<string, unknown>)
+      : null;
+  const evidence = typeof candidate?.regionEvidence === 'string' ? candidate.regionEvidence : '';
+  const rawAttrs =
+    candidate?.attrs && typeof candidate.attrs === 'object' && !Array.isArray(candidate.attrs)
+      ? (candidate.attrs as Record<string, unknown>)
+      : {};
+  const attrs: Record<string, string> = {};
+  for (const [key, value] of Object.entries(rawAttrs)) {
+    if (typeof value === 'string') attrs[key] = value;
+  }
+  return { present: candidate !== null, evidence, attrs };
+}
+
 function classifyObservation(
   row: CurrentObservationRow,
   asOfMs: number,
   budgetMs: number,
+  marketKey: string,
+  expectedCurrency: string | null,
   sqlAge?: 'future' | 'fresh' | 'expired',
 ): ClassifiedObservation {
   const verifiedAt = toIso(row.verifiedAt);
@@ -349,8 +378,16 @@ function classifyObservation(
           ? 'fresh'
           : 'expired';
   const lane = row.condition === 'new' && row.terms === 'regular';
-  const priced = row.priceMinor !== null && row.currency !== null;
-  const candidate = lane && row.stock === 'in_stock' && priced;
+  const currencyValid = expectedCurrency === null || row.currency === expectedCurrency;
+  const priced = row.priceMinor !== null && row.currency !== null && currencyValid;
+  let regionValid = true;
+  if (marketKey === 'us-online') {
+    const region = stageCandidateRegion(row);
+    if (region.present) {
+      regionValid = reviewedRegionForEvidence(marketKey, region.evidence, region.attrs, row.region).ok;
+    }
+  }
+  const candidate = lane && row.stock === 'in_stock' && priced && regionValid;
   const linkValid = validatePublicProductUrl(row.url, row.sourceKey) !== null;
   return {
     observationId: row.observationId,
@@ -559,6 +596,7 @@ export async function loadShoppingProjection(
     .innerJoin('gpu_config as cfg', 'cfg.id', 'o.config_id')
     .innerJoin('gpu_family as fam', 'fam.id', 'cfg.family_id')
     .leftJoin('board as b', 'b.id', 'o.board_id')
+    .leftJoin('stage as st', 'st.id', 'o.stage_id')
     .select([
       'o.id as observationId',
       'o.interpretation_id as interpretationId',
@@ -593,6 +631,7 @@ export async function loadShoppingProjection(
       'cfg.form as form',
       'fam.vendor as vendor',
       'fam.model as model',
+      'st.payload as stagePayload',
       sql<'future' | 'fresh' | 'expired'>`case
         when o.verified_at > ${asOfDate.toISOString()}::timestamptz then 'future'
         when o.verified_at + (${String(budgetMs)}::bigint * interval '1 millisecond') > ${asOfDate.toISOString()}::timestamptz then 'fresh'
@@ -649,6 +688,7 @@ export async function loadShoppingProjection(
     form: row.form === 'mobile' ? 'mobile' : 'desktop',
     vendor: row.vendor,
     model: row.model,
+    stagePayload: row.stagePayload,
   }); });
 
   // Assert the selected observations belong to one selected scope snapshot each.
@@ -669,8 +709,9 @@ export async function loadShoppingProjection(
     }
   }
 
+  const expectedCurrency = reviewedCurrencyForMarket(market.key);
   const observations = rows.map((row) =>
-    classifyObservation(row, asOfMs, budgetMs, sqlAges.get(row.observationId)),
+    classifyObservation(row, asOfMs, budgetMs, market.key, expectedCurrency, sqlAges.get(row.observationId)),
   );
   const eligible = observations.filter((row) => row.eligible);
   const coverage = summarizeShopping(inventory, eligible, context);
@@ -955,6 +996,7 @@ export async function getOffersWithProvenance(
       .innerJoin('gpu_family as fam', 'fam.id', 'cfg.family_id')
       .leftJoin('board as b', 'b.id', 'o.board_id')
       .innerJoin('interpretation as i', 'i.id', 'o.interpretation_id')
+      .leftJoin('stage as st', 'st.id', 'o.stage_id')
       .innerJoin('stage_evidence as se', 'se.stage_id', 'o.stage_id')
       .innerJoin('capture as cap', 'cap.id', 'se.capture_id')
       .innerJoin('blob as bl', 'bl.sha256', 'cap.body_hash')
@@ -992,13 +1034,38 @@ export async function getOffersWithProvenance(
         'cap.verified_at as captureVerifiedAt',
         'bl.sha256 as bodyHash',
         'se.locator',
+        'm.region as marketRegion',
+        'st.payload as stagePayload',
       ])
       .where('m.key', '=', marketKey)
       .where('src.enabled', '=', true)
       .orderBy('cfg.slug', 'asc')
       .orderBy('o.price_minor', 'asc')
       .execute();
-    return rows.map((row) => ({
+    const expectedCurrency = reviewedCurrencyForMarket(marketKey);
+    return rows.filter((row) => {
+      if (expectedCurrency !== null && row.currency !== expectedCurrency) return false;
+      if (marketKey === 'us-online') {
+        const payload = row.stagePayload && typeof row.stagePayload === 'object' && !Array.isArray(row.stagePayload)
+          ? (row.stagePayload as Record<string, unknown>)
+          : null;
+        const candidate = payload?.candidate && typeof payload.candidate === 'object' && !Array.isArray(payload.candidate)
+          ? (payload.candidate as Record<string, unknown>)
+          : null;
+        if (candidate !== null) {
+          const evidence = typeof candidate['regionEvidence'] === 'string' ? candidate['regionEvidence'] : '';
+          const rawAttrs = candidate['attrs'] && typeof candidate['attrs'] === 'object' && !Array.isArray(candidate['attrs'])
+            ? (candidate['attrs'] as Record<string, unknown>)
+            : {};
+          const attrs: Record<string, string> = {};
+          for (const [key, value] of Object.entries(rawAttrs)) {
+            if (typeof value === 'string') attrs[key] = value;
+          }
+          if (!reviewedRegionForEvidence(marketKey, evidence, attrs, row.marketRegion).ok) return false;
+        }
+      }
+      return true;
+    }).map((row) => ({
       observationId: String(row.observationId),
       publicationId: String(row.publicationId),
       interpretationId: String(row.interpretationId),

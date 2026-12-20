@@ -1,6 +1,13 @@
 import { sql, type Transaction } from 'kysely';
 import type { Db, Database } from '../db.js';
 import { migrateToLatest } from '../db/migrate.js';
+import {
+  DEFAULT_REVIEWED_MARKET_KEY,
+  REVIEWED_DESCRIPTORS,
+  reviewedDescriptorForMarket,
+  type ReviewedConfig,
+  type ReviewedDeploymentDescriptor,
+} from './reviewed-config.js';
 
 /** Replaceable guard used by the read-only live serve path. */
 export interface DatabaseProfileGuard {
@@ -105,11 +112,36 @@ export async function assertLedgerProfile(
   return identity;
 }
 
+export type OperationalGuardInput = ReviewedConfig | { marketKey?: string } | undefined;
+
+function resolveGuardDeployment(input: OperationalGuardInput): {
+  descriptor: ReviewedDeploymentDescriptor;
+  provisionDigest: string;
+  sourceKeys: string[];
+} {
+  if (input && typeof input === 'object' && 'sources' in input && 'market' in input) {
+    const config = input as ReviewedConfig;
+    return {
+      descriptor: config.descriptor,
+      provisionDigest: config.provisionDigest,
+      sourceKeys: Object.keys(config.sources).sort(),
+    };
+  }
+  const marketKey = (input as { marketKey?: string } | undefined)?.marketKey ?? DEFAULT_REVIEWED_MARKET_KEY;
+  const descriptor = reviewedDescriptorForMarket(marketKey);
+  return {
+    descriptor,
+    provisionDigest: REVIEWED_DESCRIPTORS[descriptor.marketKey].pins.provisionDigest,
+    sourceKeys: [...descriptor.sourceKeys].sort(),
+  };
+}
+
 /**
  * Operational guard for the read-only live serve path. Startup is read-only and never provisions.
- * A merely migrated empty database is unclassified and is rejected.
+ * Binds the selected reviewed deployment market/source set and provision digest.
  */
-export function createInitialDatabaseProfileGuard(): DatabaseProfileGuard {
+export function createInitialDatabaseProfileGuard(input?: OperationalGuardInput): DatabaseProfileGuard {
+  const expected = resolveGuardDeployment(input);
   return {
     async assertOperationalDatabase(db: Db): Promise<void> {
       const identity = await getLedgerIdentity(db);
@@ -121,21 +153,34 @@ export function createInitialDatabaseProfileGuard(): DatabaseProfileGuard {
       if (!identity.provisionDigest) {
         throw new Error('Refusing operational database: live ledger has no provision digest.');
       }
+      if (identity.provisionDigest !== expected.provisionDigest) {
+        throw new Error(
+          `Refusing operational database: live ledger provision digest differs from reviewed ${expected.descriptor.marketKey} deployment.`,
+        );
+      }
 
       const sources = await db.selectFrom('source').select(['id', 'key', 'homepage']).orderBy('key').execute();
       const keys = sources.map((row) => row.key);
-      if (keys.join(',') !== 'citilink,regard') {
+      if (keys.join(',') !== expected.sourceKeys.join(',')) {
         throw new Error(
-          `Refusing operational database: expected reviewed sources citilink,regard; found ${keys.join(',') || '(none)'}.`,
+          `Refusing operational database: expected reviewed sources ${expected.sourceKeys.join(',')}; found ${keys.join(',') || '(none)'}.`,
         );
       }
       const market = await db
         .selectFrom('market')
-        .select(['key', 'country', 'region', 'tz'])
-        .where('key', '=', 'ru-moscow')
+        .select(['key', 'country', 'region', 'display_name', 'tz'])
+        .where('key', '=', expected.descriptor.market.key)
         .executeTakeFirst();
-      if (!market || market.country !== 'RU' || market.region !== 'Москва' || market.tz !== 'Europe/Moscow') {
-        throw new Error('Refusing operational database: reviewed ru-moscow market missing or drifted.');
+      if (
+        !market ||
+        market.country !== expected.descriptor.market.country ||
+        market.region !== expected.descriptor.market.region ||
+        market.display_name !== expected.descriptor.market.displayName ||
+        market.tz !== expected.descriptor.market.tz
+      ) {
+        throw new Error(
+          `Refusing operational database: reviewed ${expected.descriptor.market.key} market missing or drifted.`,
+        );
       }
       for (const source of sources) {
         const policy = await db

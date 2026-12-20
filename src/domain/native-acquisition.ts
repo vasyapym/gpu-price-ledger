@@ -290,7 +290,7 @@ export interface LiveRequestBinding {
 
 export function buildLiveRequestMap(config: ReviewedConfig): Map<string, LiveRequestBinding> {
   const map = new Map<string, LiveRequestBinding>();
-  for (const sourceKey of ['regard', 'citilink'] as const) {
+  for (const sourceKey of Object.keys(config.sources) as ReviewedSourceKey[]) {
     const { boundary } = config.boundary(sourceKey);
     for (const request of boundary.expectedRequests) {
       if (map.has(request.key)) {
@@ -324,12 +324,27 @@ export function createLiveAcquisition(
       ) {
         throw new Error('REVIEWED_REQUEST_MISMATCH: request does not match the independent canonical map');
       }
+      const descriptor = config.descriptor;
+      const recipe = descriptor.requestContexts[binding.sourceKey];
+      const sourceConfig = config.sources[binding.sourceKey];
+      if (!recipe || !sourceConfig) {
+        throw new Error('CONFIG_DRIFT: live request source is not in the selected deployment');
+      }
+      if (
+        binding.request.requestContextId !== recipe.id ||
+        binding.request.origin !== new URL(sourceConfig.homepage).origin
+      ) {
+        throw new Error('CONFIG_DRIFT: reviewed context/origin mapping mismatch');
+      }
       const headers: Record<string, string> = {
         'User-Agent': LIVE_USER_AGENT,
         Accept: 'text/html',
-        'Accept-Language': 'ru-RU,ru;q=0.9',
+        'Accept-Language': descriptor.liveLanguageHeader,
         'Accept-Encoding': 'identity',
       };
+      for (const [name, value] of Object.entries(recipe.headers)) {
+        headers[name] = value;
+      }
       if (binding.sourceKey === 'citilink') {
         if (
           binding.request.origin !== 'https://www.citilink.ru' ||
@@ -337,9 +352,10 @@ export function createLiveAcquisition(
         ) {
           throw new Error('CONFIG_DRIFT: Citilink context/header mapping mismatch');
         }
-        headers.Cookie = '_space=msk_cl';
-      } else if (binding.request.origin !== 'https://www.regard.ru') {
-        throw new Error('CONFIG_DRIFT: Regard origin mismatch');
+      } else if (binding.sourceKey === 'regard') {
+        if (binding.request.origin !== 'https://www.regard.ru') {
+          throw new Error('CONFIG_DRIFT: Regard origin mismatch');
+        }
       }
       return fetchBounded(
         binding.request.url,

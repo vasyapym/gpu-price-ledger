@@ -13,6 +13,7 @@ import { publishTx } from './publication.js';
 import {
   buildManifest,
   createReviewedAdapter,
+  REVIEWED_SAFETY_CALENDAR_TIMEZONE,
   type ReviewedBoundary,
   type ReviewedRequiredRequest,
   type ReviewedSourceKey,
@@ -136,11 +137,11 @@ async function expireUnknownDispatchLocks(session: WriterSession, ctx: DailyCont
     .execute();
   if (rows.length === 0) return;
   const sources = await session.db.selectFrom('source').select(['id', 'homepage']).execute();
-  const today = localDateText(now, ctx.config.market.tz);
+  const today = localDateText(now, REVIEWED_SAFETY_CALENDAR_TIMEZONE);
   for (const row of rows) {
     if (!row.blocked_at) continue;
     const blockedAt = new Date(row.blocked_at);
-    if (localDateText(blockedAt, ctx.config.market.tz) >= today) continue;
+    if (localDateText(blockedAt, REVIEWED_SAFETY_CALENDAR_TIMEZONE) >= today) continue;
     const sourceId = sources.find((source) => {
       try {
         return new URL(source.homepage).origin === row.origin;
@@ -201,23 +202,33 @@ function nextLocalMidnight(instant: Date, timezone: string): Date {
     second: '2-digit',
     hourCycle: 'h23',
   });
-  const parts = Object.fromEntries(
-    formatter
-      .formatToParts(instant)
-      .filter((part) => part.type !== 'literal')
-      .map((part) => [part.type, Number(part.value)]),
-  );
-  const localAsUtc = Date.UTC(
-    parts.year!,
-    parts.month! - 1,
-    parts.day!,
-    parts.hour ?? 0,
-    parts.minute ?? 0,
-    parts.second ?? 0,
-  );
-  const offsetMs = localAsUtc - instant.getTime();
-  const midnight = Date.UTC(parts.year!, parts.month! - 1, parts.day!) - offsetMs;
-  return new Date(midnight + 24 * 60 * 60 * 1000);
+  const localParts = (date: Date): Record<string, number> =>
+    Object.fromEntries(
+      formatter
+        .formatToParts(date)
+        .filter((part) => part.type !== 'literal')
+        .map((part) => [part.type, Number(part.value)]),
+    );
+  const parts = localParts(instant);
+  const nextDayAsUtc = Date.UTC(parts.year!, parts.month! - 1, parts.day! + 1);
+  // Resolve the next local midnight against the zone offset at that instant (DST safe).
+  let candidate = nextDayAsUtc;
+  for (let i = 0; i < 3; i += 1) {
+    const probe = localParts(new Date(candidate));
+    const probeLocalAsUtc = Date.UTC(
+      probe.year!,
+      probe.month! - 1,
+      probe.day!,
+      probe.hour ?? 0,
+      probe.minute ?? 0,
+      probe.second ?? 0,
+    );
+    const offsetMs = probeLocalAsUtc - candidate;
+    const next = nextDayAsUtc - offsetMs;
+    if (next === candidate) break;
+    candidate = next;
+  }
+  return new Date(candidate);
 }
 
 async function upsertNextAllowed(
@@ -267,16 +278,15 @@ async function readSafety(db: Tx | WriterSession['db'], origin: string): Promise
   };
 }
 
-async function countReservations(
+export async function countSafetyDateReservations(
   db: Tx | WriterSession['db'],
   origin: string,
   now: Date,
-  timezone: string,
 ): Promise<number> {
   const result = await sql<{ count: number }>`
     with bounds as (
-      select (date_trunc('day', ${now.toISOString()}::timestamptz at time zone ${timezone}) at time zone ${timezone}) as lo,
-             ((date_trunc('day', ${now.toISOString()}::timestamptz at time zone ${timezone}) + interval '1 day') at time zone ${timezone}) as hi
+      select (date_trunc('day', ${now.toISOString()}::timestamptz at time zone ${REVIEWED_SAFETY_CALENDAR_TIMEZONE}) at time zone ${REVIEWED_SAFETY_CALENDAR_TIMEZONE}) as lo,
+             ((date_trunc('day', ${now.toISOString()}::timestamptz at time zone ${REVIEWED_SAFETY_CALENDAR_TIMEZONE}) + interval '1 day') at time zone ${REVIEWED_SAFETY_CALENDAR_TIMEZONE}) as hi
     )
     select count(*)::int as count from dispatch_event, bounds
     where phase = 'reserved' and origin = ${origin}
@@ -310,7 +320,6 @@ async function preflightOrigin(
     closingAt: Date;
     now: Date;
     policy: SafetyPolicy;
-    timezone: string;
   },
 ): Promise<{ allowed: boolean; reasonCode: string | null; nextAllowedAt: Date | null }> {
   void ctx;
@@ -318,7 +327,7 @@ async function preflightOrigin(
   if (safety.blockedAt !== null) {
     return { allowed: false, reasonCode: 'ORIGIN_BLOCKED', nextAllowedAt: null };
   }
-  const count = await countReservations(session.db, input.origin, input.now, input.timezone);
+  const count = await countSafetyDateReservations(session.db, input.origin, input.now);
   if (count + input.remainingCount > input.policy.maxReservationsPerMoscowDate) {
     return { allowed: false, reasonCode: 'QUOTA_EXHAUSTED', nextAllowedAt: null };
   }
@@ -1006,6 +1015,8 @@ async function finishQuarantinedAttempt(
       daily: true,
       marketCountry: input.boundary.scope.country,
       marketRegion: input.boundary.scope.region,
+      marketKey: input.boundary.marketKey,
+      marketCurrency: ctx.config.currency,
       scopeSpec: { ...input.boundary.scope, timezone: input.slot.timezone },
       captures: input.boundary.expectedRequests
         .map((request) => input.captured.get(request.key))
@@ -1117,7 +1128,6 @@ async function executeDailyRun(
         closingAt: slot.closesAt,
         now: input.initialNow,
         policy,
-        timezone: slot.timezone,
       });
       if (!pre.allowed) {
         return finishStoppedAttempt(session, ctx, {
@@ -1240,7 +1250,7 @@ async function executeDailyRun(
               return { kind: 'stop' as const, reasonCode: 'RETRY_INELIGIBLE', retryable: false };
             }
           }
-          const count = await countReservations(trx, request.origin, nowTx, slot.timezone);
+          const count = await countSafetyDateReservations(trx, request.origin, nowTx);
           const remaining = expected.slice(index);
           if (count + remaining.length > policy.maxReservationsPerMoscowDate) {
             return { kind: 'stop' as const, reasonCode: 'QUOTA_EXHAUSTED', retryable: false };
@@ -1693,7 +1703,6 @@ async function executeDailyRun(
               closingAt: slot.closesAt,
               now: nowCheck,
               policy,
-              timezone: slot.timezone,
             });
             canRetry = pre.allowed;
           }
@@ -1828,6 +1837,8 @@ async function executeDailyRun(
             daily: true,
             marketCountry: boundary.scope.country,
             marketRegion: boundary.scope.region,
+            marketKey: boundary.marketKey,
+            marketCurrency: ctx.config.currency,
             scopeSpec: { ...boundary.scope, timezone: slot.timezone },
             captures: byExpected,
             priorInterpretationId: null,
@@ -2247,9 +2258,9 @@ export async function collectDailyCurrentDay(
   ctx: DailyContext,
   runtime: CollectionRuntime,
 ): Promise<CollectionResult> {
+  await assertLivePreconditions(session, ctx);
   const recovered = await recoverStaleDailyAttempts(session, ctx);
   await expireUnknownDispatchLocks(session, ctx);
-  await assertLivePreconditions(session, ctx);
   const now = await ctx.clock.wall();
   const marketDay = await localDateAt(session.db, ctx.config.market.tz, now);
   const to = addDaysIso(marketDay, 1);
@@ -2258,6 +2269,7 @@ export async function collectDailyCurrentDay(
     to,
     asOf: now,
     sourceKey: null,
+    marketKey: ctx.config.market.key,
   });
   const results: AttemptResult[] = [];
   for (const slot of slots) {
@@ -2285,9 +2297,9 @@ export async function retryFailedDailyRun(
   if (!/^[1-9]\d{0,18}$/.test(priorRunId)) {
     throw new DailyError('INVALID_USAGE', '--run-id must be a canonical positive decimal bigint ID');
   }
+  await assertLivePreconditions(session, ctx);
   await recoverStaleDailyAttempts(session, ctx);
   await expireUnknownDispatchLocks(session, ctx);
-  await assertLivePreconditions(session, ctx);
   const origin = expectedOriginFor(ctx);
   const now = await ctx.clock.wall();
   const prior = await session.db
@@ -2403,7 +2415,7 @@ export async function retryFailedDailyRun(
     const actor = cooldownOverride.actor.trim();
     const reason = cooldownOverride.reason.trim();
     if (!actor || !reason) throw new DailyError('INVALID_USAGE', 'cooldown override needs actor and reason');
-    const overrideOrigin = new URL(ctx.config.sources[sourceKey].homepage).origin;
+    const overrideOrigin = new URL(ctx.config.sources[sourceKey]!.homepage).origin;
     if (!origins.includes(overrideOrigin)) throw new DailyError('CONFIG_DRIFT', 'override origin is not reviewed');
     await session.transaction(async (trx) => {
       const safety = await sql<{ next_allowed_text: string | null }>`
@@ -2448,7 +2460,6 @@ export async function retryFailedDailyRun(
       closingAt: geometry.closesAt,
       now,
       policy,
-      timezone: prior.timezone,
     });
     if (!pre.allowed) {
       return skippedResult({ ...prior, localDate: priorLocalDate }, pre.reasonCode ?? 'WINDOW_INSUFFICIENT');

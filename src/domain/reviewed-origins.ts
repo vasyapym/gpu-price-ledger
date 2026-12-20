@@ -4,6 +4,10 @@ import { DailyError } from './errors.js';
 const REVIEWED_ORIGINS: Readonly<Record<string, string>> = {
   regard: 'https://www.regard.ru',
   citilink: 'https://www.citilink.ru',
+  beachaudio: 'https://www.beachaudio.com',
+  hssl: 'https://hssl.us',
+  staples: 'https://www.staples.com',
+  'asus-eshop-us': 'https://eshop.asus.com',
 };
 
 export function reviewedOriginForSourceKey(sourceKey: string): string | null {

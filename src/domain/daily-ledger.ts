@@ -5,7 +5,7 @@ import { DailyError } from './errors.js';
 import type { Tx } from './executor.js';
 import { getLedgerIdentity, type LedgerProfile } from './profile-guard.js';
 import { reviewedOriginForSource as reviewedOriginForSourceShared } from './reviewed-origins.js';
-import type { ReviewedBoundary, ReviewedConfig, ReviewedSourceKey } from './reviewed-config.js';
+import { ALL_REVIEWED_SOURCE_KEYS, type ReviewedBoundary, type ReviewedConfig, type ReviewedSourceKey } from './reviewed-config.js';
 import { ensureMarket, ensurePolicy, ensureScope, ensureSource } from './registry.js';
 import { seedCatalogTx } from './catalog.js';
 import { withStandaloneTransaction, type WriterSession } from './writer-session.js';
@@ -69,7 +69,7 @@ async function verifyProvisionedState(
   const sourceIds = {} as Record<ReviewedSourceKey, string>;
   const scopeIds = {} as Record<ReviewedSourceKey, string>;
   for (const key of Object.keys(config.sources) as ReviewedSourceKey[]) {
-    const expected = config.sources[key];
+    const expected = config.sources[key]!;
     const source = sources.find((row) => row.key === key);
     if (!source || source.store_name !== expected.storeName || source.homepage !== expected.homepage) {
       throw new DailyError('CONFIG_DRIFT', `provisioned source metadata differs for ${key}`);
@@ -215,7 +215,7 @@ export async function provisionReviewedLedger(
     const scopeIds = {} as Record<ReviewedSourceKey, string>;
     const enabled = {} as Record<ReviewedSourceKey, boolean>;
     for (const key of Object.keys(config.sources) as ReviewedSourceKey[]) {
-      const sourceConfig = config.sources[key];
+      const sourceConfig = config.sources[key]!;
       const sourceId = await ensureSource(trx, {
         key: sourceConfig.sourceKey,
         storeName: sourceConfig.storeName,
@@ -336,7 +336,7 @@ export async function enrollSources(
     const items: EnrollmentItemResult[] = [];
 
     for (const key of keys) {
-      const sourceConfig = ctx.config.sources[key];
+      const sourceConfig = ctx.config.sources[key]!;
       const source = await trx
         .selectFrom('source')
         .select('id')
@@ -904,11 +904,12 @@ export async function clearOrigin(
   });
 }
 
-export function assertReviewedSourceKey(value: string): ReviewedSourceKey {
-  if (value !== 'regard' && value !== 'citilink') {
+export function assertReviewedSourceKey(value: string, allowed?: readonly string[]): ReviewedSourceKey {
+  const keys = allowed ?? ALL_REVIEWED_SOURCE_KEYS;
+  if (!(keys as readonly string[]).includes(value)) {
     throw new DailyError('INVALID_USAGE', `unknown source key: ${value}`);
   }
-  return value;
+  return value as ReviewedSourceKey;
 }
 
 export type { ReviewedBoundary };
