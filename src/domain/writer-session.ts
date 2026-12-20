@@ -231,6 +231,13 @@ export type WriterSessionResult<T> =
   | { busy: true; pid: number }
   | { busy: false; ledgerId: string; value: T };
 
+function isKnownCommitRejection(error: unknown): boolean {
+  // EPIPE also looks like a SQLSTATE; only a server response can establish rejection.
+  if (!(error instanceof pg.DatabaseError) || !hasSqlState(error)) return false;
+  if (error.code === '40003') return false; // statement_completion_unknown
+  return error.code === '57014' || !isLostSqlState(error);
+}
+
 function hasSqlState(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
   const code = (error as { code?: unknown }).code;
@@ -343,7 +350,7 @@ export async function runWithWriterSession<T>(
     try {
       return await queryWithDeadline<R>(text, params);
     } catch (error) {
-      if (isCommitStatement(text) && hasSqlState(error) && !isLostSqlState(error)) {
+      if (isCommitStatement(text) && isKnownCommitRejection(error)) {
         commitRejection = error;
       }
       throw error;

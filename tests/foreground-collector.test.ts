@@ -27,6 +27,7 @@ import { makeFixtureAcquisition } from './helpers/scenario.ts';
 
 interface ControlledBehavior {
   stall?: (text: string) => boolean;
+  afterCommitError?: Error;
   reject?: (text: string) => Error | null;
 }
 
@@ -69,6 +70,12 @@ class ControlledPgClient implements ConnectablePgClient {
     const rejected = this.behavior.reject?.(text) ?? null;
     if (rejected) return Promise.reject(rejected);
     if (this.behavior.stall?.(text)) return new Promise<pg.QueryResult<R>>(() => {});
+    const afterCommit = this.behavior.afterCommitError;
+    if (afterCommit && text.trim().toLowerCase() === 'commit') {
+      return this.inner.query<R>(text, params).then(() => {
+        throw afterCommit;
+      });
+    }
     return this.inner.query<R>(text, params);
   }
 }
@@ -385,10 +392,57 @@ test('writer session preserves commit uncertainty, known rejection and healthy c
         return Number(row.rows[0]?.count ?? 0);
       },
       0,
-      'unacknowledged commit must not be treated as durable',
+      'COMMIT intercepted before submission leaves no durable row',
     );
 
-    const rejection = Object.assign(new Error('could not serialize access'), { code: '40001' });
+    // PostgreSQL commits, but the session receives a transport error instead of the result.
+    const pipe = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
+    await assert.rejects(
+      () =>
+        runWithWriterSession(
+          target.url,
+          {
+            requireSchema: false,
+            verifyClock: false,
+            createClient: (config) =>
+              new ControlledPgClient(config, { afterCommitError: pipe }),
+          },
+          (session) =>
+            session.transaction(async (trx) => {
+              await sql`insert into commit_probe(value) values ('committed-no-ack')`.execute(trx);
+            }),
+        ),
+      (error) => error instanceof SessionError && error.kind === 'commit_unknown',
+    );
+    const durable = await sql<{ count: number }>`
+      select count(*)::int as count from commit_probe where value = 'committed-no-ack'
+    `.execute(admin);
+    assert.equal(Number(durable.rows[0]?.count), 1);
+    for (const code of ['40003', '57014']) {
+      const response = Object.assign(new pg.DatabaseError('server error', 0, 'error'), { code });
+      const checked = await runWithWriterSession(
+        target.url,
+        {
+          requireSchema: false,
+          verifyClock: false,
+          createClient: (config) =>
+            new ControlledPgClient(config, {
+              reject: (text) => (text.trim().toLowerCase() === 'commit' ? response : null),
+            }),
+        },
+        (session) =>
+          assert.rejects(
+            () => session.transaction(async () => 1),
+            (error) => code === '57014'
+              ? error === response
+              : error instanceof SessionError && error.kind === 'commit_unknown',
+          ),
+      );
+      assert.equal(checked.busy, false);
+    }
+    const rejection = Object.assign(new pg.DatabaseError('could not serialize access', 0, 'error'), {
+      code: '40001',
+    });
     let rejectClient: ControlledPgClient | undefined;
     await assert.rejects(
       () =>
@@ -619,10 +673,23 @@ test('intentional origin pacing waits are reported before they occur', async () 
     scenario.setClock('2031-03-01T06:10:00.000Z');
     const waits: Array<{ durationMs: number; resumeAt: Date; reason: string }> = [];
     const collected: string[] = [];
+    let resumes = 0;
     const ctx: DailyContext = {
       ...scenario.ctx,
-      onCollecting: (sourceKey) => collected.push(sourceKey),
-      onWait: (notice) => waits.push(notice),
+      onCollecting: (sourceKey) => {
+        if (resumes < waits.length) {
+          assert.equal(scenario.clock.waits.length, waits.length);
+          assert.equal(sourceKey, collected.at(-1));
+          resumes += 1;
+        } else {
+          collected.push(sourceKey);
+        }
+      },
+      onWait: (notice) => {
+        assert.equal(resumes, waits.length);
+        assert.equal(scenario.clock.waits.length, waits.length);
+        waits.push(notice);
+      },
     };
     const result = await scenario.runSim((session) =>
       collectDailyCurrentDay(session, ctx, { acquisition: makeFixtureAcquisition() }),
@@ -630,6 +697,7 @@ test('intentional origin pacing waits are reported before they occur', async () 
     assert.equal(result.results.length, 2);
     assert.deepEqual(collected, result.results.map((row) => row.sourceKey));
     assert.ok(waits.length > 0);
+    assert.equal(resumes, waits.length);
     assert.equal(waits.length, scenario.clock.waits.length);
     for (const [index, notice] of waits.entries()) {
       assert.equal(notice.reason, 'origin_pacing');

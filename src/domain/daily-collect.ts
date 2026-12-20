@@ -1159,6 +1159,7 @@ async function executeDailyRun(
           if (session.signal.aborted) {
             throw new SessionError('owner_lost', 'session aborted during cooldown wait');
           }
+          ctx.onCollecting?.(slot.sourceKey);
           continue;
         }
 
@@ -1322,6 +1323,7 @@ async function executeDailyRun(
             if (session.signal.aborted) {
               throw new SessionError('owner_lost', 'session aborted during cooldown wait');
             }
+            ctx.onCollecting?.(slot.sourceKey);
           }
           continue;
         }
