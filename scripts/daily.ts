@@ -49,6 +49,7 @@ import {
   type WriterSessionEvent,
 } from '../src/domain/writer-session.js';
 import { createOperationalDatabase } from './lib/embedded-db.js';
+import { syncPublishedPortfolioSheet } from './lib/public-sheet-sync.js';
 
 function fail(code: string, message: string): never {
   throw new DailyError(code, message);
@@ -1029,11 +1030,35 @@ const SAFE_READ_ERROR_MESSAGES: Record<string, string> = {
   INTERNAL_ERROR: 'Internal error',
 };
 
+function producedActivePublication(body: unknown): boolean {
+  if (!body || typeof body !== 'object') return false;
+  const record = body as Record<string, unknown>;
+  if (typeof record.publicationId === 'string' && record.publicationId.length > 0) return true;
+  if (!Array.isArray(record.results)) return false;
+  return record.results.some((entry) => {
+    if (!entry || typeof entry !== 'object') return false;
+    const publicationId = (entry as Record<string, unknown>).publicationId;
+    return typeof publicationId === 'string' && publicationId.length > 0;
+  });
+}
+
 try {
   const result = await main();
   if (result.text !== undefined) console.log(result.text);
   else console.log(JSON.stringify(result.body, null, 2));
   process.exitCode = result.exitCode;
+  if (
+    producedActivePublication(result.body) &&
+    typeof process.env.DATABASE_URL === 'string' &&
+    process.env.DATABASE_URL.trim() !== ''
+  ) {
+    try {
+      const outcome = await syncPublishedPortfolioSheet(process.env.DATABASE_URL.trim());
+      if (outcome === 'failed') console.error('Public price sheet sync failed');
+    } catch {
+      console.error('Public price sheet sync failed');
+    }
+  }
 } catch (error) {
   if (error instanceof SessionError) {
     console.log(

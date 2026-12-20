@@ -26,7 +26,7 @@ Other local entry points:
 | `npm run regard` | Single-source saved example with provenance |
 | `npm run watchlist` | Regard and Citilink comparison |
 | `npm run page:manual` | Render the manual public price sheet to `.local/public-page/` |
-| `npm run page:public` | Render the latest active accepted live publication to `.local/public-page/` (explicit `DATABASE_URL`) |
+| `npm run page:public` | Render the latest active accepted live publication to `.local/public-page/` (explicit `DATABASE_URL`); live collect/retry/approve/replay also sync the sibling portfolio sheet when present (`GPU_LEDGER_PORTFOLIO_SHEET` overrides its path) |
 | `npm run validate` | Typecheck, tests and documentation budgets |
 
 ## How it fits together

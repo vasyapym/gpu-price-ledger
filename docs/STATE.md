@@ -18,7 +18,7 @@ Open round: none.
 
 As of 2026-12-20 16:43 MSK (operator observation, not a live status feed): Neon provisioned, evidence root bound, both Moscow scopes enrolled for `[2026-12-19, 2026-12-26)`. Dec 19: Citilink 429, Regard timeouts; no facts retained. Dec 20: an ordinary collect was stopped after 42m31s without a result (stall cause unlocated); a later 16:24–16:25 off-VPN foreground `collect --live` finished in ~79 s with visible phases: Regard retained 3 live captures, Citilink HTTP_429 (cooldown to window close). Under the reviewed Moscow town rule (ADR 0012), interpretation 1 was replayed offline and approved (publication 1): Regard published 3 fresh board observations for Dec 20 (51,990 / 119,990 / 219,990 RUB); Citilink remains unpublished. Manual foreground operation; no scheduler.
 
-The portfolio sheet at `/gpu-price-ledger/` now renders the Dec 20 Regard publication via `npm run page:public` (3 prices, Citilink gaps); no automatic export/deploy pipeline or Step 6 acceptance is claimed.
+The portfolio sheet at `/gpu-price-ledger/` renders the Dec 20 Regard publication via `npm run page:public` (3 prices, Citilink gaps) and publication-producing live commands refresh the sibling portfolio sheet automatically when present; no scheduler or Step 6 acceptance is claimed.
 
 ## Owed
 
