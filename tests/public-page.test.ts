@@ -71,10 +71,9 @@ test('manual sheet: exact reviewed identities, one cut, six honest gaps and no o
     assert.match(text(gap), /—Нет цены для сравнения/);
     assert.equal(attr(all(gap, 'span')[0]!, 'aria-hidden'), 'true');
   }
-  assert.equal(all(page, 'p', 'gap-note').length, 1);
+  assert.equal(all(page, 'p', 'gap-note').length, 0);
   assert.equal(all(page, 'footer').length, 0);
-  assert.doesNotMatch(text(page), /Указана цена товара/);
-  assert.match(text(page), /По нему нельзя судить о наличии товара/);
+  assert.doesNotMatch(text(page), /Указана цена товара|Как сравниваем|Прочерк означает/);
   assert.deepEqual(all(page, 'dt').map(text), ['Ситилинк', 'Регард', 'Ситилинк', 'Регард', 'Ситилинк', 'Регард']);
 });
 
@@ -103,7 +102,7 @@ test('partial historical sheet binds store and board keys, keeps all three clock
   assert.match(text(second), /Проверено 15 февраля 2024, 22:07 МСК/);
   assert.match(text(one(page, 'footer')), /Страница сформирована 16 февраля 2024, 04:35 МСК/);
   assert.doesNotMatch(text(page), /проверенных цен нет|сейчас|сегодня|лучшая цена/i);
-  assert.equal(all(page, 'p', 'gap-note').length, 1);
+  assert.equal(all(page, 'p', 'gap-note').length, 0);
 });
 
 test('full sheet has six single links, no spurious gaps, exact native amounts and common seller identity', () => {
@@ -113,7 +112,7 @@ test('full sheet has six single links, no spurious gaps, exact native amounts an
   assert.equal(all(page, 'p', 'gap-note').length, 0);
   assert.equal(all(page, 'p', 'seller').length, 0);
   assert.equal(all(page, 'time').length, 8);
-  assert.match(text(page), /Указана цена товара на момент проверки/);
+  assert.doesNotMatch(text(page), /Указана цена товара|Как сравниваем|выборка, а не весь рынок/);
   assert.match(text(page), /108 490,35 ₽/);
   assert.match(text(page), /Доставка: 125,50 ₽/);
   assert.match(text(page), /Неизвестно, включён ли налог/);

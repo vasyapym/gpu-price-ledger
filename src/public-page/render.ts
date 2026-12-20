@@ -133,21 +133,12 @@ export function renderPriceSheet(edition: Edition): string {
   const rows = sectionsByBoard(edition);
   const groups = boards.map((board) => rows.get(board.boardSlug) ?? []);
   const hasPrices = groups.some((row) => row.length > 0);
-  const hasGaps = groups.some((row) => !row.length || row.some((group) =>
-    stores.some((store) => !group.offers.some((offer) => offer.store.key === store.key)),
-  ));
   const statement = edition.kind === 'manual'
     ? 'На эту дату проверенных цен нет.'
     : hasPrices ? '' : 'На эту дату нет цен, которые отвечают условиям сравнения.';
-  const gaps = hasGaps
-    ? '<p class="gap-note">Прочерк означает, что нет цены для сравнения. По нему нельзя судить о наличии товара.</p>'
-    : '';
   const generated = edition.kind === 'historical'
     ? `<footer class="imprint">Страница сформирована ${time(edition.generatedAt)}</footer>`
     : '';
-  const priceCaveat = hasPrices
-    ? 'Указана цена товара на момент проверки, а не итоговая стоимость с доставкой.'
-    : 'Цена товара и итоговая стоимость с доставкой могут отличаться.';
   const description = edition.kind === 'manual'
     ? 'Три модели видеокарт в Москве: Ситилинк и Регард. На 20 декабря 2026 года, 00:43 МСК, проверенных цен нет.'
     : hasPrices
@@ -182,12 +173,6 @@ export function renderPriceSheet(edition: Edition): string {
       <h2 class="sr" id="compare">Сравнение по магазинам</h2>
       <div class="column-head" aria-hidden="true"><span>Видеокарта</span>${stores.map((store) => `<span>${esc(store.name)}</span>`).join('')}</div>
       ${boards.map((board, index) => boardRow(board, rows.get(board.boardSlug) ?? [], index)).join('\n      ')}
-    </section>
-    ${gaps}
-    <section class="method" aria-labelledby="method-title">
-      <h2 id="method-title">Как сравниваем</h2>
-      <p>Сравниваем одинаковые версии новых видеокарт для настольных ПК в Москве. Учитываем обычную цену, если магазин указал, что товар в наличии. Между проверкой и срезом должно пройти меньше 36 часов.</p>
-      <p>Это выборка, а не весь рынок. ${priceCaveat} Цены и наличие могут измениться.</p>
     </section>
   </main>${generated ? `\n  ${generated}` : ''}
 </div>
