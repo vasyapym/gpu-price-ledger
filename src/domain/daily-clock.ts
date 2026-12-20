@@ -9,11 +9,20 @@ export interface DailyClock {
   wait(ms: number, signal: AbortSignal): Promise<void>;
 }
 
+export interface DailyWaitNotice {
+  durationMs: number;
+  resumeAt: Date;
+  reason: 'origin_pacing';
+}
+
 export interface DailyContext {
   profile: 'live' | 'simulation';
   clock: DailyClock;
   config: ReviewedConfig;
   evidenceDir?: string;
+  /** Optional phase boundary notices; presentation belongs to the CLI. */
+  onCollecting?: (sourceKey: string) => void;
+  onWait?: (notice: DailyWaitNotice) => void;
   /** Test-only simulation adapters; never consulted for the live profile. */
   simulationAdapters?: Partial<Record<ReviewedSourceKey, Adapter>>;
   /** Test-only simulation adapter override used for reviewed replay exercises. */

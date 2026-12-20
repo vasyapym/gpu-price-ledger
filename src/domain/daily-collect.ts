@@ -1150,6 +1150,11 @@ async function executeDailyRun(
             behavior.fatal = { kind: 'fail', reasonCode: 'WINDOW_CLOSED', retryable: false };
             break;
           }
+          ctx.onWait?.({
+            durationMs: waitMs,
+            resumeAt: safetyBefore.nextAllowedAt,
+            reason: 'origin_pacing',
+          });
           await ctx.clock.wait(waitMs, session.signal);
           if (session.signal.aborted) {
             throw new SessionError('owner_lost', 'session aborted during cooldown wait');
@@ -1308,6 +1313,11 @@ async function executeDailyRun(
               behavior.fatal = { kind: 'fail', reasonCode: 'WINDOW_CLOSED', retryable: false };
               break;
             }
+            ctx.onWait?.({
+              durationMs: waitMs,
+              resumeAt: reserveResult.until,
+              reason: 'origin_pacing',
+            });
             await ctx.clock.wait(waitMs, session.signal);
             if (session.signal.aborted) {
               throw new SessionError('owner_lost', 'session aborted during cooldown wait');
@@ -1379,6 +1389,9 @@ async function executeDailyRun(
         }
 
         await session.assertOwned();
+        if (session.signal.aborted) {
+          throw new SessionError('owner_lost', 'PostgreSQL session was lost before dispatch');
+        }
         const startMono = ctx.clock.monotonicMs();
         let wire: WireResult;
         try {
@@ -2215,6 +2228,7 @@ async function collectSlot(
     throw error;
   }
   if (openResult.kind === 'skip') return openResult.result;
+  ctx.onCollecting?.(slot.sourceKey);
   return executeDailyRun(session, ctx, runtime, {
     slot,
     boundary,
@@ -2501,6 +2515,7 @@ export async function retryFailedDailyRun(
     throw error;
   }
   if (openResult.kind === 'skip') return openResult.result;
+  ctx.onCollecting?.(sourceKey);
   return executeDailyRun(session, ctx, runtime, {
     slot,
     boundary,

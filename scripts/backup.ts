@@ -77,7 +77,7 @@ async function main(): Promise<void> {
 
   const opened = await runWithWriterSession(
     target.url,
-    { requireSchema: true, expectedProfile: 'live', verifyClock: true },
+    { requireSchema: true, expectedProfile: 'live', verifyClock: true, queryTimeoutMs: null },
     async (session) => {
       const ctx: DailyContext = {
         profile: 'live',

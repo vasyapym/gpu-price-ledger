@@ -771,6 +771,7 @@ test('bounded cold-start connection retries: transient success/exhaustion, nonre
       return client;
     };
   };
+  const transientRetries: Array<[number, number]> = [];
   const transient = async (): Promise<{ client: ConnectablePgClient; attempts: number }> => {
     const waits: number[] = [];
     const result = await connectWriterClient('postgres://postgres:postgres@127.0.0.1:1/postgres', {
@@ -784,12 +785,16 @@ test('bounded cold-start connection retries: transient success/exhaustion, nonre
       wait: async (ms) => {
         waits.push(ms);
       },
+      onRetry: (attempt, attempts) => {
+        transientRetries.push([attempt, attempts]);
+      },
     });
     assert.deepEqual(waits, [1000, 3000]);
     assert.equal(result.attempts, 3);
     return result;
   };
   const success = await transient();
+  assert.deepEqual(transientRetries, [[2, 3], [3, 3]]);
   assert.equal(created.length, 3);
   assert.deepEqual(created.map((entry) => entry.connect), [1, 1, 1]);
   assert.deepEqual(created.map((entry) => entry.end), [1, 1, 0]);
@@ -825,6 +830,7 @@ test('bounded cold-start connection retries: transient success/exhaustion, nonre
     created.length = 0;
     next = 0;
     const singleWaits: number[] = [];
+    const singleRetries: Array<[number, number]> = [];
     assert.equal(isTransientConnectFailure(Object.assign(new Error('no'), { code })), false);
     await assert.rejects(() =>
       connectWriterClient('postgres://postgres:postgres@127.0.0.1:1/postgres', {
@@ -834,9 +840,13 @@ test('bounded cold-start connection retries: transient success/exhaustion, nonre
         wait: async (ms) => {
           singleWaits.push(ms);
         },
+        onRetry: (attempt, attempts) => {
+          singleRetries.push([attempt, attempts]);
+        },
       }),
     );
     assert.equal(singleWaits.length, 0);
+    assert.equal(singleRetries.length, 0);
     assert.equal(created.length, 1);
     assert.equal(created[0]?.end, 1);
   }

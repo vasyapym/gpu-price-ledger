@@ -3,7 +3,11 @@ import { access } from 'node:fs/promises';
 import { sql } from 'kysely';
 import { closeDb, createDb } from '../src/db.js';
 import { DailyError } from '../src/domain/errors.js';
-import { createSessionClock, type DailyContext } from '../src/domain/daily-clock.js';
+import {
+  createSessionClock,
+  type DailyContext,
+  type DailyWaitNotice,
+} from '../src/domain/daily-clock.js';
 import {
   addDaysIso,
   assertBoundedRange,
@@ -42,6 +46,7 @@ import {
   SessionError,
   runWithWriterSession,
   type WriterSession,
+  type WriterSessionEvent,
 } from '../src/domain/writer-session.js';
 import { createOperationalDatabase } from './lib/embedded-db.js';
 
@@ -213,16 +218,81 @@ async function operatorSourceSummary(
   return rows;
 }
 
+interface ForegroundReporter {
+  onSessionEvent(event: WriterSessionEvent): void;
+  onCollecting(sourceKey: string): void;
+  onWait(notice: DailyWaitNotice): void;
+}
+
+function formatWaitDuration(ms: number): string {
+  const totalSeconds = Math.max(1, Math.round(ms / 1000));
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes < 60) return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = minutes % 60;
+  return remainingMinutes > 0 ? `${hours}h ${remainingMinutes}m` : `${hours}h`;
+}
+
+function createForegroundReporter(config: ReviewedConfig): ForegroundReporter {
+  const write = (line: string): void => {
+    process.stderr.write(`${line}\n`);
+  };
+  const timeZone = config.market.tz;
+  const zoneLabel = timeZone === 'Europe/Moscow' ? 'MSK' : timeZone;
+  const formatClock = (date: Date): string =>
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).format(date);
+  return {
+    onSessionEvent(event) {
+      switch (event.kind) {
+        case 'connecting':
+          write('Connecting to PostgreSQL...');
+          break;
+        case 'connect_retry':
+          write(`PostgreSQL connection retry (attempt ${event.attempt} of ${event.attempts})...`);
+          break;
+        case 'checking_ledger':
+          write('Checking ledger and writer ownership...');
+          break;
+        case 'finishing':
+          write('Finishing...');
+          break;
+      }
+    },
+    onCollecting(sourceKey) {
+      write(`Collecting: ${sourceKey}...`);
+    },
+    onWait(notice) {
+      write(
+        `Waiting until ${formatClock(notice.resumeAt)} ${zoneLabel} — origin pacing (${formatWaitDuration(notice.durationMs)})`,
+      );
+    },
+  };
+}
+
 function withContext(
   session: WriterSession,
   config: ReviewedConfig,
   evidenceDir?: string,
+  reporter?: ForegroundReporter,
 ): DailyContext {
   return {
     profile: 'live',
     clock: createSessionClock(session),
     config,
     ...(evidenceDir ? { evidenceDir } : {}),
+    ...(reporter
+      ? {
+          onCollecting: (sourceKey: string) => reporter.onCollecting(sourceKey),
+          onWait: (notice: DailyWaitNotice) => reporter.onWait(notice),
+        }
+      : {}),
   };
 }
 
@@ -615,11 +685,19 @@ async function commandCollect(options: Record<string, string>) {
   const config = await loadReviewedConfig();
   const evidenceDir = requireEvidenceDir();
   const acquisition = createLiveAcquisition(config);
+  const reporter = createForegroundReporter(config);
   const opened = await runWithWriterSession(
     url,
-    { requireSchema: true, verifyClock: true, expectedProfile: 'live', coldStartRetry: true },
+    {
+      requireSchema: true,
+      verifyClock: true,
+      expectedProfile: 'live',
+      expectedProvisionDigest: config.provisionDigest,
+      coldStartRetry: true,
+      onEvent: (event) => reporter.onSessionEvent(event),
+    },
     async (session) => {
-      const ctx = withContext(session, config, evidenceDir);
+      const ctx = withContext(session, config, evidenceDir, reporter);
       return collectDailyCurrentDay(session, ctx, { acquisition });
     },
   );
@@ -647,11 +725,19 @@ async function commandRetry(options: Record<string, string>) {
   const config = await loadReviewedConfig();
   const evidenceDir = requireEvidenceDir();
   const acquisition = createLiveAcquisition(config);
+  const reporter = createForegroundReporter(config);
   const opened = await runWithWriterSession(
     url,
-    { requireSchema: true, verifyClock: true, expectedProfile: 'live', coldStartRetry: true },
+    {
+      requireSchema: true,
+      verifyClock: true,
+      expectedProfile: 'live',
+      expectedProvisionDigest: config.provisionDigest,
+      coldStartRetry: true,
+      onEvent: (event) => reporter.onSessionEvent(event),
+    },
     async (session) => {
-      const ctx = withContext(session, config, evidenceDir);
+      const ctx = withContext(session, config, evidenceDir, reporter);
       return retryFailedDailyRun(session, ctx, { acquisition }, { runId });
     },
   );

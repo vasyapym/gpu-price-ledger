@@ -771,7 +771,7 @@ async function runLiveLeg(ctx: RehearsalContext): Promise<Record<string, unknown
     sourceDb = createDb(source.url);
     await migrateToLatest(sourceDb, path.resolve('db/migrations'));
     const opened = await import('../src/domain/writer-session.js').then(({ runWithWriterSession }) =>
-      runWithWriterSession(source.url, { requireSchema: true, verifyClock: true }, async (session) => {
+      runWithWriterSession(source.url, { requireSchema: true, verifyClock: true, queryTimeoutMs: null }, async (session) => {
         const dailyCtx: DailyContext = {
           profile: 'live',
           clock: createSessionClock(session),
@@ -852,7 +852,7 @@ async function runLiveLeg(ctx: RehearsalContext): Promise<Record<string, unknown
     const openedRestored = await import('../src/domain/writer-session.js').then(({ runWithWriterSession }) =>
       runWithWriterSession(
         target.url,
-        { requireSchema: true, expectedProfile: 'live', verifyClock: true },
+        { requireSchema: true, expectedProfile: 'live', verifyClock: true, queryTimeoutMs: null },
         async (session) => {
           const dailyCtx: DailyContext = {
             profile: 'live',
@@ -907,7 +907,7 @@ async function runLiveLeg(ctx: RehearsalContext): Promise<Record<string, unknown
       await import('../src/domain/writer-session.js').then(({ runWithWriterSession }) =>
         runWithWriterSession(
           target.url,
-          { requireSchema: true, expectedProfile: 'live', verifyClock: true },
+          { requireSchema: true, expectedProfile: 'live', verifyClock: true, queryTimeoutMs: null },
           async (session) => {
             const dailyCtx: DailyContext = {
               profile: 'live',

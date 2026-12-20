@@ -4,8 +4,9 @@ Operator runbook for the Step 5 ledger: one owner-operated foreground writer on 
 
 ## Task index
 
-Prereqs/routes: [boundaries](#operating-model-and-hard-boundaries), [private environment](#private-environment), [command card](#operator-command-card), [read interface](#read-interface), [exit vocabulary](#exit-vocabulary).
+Prereqs/routes: [boundaries](#operating-model-and-hard-boundaries), [private environment](#private-environment), [daily hierarchy](#daily-operation-hierarchy), [command card](#operator-command-card), [read interface](#read-interface), [exit vocabulary](#exit-vocabulary).
 
+- Ordinary day vs other work: [daily hierarchy](#daily-operation-hierarchy)
 - Fresh setup (new empty ledger only): [Neon checklist](#neon-database-checklist), [Fresh setup](#fresh-setup)
 - Provisioned ledger: [Check existing ledger](#check-an-existing-ledger)
 - Collect/non-success: [Collection and non-success](#collection-and-non-success)
@@ -13,6 +14,13 @@ Prereqs/routes: [boundaries](#operating-model-and-hard-boundaries), [private env
 - Closed dates/claims: [Enrollment and study dates](#enrollment-and-study-dates), [Closed dates and claims](#closed-dates-and-claims)
 - Provider/scheduling: [Neon checklist](#neon-database-checklist), [Scheduling and logs](#scheduling-and-logs)
 - Backup/decisions: [Backup handoff](#backup-handoff-to-recovery), [Operator decisions](#operator-decisions)
+
+## Daily operation hierarchy
+
+1. **Ordinary commissioned day:** established [private environment](#private-environment) and permitted source conditions (due enabled scope in Moscow window, no active stop/denial; no manual database warm-up or store probe to test readiness). Run `D collect --live` once; read its result. See [Collection and non-success](#collection-and-non-success).
+2. **Setup, interrupted operation, reviewed change or diagnosis:** use the detailed checks in [Neon checklist](#neon-database-checklist), [Fresh setup](#fresh-setup), [Check an existing ledger](#check-an-existing-ledger), [After reviewed changes](#after-reviewed-changes) and [Closed dates and claims](#closed-dates-and-claims), with their purposes and stop conditions. The current interrupted, uncommissioned ledger belongs here: resumption checks before another invocation, not ordinary-day operation.
+3. **Unknown outcome** (session loss, timeout, missing commit acknowledgement, unmatched reservation): inspect/reconcile status and attempts before considering another invocation; preserve unknown-dispatch stops and budgets, no blind retry. `SESSION_LOST`/`COMMIT_UNKNOWN` means inspect; the last stderr phase is the observed phase, not a speculative cause.
+4. **Source failure:** explicit `D retry --live --run-id ID` only when same-day eligibility, policy, quotas, origin and window permit it; otherwise no retry and no fetch yesterday.
 
 ## Operating model and hard boundaries
 
@@ -40,7 +48,7 @@ Backup/recovery connection rules: one direct host/user/database, explicit port o
 
 ## Operator command card
 
-Notation: `D = npm run daily --`; `KEY = regard | citilink`; `A = --actor NAME --reason "TEXT"`; `DATE = YYYY-MM-DD` Moscow civil date; `ID` = immutable row ID; `HEX` = literal `reviewDigest` printed by `inspect`, never guessed. Bracketed values optional, not shell literals. Set private environment first. `plan`/`status` are DB reads (not internet-free when DB remote), never contact stores; commands reporting gaps/blockers exit `0`, never recover/write state. Live review/evidence/acquisition commands need explicit `GPU_LEDGER_EVIDENCE_DIR`; live `collect`/`retry` are one-shot foreground commands only. Output never prints connection strings, cookies, bodies, raw evidence paths or unrestricted exception objects.
+Notation: `D = npm run daily --`; `KEY = regard | citilink`; `A = --actor NAME --reason "TEXT"`; `DATE = YYYY-MM-DD` Moscow civil date; `ID` = immutable row ID; `HEX` = literal `reviewDigest` printed by `inspect`, never guessed. Bracketed values optional, not shell literals. Set private environment first. `plan`/`status` are DB reads (not internet-free when DB remote), never contact stores; commands reporting gaps/blockers exit `0`, never recover/write state. Live review/evidence/acquisition commands need explicit `GPU_LEDGER_EVIDENCE_DIR`; live `collect`/`retry` are one-shot foreground commands only: plain sanitized phase lines on stderr, structured JSON result on stdout, and ordinary writer queries have a finite client-side deadline (timeout poisons the session and disposes its transport; no reconnect or replay). Output never prints connection strings, cookies, bodies, raw evidence paths or unrestricted exception objects.
 
 | Task | Invocation | Success / action |
 |---|---|---|
@@ -119,7 +127,7 @@ exit "$rc"
 
 Use validated Node 24 + local `tsx`; verify `node --import tsx` with safe `plan`/`status` before enabling. No install/fetch/download on wake. Explicit `PATH` for absolute `npm run daily -- collect --live`. Private env shell assignments only; never trace. Separate admin backup credentials from routine wrapper. Host privacy controls (e.g. Documents/removable-media) can block background agent even if interactive shell works: verify harmless read-only invocation in launch context, path access, screen-lock/sleep, log creation before enrolling.
 
-`RunAtLoad` = load/login, not cold-boot daemon/unconditional wake callback. Missed Calendar triggers may coalesce at wake; powered-off/logged-out/agent-disabled/sleeping/missed runs not guaranteed. After wake run `D status --brief`, `D plan` today; if open invoke `D collect --live` for due work or `D retry --live --run-id ID` only for eligible failure. `BUSY` inspect later; unknown dispatch inspect stop before retry; denial no bypass. Never retry held/quarantined publication as ordinary acquisition.
+`RunAtLoad` = load/login, not cold-boot daemon/unconditional wake callback. Missed Calendar triggers may coalesce at wake; powered-off/logged-out/agent-disabled/sleeping/missed runs not guaranteed. On wake run one `D collect --live`; it does due work or returns not-due/no-work without sleeping for a future slot. Use `D status --brief`, `D plan` or `D retry --live --run-id ID` (only eligible failure) for diagnosis/interruption, not as a mandatory daily sequence. `BUSY` inspect later; unknown outcome inspect/reconcile before another invocation; denial no bypass. Never retry held/quarantined publication as ordinary acquisition.
 
 `plutil -lint` prepared plist; only when explicitly ready `launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/local.gpu-price-ledger.collect.plist"`, inspect `launchctl print gui/$(id -u)/local.gpu-price-ledger.collect`, pause `launchctl bootout gui/$(id -u) "$HOME/Library/LaunchAgents/local.gpu-price-ledger.collect.plist"`. `RunAtLoad` can start immediate real collection; don't bootstrap during engineering acceptance.
 
@@ -162,25 +170,26 @@ Prerequisite: setup complete (fresh or resumed) or existing enrollment to verify
 
 ### Check an existing ledger
 
-Prerequisite: private environment for that explicit live ledger; an existing ledger, not fresh setup — never repeat migrate/provision; initialize evidence only for a never-bound fresh ledger; never replace a missing previously bound store. Run `D validate`, `D storage`, `D status --brief`, and `D plan --from TODAY --to TOMORROW` (Moscow dates). `validate` checks live profile/provision digest/config pins, enrollment boundary digests, live attempt manifests, configured evidence-root access; `storage` metadata only; default brief covers closed dates, so inspect explicit range including today. Verify existing enrollment IDs/dates/14 cells privately if enrolled; otherwise enroll prospectively ([Enrollment and study dates](#enrollment-and-study-dates)). Expected: matching pins, gaps/blockers exit `0`, no writes/recovery. Stop on `WRONG_PROFILE`, `CONFIG_DRIFT`, `EVIDENCE_DIR_UNAVAILABLE`, refusal `4`; restore bound evidence root/permissions/space; never backdate/re-enroll/rewrite deficient start.
+Prerequisite: private environment for that explicit live ledger; an existing ledger, not fresh setup — never repeat migrate/provision; initialize evidence only for a never-bound fresh ledger; never replace a missing previously bound store. These are the detailed checks for setup, interrupted operation, reviewed changes or diagnosis, not an ordinary-day sequence. Run `D validate`, `D storage`, `D status --brief`, and `D plan --from TODAY --to TOMORROW` (Moscow dates). `validate` checks live profile/provision digest/config pins, enrollment boundary digests, historical live attempt manifests and configured evidence-root access; `storage` is metadata only; default brief covers closed dates, so inspect explicit range including today. The daily hot path deliberately does not repeat historical manifest/report audits: it enforces live profile, provision digest/config pin, schema, clock, evidence binding/headroom, enrollment and source/origin gates before acquisition. Verify existing enrollment IDs/dates/14 cells privately if enrolled; otherwise enroll prospectively ([Enrollment and study dates](#enrollment-and-study-dates)). The current interrupted, uncommissioned ledger is this case. Expected: matching pins, gaps/blockers exit `0`, no writes/recovery. Stop on `WRONG_PROFILE`, `CONFIG_DRIFT`, `EVIDENCE_DIR_UNAVAILABLE`, refusal `4`; restore bound evidence root/permissions/space; never backdate/re-enroll/rewrite deficient start.
 
 ### Collection and non-success
 
-Prerequisite: [boundaries](#operating-model-and-hard-boundaries), [private environment](#private-environment), `validate`/`storage` passing, due enabled scope in Moscow window, no origin stop.
+Prerequisite for an ordinary commissioned day: [boundaries](#operating-model-and-hard-boundaries), [private environment](#private-environment), permitted source conditions (due enabled scope in Moscow window, no active origin stop/denial). Do not pre-warm the database or make a manual store probe to test readiness; the command's own single direct connection is the cold-start/wake path with existing bounded transient retries and startup checks. `validate`/`storage`/`status`/`plan` are setup/diagnosis reports, not a daily prerequisite sequence. The current interrupted, uncommissioned ledger belongs to [Check an existing ledger](#check-an-existing-ledger).
 
-1. Run `D validate`, `D storage`, `D status --brief`, inspect `plan` today. Default brief covers closed dates; inspect explicit range covering open date and structured `collect` result. After 09:00 Moscow and before next midnight run `D collect --live` once. Save scope results, run/attempt IDs, acquisition/dispatch counts, holds/quarantines/stops, DB/evidence problems. Expected exit `0` done/already/no-work or `2` attention including partial; read/invocation is neither publication nor study cell.
+1. **Ordinary day:** run `D collect --live` once after 09:00 Moscow and before next midnight. It does due work or returns existing not-due/no-work outcomes; it does not sleep for a future slot or hour. Plain sanitized phase lines go to stderr (`Connecting to PostgreSQL...` → `Checking ledger and writer ownership...` → `Collecting: regard...` when a source attempt opens → `Waiting until HH:MM MSK — origin pacing (duration)` only when genuinely pacing an in-progress authorized acquisition → `Finishing...`); the structured result is stdout JSON only. A connection retry appears only if one occurs. Save scope results, run/attempt IDs, acquisition/dispatch counts, holds/quarantines/stops, DB/evidence problems. Expected exit `0` done/already/no-work or `2` attention including partial; read/invocation is neither publication nor study cell. On `SESSION_LOST`/`COMMIT_UNKNOWN` (exit `1`) inspect durable state before another invocation; the last stderr phase is the observed phase, not a cause.
 2. Non-success outcomes:
 
 | Observation | Required action |
 |---|---|
 | Genuine 403/429/challenge/denial or objection | preserve origin safety stop, disable affected source when appropriate, no bypass/proxy/hammering/automatic clear; review authorization + observed block before explicit release |
-| DB cold/unreachable before invocation | no shop request or made-up run; log safe infrastructure failure; check DB/clock/host; normal same-day invocation only while open |
+| DB cold/unreachable before invocation | no shop request or made-up run; existing bounded connection attempts/timeouts log safe infrastructure failure; check DB/clock/host; normal same-day invocation only while open; no preliminary wake visit |
 | Evidence store missing/unbound/unwritable/too little headroom | refuse before capture; restore bound root/permissions/space, check identity/storage; never `evidence-init` replacement for bound store |
-| Source failure eligible for same-day retry | investigate failed run, quotas/origin/window; `D retry --live --run-id ID` only if permitted; no fetch yesterday |
-| Session loss or unmatched reservation | inspect status/attempts; reconcile under ordinary writer or checkpoint; preserve unknown-dispatch stop + dispatch budget, no blind repeat |
+| Source failure eligible for same-day retry | investigate failed run, quotas/origin/window; explicit `D retry --live --run-id ID` only if permitted; same deadline/phases/no reconnect; no fetch yesterday |
+| Session loss, timeout or unmatched reservation | inspect status/attempts and reconcile under ordinary writer or checkpoint before considering another invocation; preserve unknown-dispatch stop + dispatch budget, no blind repeat; timeout poisons the session and disposes its transport without replay |
 | One source succeeds, other blocked | retain successful independent publication, overall attention, missing cell for other; address only affected origin |
 
 3. **Regard region evidence unresolved:** clean two-source sign-off impossible while true. If real authorized sample needed, commission shadow observation under ordinary prospective daily enrollment + normal budget. Preserve first result; if in intended two-scope study it stays in original seven dates. No live preflight command/clandestine off-budget probe; one scope alone is not study.
+4. **Next separately authorized commissioning observation:** after resumption checks and confirmation of current eligibility and origin restrictions, observe one ordinary invocation without external warming. If it works, pursue the first retained candidate and review; if it fails, use its last phase and durable state to decide the next change. Do not add more infrastructure in anticipation of that evidence.
 
 ### First-candidate review
 

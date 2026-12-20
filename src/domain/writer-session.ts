@@ -1,5 +1,5 @@
 import { performance } from 'node:perf_hooks';
-import { Kysely, PostgresDialect, sql, type Transaction } from 'kysely';
+import { Kysely, PostgresDialect, sql, type Transaction, isAbortedTransactionError } from 'kysely';
 import pg from 'pg';
 import type { Database, Db } from '../db.js';
 import { getLedgerIdentity, type LedgerProfile } from './profile-guard.js';
@@ -9,6 +9,8 @@ export const WRITER_LOCK_SQL_FRAGMENT = 'pg_try_advisory_lock(1196444748::int, 5
 export const CLOCK_SKEW_TOLERANCE_MS = 5000;
 export const MAX_CLOCK_RTT_MS = 2000;
 export const WRITER_STARTUP_STATEMENT_TIMEOUT_MS = 10_000;
+export const WRITER_QUERY_TIMEOUT_MS = 15_000;
+export const WRITER_DISPOSE_TIMEOUT_MS = 1_000;
 export const COLD_START_CONNECT_ATTEMPTS = 3;
 export const COLD_START_RETRY_DELAYS_MS = [1_000, 3_000] as const;
 
@@ -51,14 +53,27 @@ export interface WriterSession {
   now(): Promise<Date>;
 }
 
+export type WriterSessionEvent =
+  | { kind: 'connecting' }
+  | { kind: 'connect_retry'; attempt: number; attempts: number }
+  | { kind: 'checking_ledger' }
+  | { kind: 'finishing' };
+
 export interface WriterSessionOptions {
   requireSchema?: boolean;
   expectedProfile?: LedgerProfile;
+  expectedProvisionDigest?: string;
   verifyClock?: boolean;
   applicationName?: string;
   connectTimeoutMs?: number;
   /** Bounded pre-session cold-start connection retry for live collect/retry only. */
   coldStartRetry?: boolean;
+  /** Client-side deadline for ordinary writer SQL; null opts out for long maintenance. */
+  queryTimeoutMs?: number | null;
+  /** Optional phase boundary notices; presentation belongs to the CLI. */
+  onEvent?: (event: WriterSessionEvent) => void;
+  /** Optional client factory seam for tests. */
+  createClient?: (config: pg.ClientConfig) => ConnectablePgClient;
 }
 
 export interface ConnectablePgClient {
@@ -73,6 +88,57 @@ export interface ConnectWriterClientOptions {
   connectTimeoutMs?: number;
   createClient?: (config: pg.ClientConfig) => ConnectablePgClient;
   wait?: (ms: number) => Promise<void>;
+  onRetry?: (attempt: number, attempts: number) => void;
+}
+
+function forceDestroyClientSocket(client: unknown): void {
+  const stream = (
+    client as { connection?: { stream?: { destroy?: () => void; destroyed?: boolean } } } | null | undefined
+  )?.connection?.stream;
+  if (stream && typeof stream.destroy === 'function' && stream.destroyed !== true) {
+    try {
+      stream.destroy();
+    } catch {
+      // The local socket may already be closed.
+    }
+  }
+}
+
+/**
+ * Close a client once with a finite bound. If graceful end does not settle, destroy the
+ * driver's local socket so a failed transport cannot keep the process alive. No server-side
+ * termination or remote lock-release guarantee is implied.
+ */
+export async function closeClientBounded(
+  client: Pick<ConnectablePgClient, 'end'>,
+  timeoutMs: number = WRITER_DISPOSE_TIMEOUT_MS,
+): Promise<void> {
+  let settled = false;
+  let timer: NodeJS.Timeout | undefined;
+  const ended = Promise.resolve()
+    .then(() => client.end())
+    .then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      },
+    );
+  const bound = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      if (!settled) forceDestroyClientSocket(client);
+      resolve();
+    }, Math.max(1, Math.trunc(timeoutMs)));
+  });
+  try {
+    await Promise.race([ended, bound]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  }
 }
 
 export function effectiveStartupStatementTimeoutMs(existingTimeoutMs: number): number {
@@ -146,16 +212,13 @@ export async function connectWriterClient<T extends ConnectablePgClient = pg.Cli
     } catch (error) {
       lastError = error;
       if (client) {
-        try {
-          await client.end();
-        } catch {
-          // broken connect attempts are discarded
-        }
+        await closeClientBounded(client, WRITER_DISPOSE_TIMEOUT_MS);
       }
       if (!isTransientConnectFailure(error) || attempt >= attempts) {
         attachConnectAttempt(error, attempt);
         throw error;
       }
+      options.onRetry?.(attempt + 1, attempts);
       const delay = delays[Math.min(attempt - 1, delays.length - 1)] ?? 0;
       await wait(delay);
     }
@@ -196,31 +259,100 @@ export async function runWithWriterSession<T>(
     throw new Error('WRITER_SESSION_REQUIRED: direct PostgreSQL session required; transaction pooler endpoints are refused.');
   }
 
+  options.onEvent?.({ kind: 'connecting' });
   const coldStart = options.coldStartRetry === true;
   const connected = await connectWriterClient<pg.Client>(connectionString, {
     attempts: coldStart ? COLD_START_CONNECT_ATTEMPTS : 1,
     delaysMs: coldStart ? COLD_START_RETRY_DELAYS_MS : [],
     connectTimeoutMs: options.connectTimeoutMs ?? 10000,
+    ...(options.createClient ? { createClient: options.createClient } : {}),
+    onRetry: (attempt, attempts) =>
+      options.onEvent?.({ kind: 'connect_retry', attempt, attempts }),
   });
   const client = connected.client;
   const abortController = new AbortController();
+  const queryTimeoutMs =
+    options.queryTimeoutMs === null
+      ? null
+      : Math.max(1, Math.trunc(options.queryTimeoutMs ?? WRITER_QUERY_TIMEOUT_MS));
   let lost = false;
-  let lostError: unknown = undefined;
+  let disposal: Promise<void> | null = null;
+  let commitRejection: unknown = undefined;
 
-  const latchLost = (error: unknown): void => {
+  const disposeTransport = (): Promise<void> => {
+    disposal ??= closeClientBounded(client, WRITER_DISPOSE_TIMEOUT_MS);
+    return disposal;
+  };
+
+  const latchLost = (): void => {
     if (lost) return;
     lost = true;
-    lostError = error;
     if (!abortController.signal.aborted) {
       abortController.abort(new Error('SESSION_LOST'));
     }
+    void disposeTransport();
   };
-  client.on('error', (error) => latchLost(error));
-  client.on('end', () => latchLost(new Error('PostgreSQL session ended')));
+  client.on('error', () => latchLost());
+  client.on('end', () => latchLost());
+
+  const isCommitStatement = (text: string): boolean => text.trim().toLowerCase() === 'commit';
+
+  const queryWithDeadline = <R extends pg.QueryResultRow>(
+    text: string,
+    params?: unknown[],
+  ): Promise<pg.QueryResult<R>> =>
+    new Promise<pg.QueryResult<R>>((resolve, reject) => {
+      let settled = false;
+      let timer: NodeJS.Timeout | undefined;
+      const settle = (finish: () => void): void => {
+        if (settled) return;
+        settled = true;
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        finish();
+      };
+      let pending: Promise<pg.QueryResult<R>>;
+      try {
+        pending = Promise.resolve(client.query<R>(text, params));
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      if (queryTimeoutMs !== null) {
+        timer = setTimeout(() => {
+          timer = undefined;
+          const timeoutError = new Error('PostgreSQL writer query exceeded client deadline');
+          latchLost();
+          settle(() => reject(timeoutError));
+          void disposeTransport();
+        }, queryTimeoutMs);
+      }
+      pending.then(
+        (result) => settle(() => resolve(result)),
+        (error) => settle(() => reject(error)),
+      );
+    });
+
+  const runQuery = async <R extends pg.QueryResultRow>(
+    text: string,
+    params?: unknown[],
+  ): Promise<pg.QueryResult<R>> => {
+    if (lost) throw new SessionError('owner_lost', 'PostgreSQL session was lost');
+    try {
+      return await queryWithDeadline<R>(text, params);
+    } catch (error) {
+      if (isCommitStatement(text) && hasSqlState(error) && !isLostSqlState(error)) {
+        commitRejection = error;
+      }
+      throw error;
+    }
+  };
 
   const queryFacade = {
     query: (text: string, parameters?: ReadonlyArray<unknown>) =>
-      client.query(text, parameters as unknown[] | undefined),
+      runQuery(text, parameters as unknown[] | undefined),
     release: (_destroy?: boolean) => {},
   };
   // Exactly-one-client structural pool adapter: connect always returns the same client facade,
@@ -236,15 +368,16 @@ export async function runWithWriterSession<T>(
 
   let acquired = false;
   let healthy = true;
+  let normalFinish = false;
   let backendPid = 0;
 
   const rawQuery = async <R extends pg.QueryResultRow>(text: string, params?: unknown[]): Promise<pg.QueryResult<R>> => {
     if (lost) throw new SessionError('owner_lost', 'PostgreSQL session was lost');
     try {
-      return await client.query<R>(text, params);
+      return await runQuery<R>(text, params);
     } catch (error) {
       if (lost || isLostSqlState(error)) {
-        latchLost(error);
+        latchLost();
         throw new SessionError('owner_lost', 'PostgreSQL session was lost during query', error);
       }
       throw error;
@@ -306,6 +439,7 @@ export async function runWithWriterSession<T>(
     }
   };
 
+  options.onEvent?.({ kind: 'checking_ledger' });
   try {
     const baselineTimeoutRow = await rawQuery<{ timeout_ms: string }>(
       `select setting as timeout_ms from pg_settings where name = 'statement_timeout'`,
@@ -329,6 +463,7 @@ export async function runWithWriterSession<T>(
     backendPid = Number(lockResult.rows[0]?.pid ?? 0);
     acquired = lockResult.rows[0]?.acquired === true;
     if (!acquired) {
+      normalFinish = true;
       return { busy: true, pid: backendPid };
     }
     await assertOwnedRow();
@@ -344,6 +479,12 @@ export async function runWithWriterSession<T>(
         throw new Error(
           `Ledger profile is '${identity.profile}', expected '${options.expectedProfile}'.`,
         );
+      }
+      if (
+        options.expectedProvisionDigest !== undefined &&
+        identity.provisionDigest !== options.expectedProvisionDigest
+      ) {
+        throw new Error('CONFIG_DRIFT: ledger provision digest differs from reviewed config');
       }
       ledgerId = identity.ledgerId;
     }
@@ -370,6 +511,7 @@ export async function runWithWriterSession<T>(
         if (lost) throw new SessionError('owner_lost', 'PostgreSQL session was lost');
         await assertOwnedRow();
         bodyCompleted = false;
+        commitRejection = undefined;
         try {
           let builder = db.transaction();
           if (txOptions?.isolationLevel) builder = builder.setIsolationLevel(txOptions.isolationLevel);
@@ -380,15 +522,16 @@ export async function runWithWriterSession<T>(
             bodyCompleted = true;
             return result;
           });
-          if (lost) throw new SessionError('owner_lost', 'PostgreSQL session was lost around commit', lostError);
           return value;
         } catch (error) {
+          if (bodyCompleted) {
+            if (commitRejection !== undefined) throw commitRejection;
+            if (isAbortedTransactionError(error)) throw error;
+            throw new SessionError('commit_unknown', 'Transaction commit acknowledgement was lost', error);
+          }
           if (error instanceof SessionError) throw error;
           if (lost || isLostSqlState(error)) {
             throw new SessionError('owner_lost', 'PostgreSQL session was lost during transaction', error);
-          }
-          if (bodyCompleted && !hasSqlState(error)) {
-            throw new SessionError('commit_unknown', 'Transaction commit acknowledgement was lost', error);
           }
           throw error;
         }
@@ -404,6 +547,7 @@ export async function runWithWriterSession<T>(
     };
 
     const value = await body(session);
+    normalFinish = true;
     return { busy: false, ledgerId, value };
   } catch (error) {
     if (lost && !(error instanceof SessionError)) {
@@ -411,6 +555,7 @@ export async function runWithWriterSession<T>(
     }
     throw error;
   } finally {
+    if (normalFinish) options.onEvent?.({ kind: 'finishing' });
     healthy = !lost;
     if (acquired && healthy) {
       try {
@@ -427,11 +572,7 @@ export async function runWithWriterSession<T>(
     } catch {
       // Pool adapter end is a no-op; ignore destruction noise on a poisoned session.
     }
-    try {
-      await client.end();
-    } catch {
-      // Broken sockets may reject end(); the process will not reuse this client.
-    }
+    await disposeTransport();
   }
 }
 

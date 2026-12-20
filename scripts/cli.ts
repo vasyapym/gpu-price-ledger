@@ -25,7 +25,7 @@ async function runOperationalMigrate(url: string, migrationsDir: string): Promis
   }
   const opened = await runWithWriterSession(
     url,
-    { requireSchema: false, verifyClock: false },
+    { requireSchema: false, verifyClock: false, queryTimeoutMs: null },
     async (session) => {
       const db = session.db;
       const migrationsTable = await sql<{ present: boolean }>`
