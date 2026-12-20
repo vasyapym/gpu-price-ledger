@@ -723,6 +723,15 @@ async function commandRetry(options: Record<string, string>) {
   const evidenceDir = requireEvidenceDir();
   const acquisition = createLiveAcquisition(config);
   const reporter = createForegroundReporter(config);
+  let cooldownOverride: { actor: string; reason: string } | undefined;
+  if (options['override-cooldown'] === 'true') {
+    cooldownOverride = {
+      actor: requireNonBlank(options.actor, '--actor'),
+      reason: requireNonBlank(options.reason, '--reason'),
+    };
+  } else if (options.actor !== undefined || options.reason !== undefined) {
+    fail('INVALID_USAGE', '--actor and --reason require --override-cooldown');
+  }
   const opened = await runWithWriterSession(
     url,
     {
@@ -735,7 +744,12 @@ async function commandRetry(options: Record<string, string>) {
     },
     async (session) => {
       const ctx = withContext(session, config, evidenceDir, reporter);
-      return retryFailedDailyRun(session, ctx, { acquisition }, { runId });
+      return retryFailedDailyRun(
+        session,
+        ctx,
+        { acquisition },
+        { runId, ...(cooldownOverride ? { cooldownOverride } : {}) },
+      );
     },
   );
   if (opened.busy) return { exitCode: 3, body: { status: 'busy', pid: opened.pid } };
@@ -949,7 +963,12 @@ async function main(): Promise<{ exitCode: number; body: Record<string, unknown>
       return commandCollect(options);
     }
     case 'retry': {
-      const options = parseOptions(rest, ['live', 'run-id'], ['live', 'run-id'], ['live']);
+      const options = parseOptions(
+        rest,
+        ['live', 'run-id', 'actor', 'reason', 'override-cooldown'],
+        ['live', 'run-id'],
+        ['live', 'override-cooldown'],
+      );
       return commandRetry(options);
     }
     case 'inspect-capture': {

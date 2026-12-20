@@ -2276,7 +2276,10 @@ export async function retryFailedDailyRun(
   session: WriterSession,
   ctx: DailyContext,
   runtime: CollectionRuntime,
-  input: { runId: string },
+  input: {
+    runId: string;
+    cooldownOverride?: { actor: string; reason: string };
+  },
 ): Promise<AttemptResult> {
   const priorRunId = input.runId;
   if (!/^[1-9]\d{0,18}$/.test(priorRunId)) {
@@ -2346,6 +2349,7 @@ export async function retryFailedDailyRun(
   if (blockingAttempt) return skippedResult({ ...prior, localDate: prior.localDate ?? '' }, 'RETRY_INELIGIBLE');
 
   let clearedInterruption = false;
+  const cooldownOverride = input.cooldownOverride;
   if (!prior.retryable) {
     if (prior.reasonCode === 'INTERRUPTED') {
       const clear = await sql<{ ok: boolean }>`
@@ -2358,7 +2362,7 @@ export async function retryFailedDailyRun(
       `.execute(session.db);
       clearedInterruption = clear.rows[0]?.ok === true;
     }
-    if (!clearedInterruption) {
+    if (!clearedInterruption && !(cooldownOverride && prior.reasonCode === 'HTTP_429')) {
       return skippedResult({ ...prior, localDate: prior.localDate ?? '' }, 'RETRY_INELIGIBLE');
     }
   }
@@ -2392,6 +2396,50 @@ export async function retryFailedDailyRun(
   const policy = boundary.policy.safety;
   const expected = boundary.expectedRequests;
   const origins = [...new Set(expected.map((request) => request.origin))];
+  if (cooldownOverride) {
+    if (prior.reasonCode !== 'HTTP_429' || prior.retryable) {
+      return skippedResult({ ...prior, localDate: priorLocalDate }, 'RETRY_INELIGIBLE');
+    }
+    const actor = cooldownOverride.actor.trim();
+    const reason = cooldownOverride.reason.trim();
+    if (!actor || !reason) throw new DailyError('INVALID_USAGE', 'cooldown override needs actor and reason');
+    const overrideOrigin = new URL(ctx.config.sources[sourceKey].homepage).origin;
+    if (!origins.includes(overrideOrigin)) throw new DailyError('CONFIG_DRIFT', 'override origin is not reviewed');
+    await session.transaction(async (trx) => {
+      const safety = await sql<{ next_allowed_text: string | null }>`
+        select case when next_allowed_at = '-infinity'::timestamptz then null
+               else to_char(next_allowed_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') end as next_allowed_text
+        from origin_safety where origin = ${overrideOrigin} for update
+      `.execute(trx);
+      await sql`
+        update origin_safety
+        set next_allowed_at = '-infinity'::timestamptz, updated_at = ${now}
+        where origin = ${overrideOrigin}
+      `.execute(trx);
+      await trx
+        .insertInto('ledger_decision')
+        .values({
+          action: 'policy_change',
+          actor,
+          reason,
+          decided_at: now,
+          source_id: prior.sourceId,
+          enrollment_id: priorEnrollmentId,
+          prior_interpretation_id: null,
+          new_interpretation_id: null,
+          prior_publication_id: null,
+          new_publication_id: null,
+          expected_publication_id: null,
+          detail: {
+            kind: 'owner_authorized_cooldown_override',
+            origin: overrideOrigin,
+            runId: priorRunId,
+            priorNextAllowedAt: safety.rows[0]?.next_allowed_text ?? null,
+          },
+        })
+        .executeTakeFirstOrThrow();
+    });
+  }
   for (const requestOrigin of origins) {
     const groupCount = expected.filter((request) => request.origin === requestOrigin).length;
     const pre = await preflightOrigin(session, ctx, {

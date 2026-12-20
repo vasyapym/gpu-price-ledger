@@ -64,7 +64,7 @@ Notation: `D = npm run daily --`; `KEY = regard | citilink`; `A = --actor NAME -
 | Correct by replay | `D replay --interpretation-id ID A [--expected-publication-id ID]` | offline retained evidence, original times; 2 if review held |
 | Stop / resume | `D disable --source KEY A` ; `D enable --source KEY --expected-disable-id ID A` | emergency disable independent of writer; resume only after review |
 | Release origin | `D origin-clear --source KEY [--expected-blocked-at UTC_INSTANT] A` | alias `clear-origin`; observed timestamp, never bypass denial |
-| Eligible retry | `D retry --live --run-id ID` | same-day eligible failed run only; policy decides |
+| Eligible retry | `D retry --live --run-id ID` | same-day eligible failed run only; policy decides; explicit owner exception `--override-cooldown --actor A --reason T` overrides an HTTP_429 cooldown and records a `policy_change` decision |
 | Checkpoint | `npm run backup` | 0 policy-compliant complete or explicitly policy-limited; 2 evidence incident/reconciliation attention; 3 busy; 4 refused; 1 failed |
 | Local proof | `npm run restore:rehearse` | 0 actual complete rehearsal; 4 prerequisites unavailable/usage; 1 actual failure |
 
