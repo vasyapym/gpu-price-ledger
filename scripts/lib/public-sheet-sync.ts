@@ -67,6 +67,7 @@ async function renderArtifact(
         otherDatabaseUrl,
         primaryDatabaseUrl: env.GPU_LEDGER_PRIMARY_DATABASE_URL,
         ruSupplementDatabaseUrl: env.GPU_LEDGER_RU_SUPPLEMENT_DATABASE_URL,
+        includeManualOffers: mode.includeManualOffers === true,
         render: mode.render,
       });
     }

@@ -5,14 +5,13 @@ Two curated exact-board GPU editions share one static sheet: United States (`us-
 **Step 5 OPEN — live operation.** Manual foreground collection, review and delivery; no scheduler, reliability certification or restore proof. Step 6 not accepted.
 Open round: none.
 ## Last round
-**R5 · KNS implemented offline.** One new Moscow retailer on the existing ASUS Dual OC RTX 5060 Ti 16 GB; no US addition. Separate `ru-moscow-r5` acquisition and common market cut ([ADR 0014](decisions/0014-supplemental-acquisition-deployment-and-common-market-cut.md)). Membership and literal pins frozen before any binding; commit and push before commissioning. No live access: no new binding, enrollment, approval, publication, activation or sheet change.
-R4 exception ([ADR 0013](decisions/0013-us-online-market-and-sparse-coverage.md)): US binding preceded the literal freeze and PCNation opportunity; ratified post-binding without digest change (`ba56e1b`). Not a precedent.
+**R6 · live KNS setup, manual offers.** KNS provisioned on fresh Neon DB/evidence root and collected 2026-12-22 01:00 MSK; quarantined `HARD_GATE` (live DOM differs from parser; page shows `SoldOut`/«Ожидается», 138 432 ₽ VAT included). Enrollment accepts `--opens-at HH:MM`; manual offers (`data/manual-offers.json`, `npm run manual:offer`) merge into the market cut (CompDay, three Moscow boards, Dec 21 captures). R5: KNS implemented offline ([ADR 0014](decisions/0014-supplemental-acquisition-deployment-and-common-market-cut.md)). R4 exception ([ADR 0013](decisions/0013-us-online-market-and-sparse-coverage.md)) is not a precedent.
 ## Last observed
-- **Public:** [sheet](https://vasyapym.github.io/gpu-price-ledger/) measured 2026-12-21 09:47 MSK: six amount links, four contributing sellers, five priced exact boards, one same-lane comparison. Original contributors only.
+- **Public:** [sheet](https://vasyapym.github.io/gpu-price-ledger/) synced 2026-12-22 01:00 MSK: nine amount links, five contributing sellers, five priced exact boards, four same-lane comparisons.
 - **US:** last live observation Dec 20; ledger `547a0244-9aea-41e5-94f7-fa23bbbeb5ee`, enrollment `[2026-12-20, 2026-12-27)` Eastern. Publications 1–3: Beach Audio and HSSL on the same MSI, Staples on PNY. ASUS eShop `CONNECT` failed before HTTP; still unpriced.
-- **Moscow:** last live observation Dec 20; publication 1, Regard on three boards. Original RF enrollment unchanged; Citilink unpriced after 429. KNS not commissioned or publicly active.
+- **Moscow:** Regard publication 1 (Dec 20) plus CompDay manual quotes (Dec 21 captures); Citilink unpriced after 429; KNS quarantined, not public.
 ## Owed
-- **KNS:** next authorized operator checks origin limits/stops and dedicated capacity, then binds fresh storage and enrolls prospectively. Inspect the first real candidate and decide by digest; inspect any publication before separate reviewed activation and full sync. [Operations](operations.md)
+- **KNS:** fix parser for current live DOM and out-of-stock branch; do not approve the quarantined capture. [Operations](operations.md)
 - **Originals:** next eligible enrolled local slots only; check Moscow-date allowances first. Include ASUS in ordinary US collection; continue Regard. Citilink stop/cooldown and RF two-source sign-off remain open; Regard export stays stopped. No forced retry, backfill or automatic extension. [Register](sources/register.md)
 - **Delivery:** run writers and sync sequentially; verify the deployed sheet. Repair failed delivery from accepted publications without reacquisition. Scheduling undecided.
 - **Recovery:** no Neon backup or rehearsed restore; PG18 clients unavailable at last attempt (exit 4). Settle destination, independent copy, loss and retention. [Recovery](recovery.md)

@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "offers": [
+    {
+      "id": "ru-moscow:palit-rtx3060-infinity-2-oc-12gb:manual:compday",
+      "market": "ru-moscow",
+      "boardSlug": "palit-rtx3060-infinity-2-oc-12gb",
+      "configSlug": "rtx-3060-12gb-gddr6-desktop",
+      "storeKey": "manual:compday",
+      "storeName": "CompDay",
+      "sellerName": null,
+      "url": "https://www.compday.ru/komplektuyuszie/videokarty/616537.htm",
+      "priceMinor": "5150000",
+      "currency": "RUB",
+      "tax": "unknown",
+      "shippingMinor": null,
+      "verifiedAt": "2026-12-21T06:54:19.518Z",
+      "note": "regular price from saved CompDay product capture; cash-discount lane excluded; condition unproved in R5 research"
+    },
+    {
+      "id": "ru-moscow:asus-dual-rtx5060ti-o16g:manual:compday",
+      "market": "ru-moscow",
+      "boardSlug": "asus-dual-rtx5060ti-o16g",
+      "configSlug": "rtx-5060-ti-16gb-gddr7-desktop",
+      "storeKey": "manual:compday",
+      "storeName": "CompDay",
+      "sellerName": null,
+      "url": "https://www.compday.ru/komplektuyuszie/videokarty/571188.htm",
+      "priceMinor": "11800000",
+      "currency": "RUB",
+      "tax": "unknown",
+      "shippingMinor": null,
+      "verifiedAt": "2026-12-21T06:53:25.098Z",
+      "note": "regular price from saved CompDay product capture; cash-discount lane excluded; condition unproved in R5 research"
+    },
+    {
+      "id": "ru-moscow:gigabyte-rtx5070ti-gaming-oc-16gb:manual:compday",
+      "market": "ru-moscow",
+      "boardSlug": "gigabyte-rtx5070ti-gaming-oc-16gb",
+      "configSlug": "rtx-5070-ti-16gb-gddr7-desktop",
+      "storeKey": "manual:compday",
+      "storeName": "CompDay",
+      "sellerName": null,
+      "url": "https://www.compday.ru/komplektuyuszie/videokarty/559080.htm",
+      "priceMinor": "21450000",
+      "currency": "RUB",
+      "tax": "unknown",
+      "shippingMinor": null,
+      "verifiedAt": "2026-12-21T06:54:20.994Z",
+      "note": "regular price from saved CompDay product capture; cash-discount lane excluded; condition unproved in R5 research"
+    }
+  ]
+}

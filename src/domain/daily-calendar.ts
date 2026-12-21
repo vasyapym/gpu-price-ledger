@@ -98,11 +98,13 @@ export async function slotGeometry(
   parseIsoDateStrict(localDate, 'local date');
   const result = await sql<{
     timezone: string;
+    opens_local: string;
     slot_key: Date;
     opens_at: Date;
     closes_at: Date;
   }>`
     select timezone,
+      to_char(opens_local, 'HH24:MI:SS') as opens_local,
       to_char(${localDate}::date, 'YYYY-MM-DD') as ignored,
       (${localDate}::date::timestamp at time zone timezone) as slot_key,
       ((${localDate}::date + opens_local)::timestamp at time zone timezone) as opens_at,
@@ -127,7 +129,7 @@ export async function slotGeometry(
   const c = check.rows[0];
   if (!c) throw new DailyError('CALENDAR_INVALID', 'calendar validation failed');
   const expectedSlotLocal = `${localDate}T00:00:00.000`;
-  const expectedOpenLocal = `${localDate}T09:00:00.000`;
+  const expectedOpenLocal = `${localDate}T${row.opens_local}.000`;
   if (c.valid !== true || c.slot_back !== expectedSlotLocal || c.open_back !== expectedOpenLocal) {
     throw new DailyError('CALENDAR_INVALID', `invalid calendar conversion for ${localDate} in ${row.timezone}`);
   }
@@ -201,9 +203,10 @@ export async function listExpectedSlots(
       s.boundary_version, x.adapter_build, x.rules_version, x.catalog_version,
       coalesce(jsonb_array_length(x.boundary->'expectedRequests'), 0)::int as expected_requests,
       m.tz as market_timezone,
-      (x.opens_local = time '09:00') as opens_ok,
+      (x.opens_local >= time '00:00' and x.opens_local < time '24:00') as opens_ok,
       (x.slot_key = (x.d::timestamp at time zone x.timezone)
         and x.closes_at = ((x.d + 1)::timestamp at time zone x.timezone)
+        and x.opens_at >= x.slot_key
         and x.opens_at < x.closes_at
         and x.closes_at > x.slot_key) as geometry_ok
     from slots x

@@ -305,6 +305,7 @@ export async function enrollSources(
     start: string;
     endBefore?: string | null;
     sourceKey?: string | null;
+    opensLocal?: string | null;
     actor: string;
     reason: string;
   },
@@ -316,6 +317,11 @@ export async function enrollSources(
   if (endBefore !== null && endBefore <= start) {
     throw new DailyError('INVALID_USAGE', '--end-before must be strictly later than --start');
   }
+  const rawOpensLocal = input.opensLocal === undefined || input.opensLocal === null ? '09:00' : input.opensLocal.trim();
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(rawOpensLocal)) {
+    throw new DailyError('INVALID_USAGE', '--opens-at must be HH:MM in 00:00-23:59');
+  }
+  const opensLocal = `${rawOpensLocal}:00`;
   const keys: ReviewedSourceKey[] = input.sourceKey
     ? [input.sourceKey as ReviewedSourceKey]
     : (Object.keys(ctx.config.sources) as ReviewedSourceKey[]);
@@ -377,6 +383,7 @@ export async function enrollSources(
           'boundary_digest',
           'timezone',
           'policy_id',
+          sql<string>`to_char(opens_local, 'HH24:MI:SS')`.as('opens_local'),
           sql<string | null>`case when ends_before is null then null else to_char(ends_before, 'YYYY-MM-DD') end`.as('ends_before'),
         ])
         .where('scope_id', '=', scope.id)
@@ -387,7 +394,8 @@ export async function enrollSources(
           existingSameStart.ends_before === endBefore &&
           existingSameStart.boundary_digest === boundaryDigest &&
           existingSameStart.policy_id === policy.id &&
-          existingSameStart.timezone === ctx.config.market.tz
+          existingSameStart.timezone === ctx.config.market.tz &&
+          existingSameStart.opens_local === opensLocal
         ) {
           items.push({
             sourceKey: key,
@@ -429,6 +437,7 @@ export async function enrollSources(
           starts_on: start,
           ends_before: endBefore,
           timezone: ctx.config.market.tz,
+          opens_local: opensLocal,
           boundary_digest: boundaryDigest,
           boundary: boundary as unknown as never,
           adapter_build: boundary.adapterBuild,
@@ -459,6 +468,7 @@ export async function enrollSources(
             boundaryDigest,
             comparisonDigest: boundary.comparisonDigest,
             timezone: ctx.config.market.tz,
+            opensLocal,
           },
         })
         .returning('id')

@@ -52,7 +52,7 @@ export interface Database {
     starts_on: DateText;
     ends_before: NullableDateText;
     timezone: string;
-    opens_local: Generated<TimeText>;
+    opens_local: ColumnType<string, string | undefined, string>;
     boundary_digest: string;
     boundary: unknown;
     adapter_build: string;

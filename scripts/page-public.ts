@@ -27,6 +27,7 @@ try {
     otherDatabaseUrl: process.env.GPU_LEDGER_OTHER_DATABASE_URL,
     primaryDatabaseUrl: process.env.GPU_LEDGER_PRIMARY_DATABASE_URL,
     ruSupplementDatabaseUrl: process.env.GPU_LEDGER_RU_SUPPLEMENT_DATABASE_URL,
+    includeManualOffers: mode.includeManualOffers === true,
     render: mode.render,
   });
   const directory = new URL('../.local/public-page/', import.meta.url);

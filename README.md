@@ -28,9 +28,10 @@ Other local entry points:
 | `npm run page:manual` | Render the manual empty notice to `.local/public-page/manual.html` |
 | `npm run page:public` | Render the public sheet locally to `.local/public-page/index.html` from accepted publications |
 | `npm run page:sync` | Explicit no-store-traffic sync of the sibling portfolio sheet |
+| `npm run manual:offer -- <add\|list\|remove> ...` | Add, list or remove a manually verified public offer in `data/manual-offers.json` |
 | `npm run validate` | Typecheck, tests and documentation budgets |
 
-`GPU_LEDGER_MARKET` selects `ru-moscow` (default) or `us-online`; `GPU_LEDGER_DEPLOYMENT` defaults to its original deployment. `DATABASE_URL` and `GPU_LEDGER_EVIDENCE_DIR` target the selection. Public composition currently needs both originals (`GPU_LEDGER_OTHER_DATABASE_URL` for the other market). An inactive supplement defers delivery. Run writers and sync sequentially; a local sheet write is not deployment. [Operations](docs/operations.md)
+`GPU_LEDGER_MARKET` selects `ru-moscow` (default) or `us-online`; `GPU_LEDGER_DEPLOYMENT` defaults to its original deployment. `DATABASE_URL` and `GPU_LEDGER_EVIDENCE_DIR` target the selection. Public composition currently needs both originals (`GPU_LEDGER_OTHER_DATABASE_URL` for the other market). An inactive supplement defers delivery. Manual offers from `data/manual-offers.json` merge into the same market cut; run `page:sync` after editing them. Run writers and sync sequentially; a local sheet write is not deployment. [Operations](docs/operations.md)
 
 ## How it fits together
 

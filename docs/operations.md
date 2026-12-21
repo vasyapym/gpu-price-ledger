@@ -64,7 +64,7 @@ Notation: `D = npm run daily --`; `KEY = reviewed source key`; `A = --actor NAME
 | Initialize / validate | `D provision A` ; `D validate` | fresh live classification, then read pin/profile report; provisioning creates no enrollment/attempts |
 | Bind / capacity | `D evidence-init A` ; `D storage` | fresh private live store only; metadata-only storage report |
 | Preview | `D plan --from DATE --to DATE [--proposed-start DATE] [--source KEY]` | 0 reports planned slots/blockers; no source request |
-| Enroll / end | `D enroll --start DATE [--end-before DATE] [--source KEY] A` ; `D end-enrollment --id ID --end-before DATE A` | prospective effective schedule, no backdating |
+| Enroll / end | `D enroll --start DATE [--end-before DATE] [--source KEY] [--opens-at HH:MM] A` ; `D end-enrollment --id ID --end-before DATE A` | prospective effective schedule, no backdating; default opens 09:00 local |
 | Run today | `D collect --live` | 0 done/already/no-work; 2 any attention including partial |
 | Read | `D status [--from DATE --to DATE] [--source KEY]` ; `D status --brief [--from DATE --to DATE]` | 0 on successful read even with gaps; brief no `--source`, max 30 dates |
 | Inspect | `D inspect-capture --capture-id ID` ; `D inspect --interpretation-id ID` | read retained facts and literal digest; no approval |
@@ -74,6 +74,7 @@ Notation: `D = npm run daily --`; `KEY = reviewed source key`; `A = --actor NAME
 | Release origin | `D origin-clear --source KEY [--expected-blocked-at UTC_INSTANT] A` | alias `clear-origin`; observed timestamp, never bypass denial |
 | Eligible retry | `D retry --live --run-id ID` | same-day eligible failed run only; policy decides; explicit owner exception `--override-cooldown --actor A --reason T` overrides an HTTP_429 cooldown and records a `policy_change` decision |
 | Checkpoint | `npm run backup` | 0 policy-compliant complete or explicitly policy-limited; 2 evidence incident/reconciliation attention; 3 busy; 4 refused; 1 failed |
+| Manual offer | `npm run manual:offer -- add --market KEY --board SLUG --store NAME --price AMOUNT --tax TAX --url URL [A]` | writes `data/manual-offers.json`; run `page:sync` to publish |
 | Local proof | `npm run restore:rehearse` | 0 actual complete rehearsal; 4 prerequisites unavailable/usage; 1 actual failure |
 
 `plan --from/--to` and `status --brief --from/--to` use **exclusive end** (`to` = day after last requested date). `--brief` defaults to last seven closed Moscow dates + fixed trailing 30-date rolling sample, rejects `--source`, uses same read model as `/v1/operation/coverage`, adds no writer/network/evidence action, exits `0` on successful read even with gaps/holds. `plan --proposed-start` previews un-enrolled slots only, no writes. Enrollment defaults to none; review to no auto-approval.

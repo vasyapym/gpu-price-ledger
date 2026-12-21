@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { closeDb, createDb, type Db } from '../db.js';
 import {
   ACTIVE_MARKET_CONTRIBUTORS,
@@ -20,6 +21,7 @@ import {
   type MarketProjection,
   type MarketProjectionOutcome,
 } from './market-projection.js';
+import { loadManualOffers, manualOffersSnapshot } from './manual-offers.js';
 
 /** Public sheet order: United States first, Moscow second, independent of selector direction. */
 export const PUBLIC_SHEET_MARKET_ORDER: readonly ReviewedMarketKey[] = ['us-online', 'ru-moscow'];
@@ -324,6 +326,7 @@ export async function loadCombinedMarketProjections(input: {
   primaryDatabaseUrl?: string | null | undefined;
   ruSupplementDatabaseUrl?: string | null | undefined;
   activeContributors?: ActiveContributorMap;
+  includeManualOffers?: boolean;
   rootDir?: string;
 }): Promise<CombinedProjectionOutcome> {
   const selectedMarketKey = resolveReviewedMarketKey(input.marketKey);
@@ -389,7 +392,13 @@ export async function loadCombinedMarketProjections(input: {
       const snapshots = outcomes.filter(
         (outcome): outcome is ContributorSnapshot => outcome.status === 'snapshot',
       );
-      marketOutcomes.push(composeMarketProjection(snapshots, baseConfig));
+      const manualRecords = input.includeManualOffers
+        ? await loadManualOffers(input.rootDir ?? path.resolve('.'), baseConfig)
+        : [];
+      const manualSnapshot = manualOffersSnapshot(baseConfig, manualRecords, snapshots);
+      marketOutcomes.push(
+        composeMarketProjection(manualSnapshot ? [...snapshots, manualSnapshot] : snapshots, baseConfig),
+      );
     }
 
     const byMarket = new Map<ReviewedMarketKey, MarketProjectionOutcome>(

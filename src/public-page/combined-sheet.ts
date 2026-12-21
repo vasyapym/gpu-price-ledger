@@ -55,6 +55,7 @@ export interface RenderCombinedSheetInput {
   readonly primaryDatabaseUrl?: string | null | undefined;
   readonly ruSupplementDatabaseUrl?: string | null | undefined;
   readonly activeContributors?: ActiveContributorMap | undefined;
+  readonly includeManualOffers?: boolean | undefined;
   readonly render: CombinedPriceSheetRenderer | null;
   readonly generatedAt?: string;
   readonly rootDir?: string;
@@ -87,6 +88,9 @@ export async function renderCombinedSheet(input: RenderCombinedSheetInput): Prom
       : {}),
     ...(input.activeContributors !== undefined
       ? { activeContributors: input.activeContributors }
+      : {}),
+    ...(input.includeManualOffers !== undefined
+      ? { includeManualOffers: input.includeManualOffers }
       : {}),
     ...(input.rootDir !== undefined ? { rootDir: input.rootDir } : {}),
   });

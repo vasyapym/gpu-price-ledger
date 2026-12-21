@@ -621,6 +621,7 @@ async function commandEnroll(options: Record<string, string>) {
         start: options.start!,
         endBefore: options['end-before'] ?? null,
         sourceKey,
+        opensLocal: options['opens-at'] ?? null,
         actor,
         reason,
       }),
@@ -967,7 +968,7 @@ async function main(): Promise<{ exitCode: number; body: Record<string, unknown>
     case 'enroll': {
       const options = parseOptions(
         rest,
-        ['start', 'end-before', 'source', 'actor', 'reason'],
+        ['start', 'end-before', 'source', 'opens-at', 'actor', 'reason'],
         ['start', 'actor', 'reason'],
       );
       return commandEnroll(options);
