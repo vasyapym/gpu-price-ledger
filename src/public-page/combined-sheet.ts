@@ -2,7 +2,7 @@ import type { ReviewedMarketKey } from '../domain/reviewed-config.js';
 import {
   combinedProjectionFailureMessage,
   loadCombinedMarketProjections,
-  validateDatabaseUrls,
+  type ActiveContributorMap,
   type CombinedProjectionFailureCode,
 } from './combined-projection.js';
 import type { MarketProjection } from './market-projection.js';
@@ -49,8 +49,12 @@ export type CombinedPriceSheetRenderer = (
 
 export interface RenderCombinedSheetInput {
   readonly selectedMarketKey: string | null | undefined;
+  readonly selectedDeploymentKey?: string | null | undefined;
   readonly databaseUrl: string | null | undefined;
   readonly otherDatabaseUrl: string | null | undefined;
+  readonly primaryDatabaseUrl?: string | null | undefined;
+  readonly ruSupplementDatabaseUrl?: string | null | undefined;
+  readonly activeContributors?: ActiveContributorMap | undefined;
   readonly render: CombinedPriceSheetRenderer | null;
   readonly generatedAt?: string;
   readonly rootDir?: string;
@@ -68,14 +72,22 @@ export async function renderCombinedSheet(input: RenderCombinedSheetInput): Prom
       'The combined two-market public sheet renderer is not connected yet',
     );
   }
-  const urls = validateDatabaseUrls(input.databaseUrl, input.otherDatabaseUrl);
-  if (!urls.ok) {
-    throw new PublicSheetDeliveryError(urls.code, urls.message);
-  }
   const combined = await loadCombinedMarketProjections({
-    databaseUrl: urls.databaseUrl,
+    databaseUrl: input.databaseUrl,
     marketKey: input.selectedMarketKey,
-    otherDatabaseUrl: urls.otherDatabaseUrl,
+    ...(input.selectedDeploymentKey !== undefined
+      ? { deploymentKey: input.selectedDeploymentKey }
+      : {}),
+    otherDatabaseUrl: input.otherDatabaseUrl,
+    ...(input.primaryDatabaseUrl !== undefined
+      ? { primaryDatabaseUrl: input.primaryDatabaseUrl }
+      : {}),
+    ...(input.ruSupplementDatabaseUrl !== undefined
+      ? { ruSupplementDatabaseUrl: input.ruSupplementDatabaseUrl }
+      : {}),
+    ...(input.activeContributors !== undefined
+      ? { activeContributors: input.activeContributors }
+      : {}),
     ...(input.rootDir !== undefined ? { rootDir: input.rootDir } : {}),
   });
   if (combined.status === 'failed') {

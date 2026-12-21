@@ -25,6 +25,8 @@ import { getLedgerIdentity, createInitialDatabaseProfileGuard, type LedgerIdenti
 import {
   buildReviewedConfigFromRaw,
   DEFAULT_REVIEWED_MARKET_KEY,
+  resolveReviewedDeploymentSelector,
+  reviewedDescriptorForDeployment,
   reviewedDescriptorForMarket,
   type ReviewedConfig,
   type ReviewedSourceKey,
@@ -119,16 +121,29 @@ function emptyStatuses(): Record<BodyStatus, number> {
 
 export async function loadReviewedConfigSnapshot(
   rootDir = path.resolve('.'),
-  options: { marketKey?: string } = {},
+  options: { marketKey?: string; deploymentKey?: string } = {},
 ): Promise<ReviewedConfigSnapshot> {
   const marketKey = options.marketKey ?? DEFAULT_REVIEWED_MARKET_KEY;
-  const descriptor = reviewedDescriptorForMarket(marketKey);
+  const descriptor =
+    options.deploymentKey !== undefined
+      ? options.marketKey === undefined
+        ? reviewedDescriptorForDeployment(options.deploymentKey)
+        : resolveReviewedDeploymentSelector({
+            market: options.marketKey,
+            deployment: options.deploymentKey,
+          }).descriptor
+      : reviewedDescriptorForMarket(marketKey);
   const watchlistRaw = await readFile(path.join(rootDir, descriptor.watchlistPath));
   const catalogRaw = await readFile(path.join(rootDir, descriptor.catalogPath));
   const config = buildReviewedConfigFromRaw(
     JSON.parse(watchlistRaw.toString('utf8')) as unknown,
     JSON.parse(catalogRaw.toString('utf8')) as unknown,
-    { marketKey },
+    {
+      marketKey: descriptor.marketKey,
+      ...(options.deploymentKey !== undefined
+        ? { deploymentKey: options.deploymentKey }
+        : {}),
+    },
   );
   return {
     config,

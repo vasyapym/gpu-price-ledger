@@ -13,12 +13,16 @@ import {
   productionPublicSheetMode,
   type PublicSheetMode,
 } from '../../src/public-page/production-sheet.js';
-import { resolveReviewedMarketKey } from '../../src/domain/reviewed-config.js';
+import {
+  isPublicContributingDeployment,
+  resolveReviewedDeploymentSelector,
+} from '../../src/domain/reviewed-config.js';
 
-export type PublicSheetSyncOutcome = 'updated' | 'unchanged' | 'skipped' | 'failed';
+export type PublicSheetSyncOutcome = 'updated' | 'unchanged' | 'skipped' | 'failed' | 'deferred';
 
 export interface PublicSheetSyncOptions {
   marketKey?: string;
+  deploymentKey?: string;
   mode?: PublicSheetMode;
   env?: NodeJS.ProcessEnv;
 }
@@ -40,18 +44,29 @@ function withoutFooter(html: string): string {
   return html.replace(/<footer class="imprint">[\s\S]*?<\/footer>/, '');
 }
 
+function canonicalPath(value: string): string {
+  // Windows temp paths can be 8.3 short names while git reports long paths;
+  // native realpath expands them. POSIX keeps the existing realpathSync path.
+  return process.platform === 'win32' ? realpathSync.native(value) : realpathSync(value);
+}
+
 async function renderArtifact(
   databaseUrl: string,
   marketKey: string,
+  deploymentKey: string,
   otherDatabaseUrl: string | undefined,
   mode: PublicSheetMode,
+  env: NodeJS.ProcessEnv,
 ): Promise<PublicSheetArtifact> {
   try {
     if (mode.kind === 'combined') {
       return await renderCombinedSheet({
         selectedMarketKey: marketKey,
+        selectedDeploymentKey: deploymentKey,
         databaseUrl,
         otherDatabaseUrl,
+        primaryDatabaseUrl: env.GPU_LEDGER_PRIMARY_DATABASE_URL,
+        ruSupplementDatabaseUrl: env.GPU_LEDGER_RU_SUPPLEMENT_DATABASE_URL,
         render: mode.render,
       });
     }
@@ -90,8 +105,15 @@ export async function syncPublishedPortfolioSheet(
   options: PublicSheetSyncOptions = {},
 ): Promise<PublicSheetSyncOutcome> {
   const env = options.env ?? process.env;
-  const marketKey = resolveReviewedMarketKey(options.marketKey ?? env.GPU_LEDGER_MARKET);
+  const selection = resolveReviewedDeploymentSelector({
+    market: options.marketKey ?? env.GPU_LEDGER_MARKET,
+    deployment: options.deploymentKey ?? env.GPU_LEDGER_DEPLOYMENT,
+  });
+  const marketKey = selection.marketKey;
+  const deploymentKey = selection.deploymentKey;
   const mode = options.mode ?? productionPublicSheetMode();
+
+  if (!isPublicContributingDeployment(deploymentKey)) return 'deferred';
 
   let otherDatabaseUrl: string | undefined;
   if (mode.kind === 'combined') {
@@ -106,14 +128,21 @@ export async function syncPublishedPortfolioSheet(
     ? path.resolve(configured)
     : path.resolve(process.cwd(), '../vasyapym.io/portfolio/shell/public/gpu-price-ledger/index.html');
   if (!existsSync(sheet)) return 'skipped';
-  const sheetPath = realpathSync(sheet);
+  const sheetPath = canonicalPath(sheet);
   const rootResult = runGit(['rev-parse', '--show-toplevel'], path.dirname(sheetPath));
   if (!rootResult.ok) return 'skipped';
   const repoRootRaw = rootResult.stdout.trim();
   if (!repoRootRaw) return 'skipped';
-  const repoRoot = realpathSync(repoRootRaw);
+  const repoRoot = canonicalPath(repoRootRaw);
 
-  const { document, asOf, offers } = await renderArtifact(databaseUrl, marketKey, otherDatabaseUrl, mode);
+  const { document, asOf, offers } = await renderArtifact(
+    databaseUrl,
+    marketKey,
+    deploymentKey,
+    otherDatabaseUrl,
+    mode,
+    env,
+  );
   let current = '';
   try {
     current = await readFile(sheetPath, 'utf8');
@@ -148,6 +177,7 @@ export async function syncPublishedPortfolioSheet(
 export interface PostPublicationSyncInput {
   databaseUrl: string;
   marketKey?: string;
+  deploymentKey?: string;
   mode?: PublicSheetMode;
   env?: NodeJS.ProcessEnv;
   log?: (message: string) => void;
@@ -164,10 +194,21 @@ export async function syncPublishedPortfolioSheetAfterPublication(
   try {
     const outcome = await syncPublishedPortfolioSheet(input.databaseUrl, {
       ...(input.marketKey !== undefined ? { marketKey: input.marketKey } : {}),
+      ...(input.deploymentKey !== undefined ? { deploymentKey: input.deploymentKey } : {}),
       ...(input.mode !== undefined ? { mode: input.mode } : {}),
       ...(input.env !== undefined ? { env: input.env } : {}),
     });
     if (outcome === 'failed') log('Public price sheet sync failed');
+    if (outcome === 'deferred') {
+      const env = input.env ?? process.env;
+      const selection = resolveReviewedDeploymentSelector({
+        market: input.marketKey ?? env.GPU_LEDGER_MARKET,
+        deployment: input.deploymentKey ?? env.GPU_LEDGER_DEPLOYMENT,
+      });
+      log(
+        `Public price sheet delivery deferred: deployment ${selection.deploymentKey} is not a reviewed public contributor`,
+      );
+    }
     return outcome;
   } catch (error) {
     if (error instanceof PublicSheetDeliveryError) {

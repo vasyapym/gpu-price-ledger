@@ -1,4 +1,6 @@
 import EmbeddedPostgres from 'embedded-postgres';
+import { spawnSync } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import net from 'node:net';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -29,12 +31,16 @@ async function freePort(): Promise<number> {
 async function startDisposableEmbeddedPostgres(): Promise<DatabaseTarget> {
   const port = await freePort();
   const databaseDir = await mkdtemp(path.join(tmpdir(), 'gpu-price-ledger-pg-'));
+  const isWindows = process.platform === 'win32';
   const pg = new EmbeddedPostgres({
     databaseDir,
     user: 'postgres',
     password: 'postgres',
     port,
-    persistent: false,
+    // On Windows, embedded-postgres's persistent:false stop deletes the data
+    // directory directly and races with child-process file locks. Keep its
+    // auto-delete off there and remove it ourselves after the tree exits.
+    persistent: isWindows,
     autoRehydrateSymlinks: true,
     onLog: () => {},
     onError: (error) => {
@@ -46,10 +52,44 @@ async function startDisposableEmbeddedPostgres(): Promise<DatabaseTarget> {
   return {
     url: `postgres://postgres:postgres@127.0.0.1:${port}/postgres`,
     stop: async () => {
+      if (!isWindows) {
+        try {
+          await pg.stop();
+        } finally {
+          await rm(databaseDir, { recursive: true, force: true });
+        }
+        return;
+      }
       try {
-        await pg.stop();
+        const internal = pg as unknown as { process?: ChildProcess | undefined };
+        const proc = internal.process;
+        if (proc && proc.pid) {
+          const exited = new Promise<void>((resolve) => {
+            if (proc.exitCode !== null || proc.signalCode !== null) resolve();
+            else proc.once('exit', () => resolve());
+          });
+          spawnSync('taskkill', ['/pid', String(proc.pid), '/f', '/t'], { stdio: 'ignore' });
+          await exited;
+          proc.stdout?.destroy();
+          proc.stderr?.destroy();
+          proc.stdin?.destroy();
+          internal.process = undefined;
+        } else {
+          await pg.stop();
+        }
       } finally {
-        await rm(databaseDir, { recursive: true, force: true });
+        let lastError: unknown = null;
+        for (let attempt = 0; attempt < 100; attempt += 1) {
+          try {
+            await rm(databaseDir, { recursive: true, force: true });
+            lastError = null;
+            break;
+          } catch (error) {
+            lastError = error;
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+        }
+        if (lastError) throw lastError;
       }
     },
   };

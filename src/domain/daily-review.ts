@@ -1038,6 +1038,7 @@ export async function reviewInterpretation(
       marketCountry: scopeSpec.country,
       marketRegion: scopeSpec.region,
       marketKey: ctx.config.market.key,
+      deploymentKey: ctx.config.deploymentKey,
       marketCurrency: ctx.config.currency,
       scopeSpec,
       captures: stageCaptures,

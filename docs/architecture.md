@@ -1,6 +1,6 @@
 # Architecture
 
-A price is a claim made by a source, in a place, at a time, about a particular item and seller. The ledger preserves how we got from that claim to a comparison. It must be possible to correct the interpretation without pretending the source was observed again.
+A price is a source's claim, in a place and time, about an item and seller. The ledger preserves how a claim becomes a comparison and lets us correct interpretation without pretending the source was re-observed.
 
 This is a map of the working system. [State](STATE.md) records what has actually been commissioned. Paths below are relative to the repository root; bare domain filenames are under `src/domain/`.
 
@@ -17,7 +17,7 @@ This is a map of the working system. [State](STATE.md) records what has actually
 
 ## Shape
 
-A strict TypeScript modular monolith, separately runnable jobs and HTTP reads, SQL-first PostgreSQL migrations, Kysely queries and a private evidence store. One operator can run a daily job without keeping a server alive. The database is durable; the web process is not the ledger. No queue, event platform or second mutable current-offers database.
+A strict TypeScript monolith with runnable jobs and HTTP reads, SQL-first migrations, Kysely queries and a private evidence store. One operator runs a daily job without a live server; the database is durable, the web process is not the ledger. No queue, event platform or second mutable offers database.
 
 The first comparison was a curated Moscow desktop-GPU overlap, not a census of Russia; US and Moscow now share one codebase as independent pinned deployments. Regional price authority is a source-specific fact, and daily publication is not uptime. New markets add reviewed descriptors; a delta-only source needs different completeness semantics, not a flag pretending it supplied a snapshot.
 
@@ -73,7 +73,7 @@ The shopping view selects eligible claims from accepted snapshots, not the last 
 - Operator coverage and reasons: `daily-facts.ts` (`loadDailyFacts`), `operation-coverage.ts` (`getOperationCoverage`, `readOperationProjection`), `render-coverage.ts` (`renderCoveragePage`); field meanings in [0010](decisions/0010-step5-coverage-and-reliability.md), “Operational field dictionary”.
 - HTTP and read isolation: `src/http.ts`, `read-context.ts`, `read-snapshot.ts`. Check `tests/coverage-http.test.ts` and `tests/operation-coverage.test.ts`.
 
-HTTP is read-only; the operator surface is not a public export schema. The public sheet at `/gpu-price-ledger/` is presentation only from typed accepted projections (`market-projection.ts`, `combined-sheet.ts`, `production-sheet.ts`, `two-market-sheet.ts`): `page:manual` renders the empty notice; `page:public` reads both selected ledgers (`DATABASE_URL` + explicit `GPU_LEDGER_OTHER_DATABASE_URL`) into independent historical editions and writes local paired HTML; `page:sync`/publication commands refresh the tracked portfolio path (footer-only no-op, paired failure fails closed). Preserve provenance, freshness, gaps and conservative delivery; see [0010](decisions/0010-step5-coverage-and-reliability.md) and [0013](decisions/0013-us-online-market-and-sparse-coverage.md).
+HTTP is read-only; the operator surface is not a public export schema. The public sheet at `/gpu-price-ledger/` renders typed accepted projections (`market-projection.ts`, `combined-sheet.ts`, `production-sheet.ts`, `two-market-sheet.ts`): `page:manual` renders the empty notice; `page:public` reads active public contributors into one market cut and writes local paired HTML; `page:sync`/publication refresh the tracked portfolio path (footer-only no-op, paired failure fails closed). Connections use `DATABASE_URL`, `GPU_LEDGER_OTHER_DATABASE_URL` and supplement-only role variables; originals stay the public contributors until activation ([0014](decisions/0014-supplemental-acquisition-deployment-and-common-market-cut.md)). Preserve provenance, freshness, gaps and conservative delivery; see [0010](decisions/0010-step5-coverage-and-reliability.md) and [0013](decisions/0013-us-online-market-and-sparse-coverage.md).
 
 **Change boundary:** presentation may explain an eligibility or reliability result; it must not independently reimplement the decision. A new public surface should consume the intended projection rather than expose operator internals.
 
@@ -91,7 +91,7 @@ Fixture time and simulation are not operational time. Demonstrations and ordinar
 
 Read by question, not number. An ADR can contain an enduring decision, a proposed design and observations made at its implementation gate. Those have different lifetimes. Its “next”, “not run” and verification statements are not today's operator state. Later explicit decisions supersede earlier ones within their scope.
 
-- Why a snapshot ledger rather than an importer or an event platform? [0001](decisions/0001-architecture.md), especially “One-way parts” and “What would reopen this decision”. Its proposed delivery path is not a list of implemented features.
+- Why a snapshot ledger? [0001](decisions/0001-architecture.md), especially “One-way parts” and “What would reopen this decision”; its proposed delivery path is not implemented features.
 - Which sources were feasible? [0002](decisions/0002-source-gate-step-1.md) → [0003](decisions/0003-public-source-policy.md) supersedes the permission conclusion → [0004](decisions/0004-source-onboarding-step-1b.md) records actual onboarding evidence.
 - How did the comparison acquire its semantics? [0005](decisions/0005-step2-walking-vertical-slice.md) slice, [0006](decisions/0006-step3-regard-real-adapter.md) evidence and replay, [0007](decisions/0007-step4-second-source-common-scope.md) common scope and comparison lanes.
 - Why these operational boundaries? [0008](decisions/0008-step5-daily-ledger.md) calendar and review, [0009](decisions/0009-step5-live-watchlist.md) live source gates, [0010](decisions/0010-step5-coverage-and-reliability.md) reliability and public contract, [0011](decisions/0011-step5-recovery-and-commissioning.md) recovery design, [0013](decisions/0013-us-online-market-and-sparse-coverage.md) two-market deployment.

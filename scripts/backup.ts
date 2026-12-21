@@ -3,7 +3,7 @@ import { createSessionClock, type DailyContext } from '../src/domain/daily-clock
 import { DailyError } from '../src/domain/errors.js';
 import { ClockSkewError, SessionError, runWithWriterSession } from '../src/domain/writer-session.js';
 import { createOperationalDatabase } from './lib/embedded-db.js';
-import { resolveReviewedMarketKey } from '../src/domain/reviewed-config.js';
+import { resolveReviewedDeploymentSelector } from '../src/domain/reviewed-config.js';
 import { inspectPgTool, parseOperationalConnection, connectionToUrl, RecoveryError } from './lib/pg-tools.js';
 import {
   assertBackupRoots,
@@ -62,8 +62,14 @@ async function main(): Promise<void> {
     rawEvidenceDir,
     rawBackupDir,
   );
-  const marketKey = resolveReviewedMarketKey(process.env.GPU_LEDGER_MARKET);
-  const reviewed = await loadReviewedConfigSnapshot(path.resolve('.'), { marketKey });
+  const selection = resolveReviewedDeploymentSelector({
+    market: process.env.GPU_LEDGER_MARKET,
+    deployment: process.env.GPU_LEDGER_DEPLOYMENT,
+  });
+  const reviewed = await loadReviewedConfigSnapshot(path.resolve('.'), {
+    marketKey: selection.marketKey,
+    deploymentKey: selection.deploymentKey,
+  });
   const pgDumpInspection = await inspectPgTool('pg_dump', { binDir });
   if (!pgDumpInspection.ok || !pgDumpInspection.info) {
     emit({

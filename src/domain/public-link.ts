@@ -1,3 +1,4 @@
+import { isReviewedKnsProductUrl } from './kns-routes.js';
 import { isReviewedUsProductUrl, isUsSourceKey } from './us-routes.js';
 
 /** Validate a stored public product link without inventing a fallback link. */
@@ -19,6 +20,10 @@ export function validatePublicProductUrl(raw: unknown, sourceKey?: string): stri
   if (parsed.hash) return null;
   if (sourceKey === 'regard' && parsed.origin !== 'https://www.regard.ru') return null;
   if (sourceKey === 'citilink' && parsed.origin !== 'https://www.citilink.ru') return null;
+  if (sourceKey === 'kns') {
+    if (parsed.origin !== 'https://www.kns.ru') return null;
+    if (!isReviewedKnsProductUrl(value)) return null;
+  }
   if (sourceKey !== undefined && isUsSourceKey(sourceKey)) {
     if (parsed.search) return null;
     if (!isReviewedUsProductUrl(sourceKey, value)) return null;

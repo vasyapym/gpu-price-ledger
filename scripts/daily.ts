@@ -43,8 +43,10 @@ import {
 import {
   LIVE_WORKER_IMPLEMENTED,
   loadReviewedConfig,
-  resolveReviewedMarketKey,
+  resolveReviewedDeploymentSelector,
   type ReviewedConfig,
+  type ReviewedDeploymentKey,
+  type ReviewedDeploymentSelection,
   type ReviewedMarketKey,
   type ReviewedSourceKey,
 } from '../src/domain/reviewed-config.js';
@@ -62,22 +64,37 @@ function fail(code: string, message: string): never {
   throw new DailyError(code, message);
 }
 
-let selectedMarketKey: ReviewedMarketKey | null = null;
+let selectedDeployment: ReviewedDeploymentSelection | null = null;
 
-/** Composition-root market selection: read once; absent keeps ru-moscow compatibility. */
-function selectedOperationalMarketKey(): ReviewedMarketKey {
-  if (selectedMarketKey === null) {
+/** Composition-root deployment selection: GPU_LEDGER_MARKET + closed GPU_LEDGER_DEPLOYMENT. */
+function selectedOperationalDeployment(): ReviewedDeploymentSelection {
+  if (selectedDeployment === null) {
     try {
-      selectedMarketKey = resolveReviewedMarketKey(process.env.GPU_LEDGER_MARKET);
+      selectedDeployment = resolveReviewedDeploymentSelector({
+        market: process.env.GPU_LEDGER_MARKET,
+        deployment: process.env.GPU_LEDGER_DEPLOYMENT,
+      });
     } catch (error) {
-      fail('CONFIG_DRIFT', error instanceof Error ? error.message : 'invalid reviewed market selector');
+      fail('CONFIG_DRIFT', error instanceof Error ? error.message : 'invalid reviewed deployment selector');
     }
   }
-  return selectedMarketKey;
+  return selectedDeployment;
+}
+
+function selectedOperationalMarketKey(): ReviewedMarketKey {
+  return selectedOperationalDeployment().marketKey;
+}
+
+function selectedOperationalDeploymentKey(): ReviewedDeploymentKey {
+  return selectedOperationalDeployment().deploymentKey;
 }
 
 async function loadOperationalConfig(): Promise<ReviewedConfig> {
-  return loadReviewedConfig({ marketKey: selectedOperationalMarketKey() });
+  const selection = selectedOperationalDeployment();
+  return loadReviewedConfig({
+    marketKey: selection.marketKey,
+    deploymentKey: selection.deploymentKey,
+  });
 }
 
 function parseOptions(
@@ -925,7 +942,7 @@ async function main(): Promise<{ exitCode: number; body: Record<string, unknown>
   const command = process.argv[2];
   const rest = process.argv.slice(3);
   if (!command) fail('INVALID_USAGE', 'usage: daily <command> [options]');
-  selectedOperationalMarketKey();
+  selectedOperationalDeployment();
   switch (command) {
     case 'provision': {
       const options = parseOptions(rest, ['actor', 'reason'], ['actor', 'reason']);
@@ -1109,6 +1126,7 @@ try {
     await syncPublishedPortfolioSheetAfterPublication({
       databaseUrl: process.env.DATABASE_URL.trim(),
       marketKey: selectedOperationalMarketKey(),
+      deploymentKey: selectedOperationalDeploymentKey(),
     });
   }
 } catch (error) {

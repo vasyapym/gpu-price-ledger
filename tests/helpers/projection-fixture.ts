@@ -344,7 +344,9 @@ export async function insertSlot(
         brand: boardRow.brand,
         mpn: offer.mpn ?? displayMpn,
         attrs: {
-          regionStatus: offer.regionStatus ?? 'verified',
+          ...(input.sourceKey === 'kns' && offer.regionStatus === undefined
+            ? {}
+            : { regionStatus: offer.regionStatus ?? 'verified' }),
           ...(offer.attrs ?? {}),
         },
         condition,

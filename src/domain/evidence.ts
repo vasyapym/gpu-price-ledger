@@ -36,7 +36,13 @@ export async function syncDirectory(root: string): Promise<void> {
     await dirHandle.sync();
   } catch (error) {
     const code = (error as NodeJS.ErrnoException | undefined)?.code;
-    if (!code || !['EINVAL', 'ENOTSUP', 'EBADF', 'ENOSYS', 'EISDIR'].includes(code)) {
+    // Windows has no directory fsync; tolerate the platform's EPERM/EACCES only there.
+    const windowsUnsupportedFsync = process.platform === 'win32' && (code === 'EPERM' || code === 'EACCES');
+    if (
+      !code ||
+      (!['EINVAL', 'ENOTSUP', 'EBADF', 'ENOSYS', 'EISDIR'].includes(code) &&
+        !windowsUnsupportedFsync)
+    ) {
       throw new Error('EVIDENCE_IO_ERROR: directory fsync failed');
     }
   } finally {

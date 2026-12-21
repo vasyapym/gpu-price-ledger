@@ -8,6 +8,7 @@ const REVIEWED_ORIGINS: Readonly<Record<string, string>> = {
   hssl: 'https://hssl.us',
   staples: 'https://www.staples.com',
   'asus-eshop-us': 'https://eshop.asus.com',
+  kns: 'https://www.kns.ru',
 };
 
 export function reviewedOriginForSourceKey(sourceKey: string): string | null {

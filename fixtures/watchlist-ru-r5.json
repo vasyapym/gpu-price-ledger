@@ -1,0 +1,33 @@
+{
+  "version": "ru-r5",
+  "market": {
+    "key": "ru-moscow",
+    "country": "RU",
+    "region": "Москва",
+    "displayName": "Москва",
+    "tz": "Europe/Moscow"
+  },
+  "sources": {
+    "kns": {
+      "sourceKey": "kns",
+      "storeName": "KNS",
+      "homepage": "https://www.kns.ru/",
+      "enabled": true,
+      "policyVersion": 1,
+      "rights": "Owner policy ADR 0003: public-page parsing approved for this project",
+      "trustClass": "B",
+      "locale": "ru-RU",
+      "channel": "web",
+      "assortment": "watchlist:rtx-5060-ti-16gb",
+      "boundaryVersion": 1,
+      "region": "Москва",
+      "items": [
+        {
+          "mpn": "DUAL-RTX5060TI-O16G",
+          "productId": "758716",
+          "url": "https://www.kns.ru/product/videokarta-asus-nvidia-geforce-rtx-5060-ti-16gb-dual-rtx5060ti-o16g/"
+        }
+      ]
+    }
+  }
+}

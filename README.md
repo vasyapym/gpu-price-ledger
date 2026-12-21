@@ -26,11 +26,11 @@ Other local entry points:
 | `npm run regard` | Single-source saved example with provenance |
 | `npm run watchlist` | Regard and Citilink comparison |
 | `npm run page:manual` | Render the manual empty notice to `.local/public-page/manual.html` |
-| `npm run page:public` | Render the paired live document locally to `.local/public-page/index.html` (requires explicit `DATABASE_URL` and `GPU_LEDGER_OTHER_DATABASE_URL`) |
-| `npm run page:sync` | Explicit no-store-traffic paired resync of the sibling portfolio sheet |
+| `npm run page:public` | Render the public sheet locally to `.local/public-page/index.html` from accepted publications |
+| `npm run page:sync` | Explicit no-store-traffic sync of the sibling portfolio sheet |
 | `npm run validate` | Typecheck, tests and documentation budgets |
 
-`GPU_LEDGER_MARKET` selects `ru-moscow` (default when absent) or `us-online`; `DATABASE_URL` and `GPU_LEDGER_EVIDENCE_DIR` name that selected target. Publication-producing commands refresh the sibling portfolio sheet automatically when present (`GPU_LEDGER_PORTFOLIO_SHEET` overrides its path); run publication writers and portfolio sync sequentially.
+`GPU_LEDGER_MARKET` selects `ru-moscow` (default) or `us-online`; `GPU_LEDGER_DEPLOYMENT` defaults to its original deployment. `DATABASE_URL` and `GPU_LEDGER_EVIDENCE_DIR` target the selection. Public composition currently needs both originals (`GPU_LEDGER_OTHER_DATABASE_URL` for the other market). An inactive supplement defers delivery. Run writers and sync sequentially; a local sheet write is not deployment. [Operations](docs/operations.md)
 
 ## How it fits together
 
@@ -47,7 +47,7 @@ Strict TypeScript, SQL-first PostgreSQL migrations, Kysely and NestJS. Collectio
 
 ## Real operation
 
-Live operation is separate from the demo. It requires explicit configuration, a persistent direct-session database, private evidence storage and, for paired export, the counterpart database URL. Retrieved pages are not automatically approved offers. Do not use a fixture result, a successful status command or a backup manifest as proof of live reliability or recovery.
+Live operation requires a persistent direct-session database and private evidence per deployment. Neon stores data; it does not collect prices or deploy the sheet. Collection, approval and public delivery are distinct. Fixtures, status and backup manifests do not prove reliability or recovery.
 
 - [Current state and outstanding commissioning gates](docs/STATE.md)
 - [Daily operation, command reference and study reporting](docs/operations.md)

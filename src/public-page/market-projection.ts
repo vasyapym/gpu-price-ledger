@@ -372,10 +372,52 @@ function validatePublication(
  * are rejected before selecting the latest accepted live slot. An accepted edition may honestly
  * contain zero eligible offers.
  */
-export async function readMarketProjectionInSnapshot(
+export interface ContributorOffer {
+  observationId: string;
+  store: { key: string; name: string };
+  seller: { key: string; name: string };
+  boardSlug: string;
+  configSlug: string;
+  url: string;
+  price: OfferMoneyFact & { tax: PublicTaxLane };
+  shipping: OfferMoneyFact | null;
+  verifiedAt: string;
+  verifiedMs: number;
+  freshUntil: string;
+}
+
+export interface ContributorSnapshot {
+  status: 'snapshot';
+  config: ReviewedConfig;
+  deploymentKey: string;
+  marketKey: ReviewedMarketKey;
+  scheduledMs: number;
+  asOfMs: number;
+  offers: ContributorOffer[];
+}
+
+export type ContributorSnapshotOutcome =
+  | ContributorSnapshot
+  | { status: 'no-publication'; config: ReviewedConfig; marketKey: ReviewedMarketKey }
+  | {
+      status: 'failed';
+      config: ReviewedConfig;
+      marketKey: ReviewedMarketKey;
+      code: PublicProjectionFailureCode;
+    };
+
+/**
+ * Read one contributor deployment's applicable accepted state. Publication validity, scope/market
+ * identity and observation eligibility semantics are applied per contributor; freshness against the
+ * market cut is applied later by composeMarketProjection so all contributors share one cut.
+ */
+export async function readContributorSnapshotInSnapshot(
   tx: Executor,
   config: ReviewedConfig,
-): Promise<MarketProjectionOutcome> {
+): Promise<
+  | ContributorSnapshot
+  | { status: 'no-publication'; config: ReviewedConfig; marketKey: ReviewedMarketKey }
+> {
   const identity = await getLedgerIdentity(tx);
   if (
     identity.profile !== 'live' ||
@@ -384,7 +426,7 @@ export async function readMarketProjectionInSnapshot(
   ) {
     throw new PublicProjectionError(
       'LEDGER_PROFILE_MISMATCH',
-      `${config.market.key} projection requires the reviewed live ledger`,
+      `${config.deploymentKey} projection requires its reviewed live ledger`,
     );
   }
 
@@ -474,13 +516,12 @@ export async function readMarketProjectionInSnapshot(
         entry.selected !== null,
     );
   if (candidates.length === 0) {
-    return { status: 'no-publication', marketKey: config.marketKey };
+    return { status: 'no-publication', config, marketKey: config.marketKey };
   }
 
   const latestSlotMs = Math.max(...candidates.map((entry) => entry.selected.scheduledMs));
   const selectedRows = candidates.filter((entry) => entry.selected.scheduledMs === latestSlotMs);
   const asOfMs = Math.max(...selectedRows.map((entry) => entry.selected.publishedMs));
-  const asOf = iso(new Date(asOfMs), 'publication time');
   const selectedPublicationIds = [...new Set(selectedRows.map((entry) => entry.selected.publicationId))];
 
   const observationRows = (
@@ -538,7 +579,7 @@ export async function readMarketProjectionInSnapshot(
   const boardByIdentity = new Map(
     boardsIdentity.map((board) => [`${board.configSlug}|${board.slug}`, board]),
   );
-  const offersByBoard = new Map<string, OfferFact[]>();
+  const offers: ContributorOffer[] = [];
   const seenOfferKeys = new Set<string>();
 
   for (const row of observationRows) {
@@ -568,7 +609,13 @@ export async function readMarketProjectionInSnapshot(
     const candidate = record(candidatePayload?.candidate);
     if (!candidate) continue;
     if (candidate.itemKey !== trackedItem.productId) continue;
-    if (candidate.listingKey !== trackedItem.key) continue;
+    if (
+      config.deploymentKey === 'ru-moscow-r5'
+        ? candidate.listingKey !== trackedItem.key && candidate.listingKey !== trackedItem.productId
+        : candidate.listingKey !== trackedItem.key
+    ) {
+      continue;
+    }
     if (candidate.sellerKey !== source.sellerKey) continue;
     if (typeof candidate.url !== 'string' || candidate.url !== trackedItem.url) continue;
     if (typeof candidate.mpn !== 'string') continue;
@@ -582,7 +629,7 @@ export async function readMarketProjectionInSnapshot(
     for (const [key, value] of Object.entries(rawAttrs)) {
       if (typeof value === 'string') attrs[key] = value;
     }
-    if (!reviewedRegionForEvidence(config.market.key, regionEvidence, attrs, row.market_region).ok) {
+    if (!config.descriptor.validateRegionEvidence(regionEvidence, attrs, row.market_region).ok) {
       continue;
     }
 
@@ -594,35 +641,93 @@ export async function readMarketProjectionInSnapshot(
     if (row.shipping_minor !== null && shippingMinor === null) continue;
     const verifiedAt = iso(row.verified_at, 'verification time');
     const verifiedMs = Date.parse(verifiedAt);
-    if (verifiedMs > asOfMs || asOfMs >= verifiedMs + FRESHNESS_MS) continue;
 
     const offerKey = `${row.observation_id}`;
     if (seenOfferKeys.has(offerKey)) continue;
     seenOfferKeys.add(offerKey);
 
     const sellerKey = source.sellerKey === row.source_key ? row.source_key : row.seller_key;
-    const offer: OfferFact = {
+    offers.push({
+      observationId: row.observation_id,
       store: { key: row.source_key, name: source.storeName },
       seller: { key: sellerKey, name: sellerName },
-      board: { slug: board.slug, configSlug: board.configSlug, displayMpn: board.displayMpn },
+      boardSlug: board.slug,
+      configSlug: board.configSlug,
       url: trackedItem.url,
       price: { minor: priceMinor, currency: row.currency, tax: row.tax as PublicTaxLane },
       shipping:
         shippingMinor === null
           ? null
           : { minor: shippingMinor, currency: row.currency },
-      condition: 'new',
-      terms: 'regular',
       verifiedAt,
+      verifiedMs,
       freshUntil: new Date(verifiedMs + FRESHNESS_MS).toISOString(),
-    };
-    const list = offersByBoard.get(board.slug) ?? [];
-    list.push(offer);
-    offersByBoard.set(board.slug, list);
+    });
+  }
+
+  return {
+    status: 'snapshot',
+    config,
+    deploymentKey: config.deploymentKey,
+    marketKey: config.marketKey,
+    scheduledMs: latestSlotMs,
+    asOfMs,
+    offers,
+  };
+}
+
+/**
+ * Compose one market projection at a single market cut from independently read contributor
+ * snapshots (one per active deployment). No separately classified terminal sheets are concatenated:
+ * offers are merged onto the canonical original catalog identity and re-classified once.
+ */
+export function composeMarketProjection(
+  snapshots: readonly ContributorSnapshot[],
+  baseConfig: ReviewedConfig,
+): MarketProjectionOutcome {
+  if (snapshots.length === 0) {
+    return { status: 'no-publication', marketKey: baseConfig.marketKey };
+  }
+  const maxScheduledMs = Math.max(...snapshots.map((snapshot) => snapshot.scheduledMs));
+  const atLatestSlot = snapshots.filter((snapshot) => snapshot.scheduledMs === maxScheduledMs);
+  const marketAsOfMs = Math.max(...atLatestSlot.map((snapshot) => snapshot.asOfMs));
+  const asOf = iso(new Date(marketAsOfMs), 'publication time');
+
+  const boardsIdentity = publicBoardOrder(baseConfig);
+  const boardBySlug = new Map(boardsIdentity.map((board) => [board.slug, board]));
+  const offerFactsByBoard = new Map<string, OfferFact[]>();
+  const seenOffers = new Set<string>();
+
+  for (const snapshot of snapshots) {
+    for (const offer of snapshot.offers) {
+      // R5 overlap only: offers map onto the original market catalog; a future admitted
+      // board outside that catalog needs explicit reviewed catalog/market-cut work.
+      const board = boardBySlug.get(offer.boardSlug);
+      if (!board || board.configSlug !== offer.configSlug) continue;
+      // Existing historical eligibility freshness semantics at the shared market cut.
+      if (offer.verifiedMs > marketAsOfMs || marketAsOfMs >= offer.verifiedMs + FRESHNESS_MS) continue;
+      const dedupeKey = `${snapshot.deploymentKey}:${offer.observationId}:${offer.store.key}:${offer.url}`;
+      if (seenOffers.has(dedupeKey)) continue;
+      seenOffers.add(dedupeKey);
+      const list = offerFactsByBoard.get(board.slug) ?? [];
+      list.push({
+        store: offer.store,
+        seller: offer.seller,
+        board: { slug: board.slug, configSlug: board.configSlug, displayMpn: board.displayMpn },
+        url: offer.url,
+        price: offer.price,
+        shipping: offer.shipping,
+        condition: 'new',
+        terms: 'regular',
+        verifiedAt: offer.verifiedAt,
+        freshUntil: offer.freshUntil,
+      });
+      offerFactsByBoard.set(board.slug, list);
+    }
   }
 
   const projectedBoards: BoardProjection[] = boardsIdentity.map((board) => {
-    const offers = offersByBoard.get(board.slug) ?? [];
+    const offers = offerFactsByBoard.get(board.slug) ?? [];
     const laneMap = new Map<string, OfferFact[]>();
     for (const offer of offers) {
       const laneKey = JSON.stringify([offer.price.currency, offer.price.tax, offer.condition, offer.terms]);
@@ -663,19 +768,24 @@ export async function readMarketProjectionInSnapshot(
 
     const eligibleSources = new Set(offers.map((offer) => offer.store.key));
     const sources: BoardSourceCoverage[] = [];
-    for (const sourceKey of config.sourceKeys) {
-      if (!Object.hasOwn(config.sources, sourceKey)) continue;
-      const source = config.sources[sourceKey]!;
-      const tracked = source.items.some(
-        (item) => item.boardSlug === board.slug && item.configSlug === board.configSlug,
-      );
-      if (!tracked) continue;
-      sources.push({
-        sourceKey,
-        storeName: source.storeName,
-        sellerKey: source.sellerKey,
-        state: eligibleSources.has(sourceKey) ? 'eligible' : 'tracked-without-eligible-offer',
-      });
+    const seenSourceKeys = new Set<string>();
+    for (const snapshot of snapshots) {
+      for (const sourceKey of snapshot.config.sourceKeys) {
+        if (seenSourceKeys.has(sourceKey)) continue;
+        if (!Object.hasOwn(snapshot.config.sources, sourceKey)) continue;
+        const source = snapshot.config.sources[sourceKey]!;
+        const tracked = source.items.some(
+          (item) => item.boardSlug === board.slug && item.configSlug === board.configSlug,
+        );
+        if (!tracked) continue;
+        seenSourceKeys.add(sourceKey);
+        sources.push({
+          sourceKey,
+          storeName: source.storeName,
+          sellerKey: source.sellerKey,
+          state: eligibleSources.has(sourceKey) ? 'eligible' : 'tracked-without-eligible-offer',
+        });
+      }
     }
 
     const classification: BoardClassification = lanes.some((lane) => lane.comparable)
@@ -697,23 +807,53 @@ export async function readMarketProjectionInSnapshot(
 
   return {
     status: 'edition',
-    marketKey: config.marketKey,
+    marketKey: baseConfig.marketKey,
     projection: {
       kind: 'historical',
       market: {
-        key: config.marketKey,
-        country: config.market.country,
-        region: config.market.region,
-        displayName: config.market.displayName,
-        timezone: config.market.tz,
-        tz: config.market.tz,
-        currency: config.currency,
+        key: baseConfig.marketKey,
+        country: baseConfig.market.country,
+        region: baseConfig.market.region,
+        displayName: baseConfig.market.displayName,
+        timezone: baseConfig.market.tz,
+        tz: baseConfig.market.tz,
+        currency: baseConfig.currency,
       },
       asOf,
       boards,
       offerCount,
     },
   };
+}
+
+/** Read one market projection (single contributor compatibility) inside a coherent snapshot. */
+export async function readMarketProjectionInSnapshot(
+  tx: Executor,
+  config: ReviewedConfig,
+): Promise<MarketProjectionOutcome> {
+  const snapshot = await readContributorSnapshotInSnapshot(tx, config);
+  if (snapshot.status === 'no-publication') {
+    return { status: 'no-publication', marketKey: config.marketKey };
+  }
+  return composeMarketProjection([snapshot], config);
+}
+
+/** Load one contributor snapshot inside one short repeatable-read snapshot. */
+export async function loadContributorSnapshot(
+  db: Db,
+  config: ReviewedConfig,
+): Promise<ContributorSnapshotOutcome> {
+  try {
+    return await withReadSnapshot(db, (tx) => readContributorSnapshotInSnapshot(tx, config));
+  } catch (error) {
+    if (error instanceof PublicProjectionError) {
+      if (error.code === 'INVALID_TIMESTAMP') {
+        return { status: 'failed', config, marketKey: config.marketKey, code: 'READ_FAILED' };
+      }
+      return { status: 'failed', config, marketKey: config.marketKey, code: error.code };
+    }
+    return { status: 'failed', config, marketKey: config.marketKey, code: 'READ_FAILED' };
+  }
 }
 
 /** Load one market projection inside one short repeatable-read snapshot. */

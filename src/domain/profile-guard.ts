@@ -3,7 +3,8 @@ import type { Db, Database } from '../db.js';
 import { migrateToLatest } from '../db/migrate.js';
 import {
   DEFAULT_REVIEWED_MARKET_KEY,
-  REVIEWED_DESCRIPTORS,
+  resolveReviewedDeploymentSelector,
+  reviewedDescriptorForDeployment,
   reviewedDescriptorForMarket,
   type ReviewedConfig,
   type ReviewedDeploymentDescriptor,
@@ -112,7 +113,10 @@ export async function assertLedgerProfile(
   return identity;
 }
 
-export type OperationalGuardInput = ReviewedConfig | { marketKey?: string } | undefined;
+export type OperationalGuardInput =
+  | ReviewedConfig
+  | { marketKey?: string; deploymentKey?: string }
+  | undefined;
 
 function resolveGuardDeployment(input: OperationalGuardInput): {
   descriptor: ReviewedDeploymentDescriptor;
@@ -127,11 +131,23 @@ function resolveGuardDeployment(input: OperationalGuardInput): {
       sourceKeys: Object.keys(config.sources).sort(),
     };
   }
-  const marketKey = (input as { marketKey?: string } | undefined)?.marketKey ?? DEFAULT_REVIEWED_MARKET_KEY;
-  const descriptor = reviewedDescriptorForMarket(marketKey);
+  const raw = input as { marketKey?: string; deploymentKey?: string } | undefined;
+  let descriptor: ReviewedDeploymentDescriptor;
+  if (raw?.deploymentKey !== undefined) {
+    descriptor =
+      raw.marketKey === undefined
+        ? reviewedDescriptorForDeployment(raw.deploymentKey)
+        : resolveReviewedDeploymentSelector({
+            market: raw.marketKey,
+            deployment: raw.deploymentKey,
+          }).descriptor;
+  } else {
+    const marketKey = raw?.marketKey ?? DEFAULT_REVIEWED_MARKET_KEY;
+    descriptor = reviewedDescriptorForMarket(marketKey);
+  }
   return {
     descriptor,
-    provisionDigest: REVIEWED_DESCRIPTORS[descriptor.marketKey].pins.provisionDigest,
+    provisionDigest: descriptor.pins.provisionDigest,
     sourceKeys: [...descriptor.sourceKeys].sort(),
   };
 }
@@ -155,7 +171,7 @@ export function createInitialDatabaseProfileGuard(input?: OperationalGuardInput)
       }
       if (identity.provisionDigest !== expected.provisionDigest) {
         throw new Error(
-          `Refusing operational database: live ledger provision digest differs from reviewed ${expected.descriptor.marketKey} deployment.`,
+          `Refusing operational database: live ledger provision digest differs from reviewed ${expected.descriptor.deploymentKey} deployment.`,
         );
       }
 

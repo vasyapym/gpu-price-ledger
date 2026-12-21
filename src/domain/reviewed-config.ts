@@ -5,7 +5,9 @@ import { catalogFixtureSchema, watchlistSchema, type CatalogFixture, type Watchl
 import type { Adapter, RequestSpec, SourceScope } from './adapter.js';
 import { normalizeMpn } from './identity.js';
 import { StrictCitilinkDailyAdapter } from '../sources/citilink/daily-adapter.js';
+import { StrictKnsDailyAdapter } from '../sources/kns/daily-adapter.js';
 import { StrictRegardDailyAdapter } from '../sources/regard/daily-adapter.js';
+import { KNS_ORIGIN, KNS_REQUIRED, KNS_URL } from './kns-routes.js';
 import { BeachAudioAdapter } from '../sources/beachaudio/adapter.js';
 import { HsslAdapter } from '../sources/hssl/adapter.js';
 import { StaplesAdapter } from '../sources/staples/adapter.js';
@@ -14,6 +16,7 @@ import { US_PRODUCT_ROUTES, US_SOURCE_KEYS, type UsProductRoute } from './us-rou
 
 /** RF descriptor source keys (kept as the legacy exported constant). */
 export const REVIEWED_SOURCE_KEYS = ['regard', 'citilink'] as const;
+export const KNS_SOURCE_KEYS = ['kns'] as const;
 export const ALL_REVIEWED_SOURCE_KEYS = [
   'regard',
   'citilink',
@@ -21,6 +24,7 @@ export const ALL_REVIEWED_SOURCE_KEYS = [
   'hssl',
   'staples',
   'asus-eshop-us',
+  'kns',
 ] as const;
 export type ReviewedSourceKey = (typeof ALL_REVIEWED_SOURCE_KEYS)[number];
 
@@ -28,12 +32,43 @@ export const REVIEWED_MARKET_KEYS = ['ru-moscow', 'us-online'] as const;
 export type ReviewedMarketKey = (typeof REVIEWED_MARKET_KEYS)[number];
 export const DEFAULT_REVIEWED_MARKET_KEY: ReviewedMarketKey = 'ru-moscow';
 
+export const REVIEWED_DEPLOYMENT_KEYS = ['ru-moscow', 'us-online', 'ru-moscow-r5'] as const;
+export type ReviewedDeploymentKey = (typeof REVIEWED_DEPLOYMENT_KEYS)[number];
+export type ReviewedDeploymentRole = 'original' | 'supplement';
+
+/** Original market deployments by market key; no us-online-r5 supplement exists. */
+export const ORIGINAL_DEPLOYMENT_BY_MARKET: Readonly<Record<ReviewedMarketKey, ReviewedDeploymentKey>> = {
+  'ru-moscow': 'ru-moscow',
+  'us-online': 'us-online',
+};
+
+/** Active contributors per market; supplement activation is a reviewed constant edit, not runtime env. */
+export const ACTIVE_MARKET_CONTRIBUTORS: Readonly<Record<ReviewedMarketKey, readonly ReviewedDeploymentKey[]>> = {
+  'ru-moscow': ['ru-moscow'],
+  'us-online': ['us-online'],
+};
+
+/** Reviewed public contributor set derived from active contributors; originals only until activation. */
+export const PUBLIC_CONTRIBUTING_DEPLOYMENTS: readonly ReviewedDeploymentKey[] = [
+  ...REVIEWED_MARKET_KEYS,
+]
+  .reverse()
+  .flatMap((marketKey) => ACTIVE_MARKET_CONTRIBUTORS[marketKey]);
+
+export function isPublicContributingDeployment(deploymentKey: ReviewedDeploymentKey): boolean {
+  return PUBLIC_CONTRIBUTING_DEPLOYMENTS.includes(deploymentKey);
+}
+
 /** Safety counters roll over on the Moscow civil date regardless of an enrollment's zone. */
 export const REVIEWED_SAFETY_CALENDAR_TIMEZONE = 'Europe/Moscow';
 
 export const REVIEWED_SELLER_KEYS: Record<(typeof REVIEWED_SOURCE_KEYS)[number], string> = {
   regard: 'regard',
   citilink: 'citilink',
+};
+
+export const KNS_SELLER_KEYS: Record<(typeof KNS_SOURCE_KEYS)[number], string> = {
+  kns: 'kns',
 };
 
 export const US_SELLER_KEYS: Record<(typeof US_SOURCE_KEYS)[number], string> = {
@@ -138,6 +173,13 @@ export const REVIEWED_REQUEST_CONTEXT: Record<
   citilink: { id: 'citilink-msk_cl-v1', sourceKey: 'citilink', headers: { Cookie: '_space=msk_cl' } },
 };
 
+export const KNS_REQUEST_CONTEXT: Record<
+  (typeof KNS_SOURCE_KEYS)[number],
+  { id: string; sourceKey: string; headers: Record<string, string> }
+> = {
+  kns: { id: 'kns-ru-moscow-v1', sourceKey: 'kns', headers: {} },
+};
+
 export const US_REQUEST_CONTEXT_HEADERS: Readonly<Record<string, string>> = {
   'Accept-Language': 'en-US,en;q=0.9',
 };
@@ -159,6 +201,10 @@ export const US_REQUEST_CONTEXT: Record<
 export const REVIEWED_ADAPTER_BUILDS: Record<(typeof REVIEWED_SOURCE_KEYS)[number], string> = {
   regard: 'regard@2.0.0',
   citilink: 'citilink@2.0.0',
+};
+
+export const KNS_ADAPTER_BUILDS: Record<(typeof KNS_SOURCE_KEYS)[number], string> = {
+  kns: 'kns@1.0.0',
 };
 
 export const US_ADAPTER_BUILDS: Record<(typeof US_SOURCE_KEYS)[number], string> = {
@@ -342,6 +388,7 @@ export interface NormalizedSourceConfig {
 
 export interface ReviewedConfig {
   marketKey: ReviewedMarketKey;
+  deploymentKey: ReviewedDeploymentKey;
   descriptor: ReviewedDeploymentDescriptor;
   catalog: CatalogFixture;
   catalogProjection: CatalogProjection;
@@ -394,6 +441,19 @@ export const US_REVIEWED_PINS = {
   provisionDigest: '7ad63e5dd652a0697a92419ed0876f4b759d90df46019c61eb27635cbd9f43b7',
 } as const;
 
+/**
+ * Authoritative reviewed pins for the supplemental Moscow acquisition deployment ru-moscow-r5
+ * (one board/one route/one source). Derived offline from the standalone literal fixture pair.
+ */
+export const RU_R5_REVIEWED_PINS = {
+  catalogDigest: '77ac392f4124773dea93c831e7954368b38c5f2017df8b3b9e50e044e9f8f28d',
+  semanticConfigDigest: '316120f43b6c790f376f0702fc8839d9f18cd8b61d41c217d823a7ace135e994',
+  boundaryDigests: {
+    kns: '4fd01a5d513a61e14aae1f7892887b863a48bdb07a9f80ea5678708c377b0745',
+  },
+  provisionDigest: 'd818d0c077f616157f3965196779448b0aac1871cd9f4b376c16a69312f48619',
+} as const;
+
 export interface ReviewedDescriptorPins {
   catalogDigest: string;
   semanticConfigDigest: string;
@@ -402,6 +462,8 @@ export interface ReviewedDescriptorPins {
 }
 
 export interface ReviewedDeploymentDescriptor {
+  deploymentKey: ReviewedDeploymentKey;
+  role: ReviewedDeploymentRole;
   marketKey: ReviewedMarketKey;
   watchlistPath: string;
   catalogPath: string;
@@ -446,6 +508,11 @@ function rfCreateAdapter(build: string): Adapter | null {
   return null;
 }
 
+function knsCreateAdapter(build: string): Adapter | null {
+  if (build === KNS_ADAPTER_BUILDS.kns) return new StrictKnsDailyAdapter('1.0.0');
+  return null;
+}
+
 function usCreateAdapter(build: string): Adapter | null {
   if (build === US_ADAPTER_BUILDS.beachaudio) return new BeachAudioAdapter('1.0.0');
   if (build === US_ADAPTER_BUILDS.hssl) return new HsslAdapter('1.0.0');
@@ -455,6 +522,8 @@ function usCreateAdapter(build: string): Adapter | null {
 }
 
 const RF_DESCRIPTOR: ReviewedDeploymentDescriptor = {
+  deploymentKey: 'ru-moscow',
+  role: 'original',
   marketKey: 'ru-moscow',
   watchlistPath: 'fixtures/watchlist-v1.json',
   catalogPath: 'fixtures/catalog/watchlist-v1.json',
@@ -542,6 +611,8 @@ const US_ROUTES_BY_SOURCE = US_SOURCE_KEYS.map((sourceKey) => ({
 const US_ROUTE_MAP = new Map<string, UsProductRoute>(US_ROUTES_BY_SOURCE.map((entry) => [entry.sourceKey, entry.route]));
 
 const US_DESCRIPTOR: ReviewedDeploymentDescriptor = {
+  deploymentKey: 'us-online',
+  role: 'original',
   marketKey: 'us-online',
   watchlistPath: 'fixtures/watchlist-us-v1.json',
   catalogPath: 'fixtures/catalog/watchlist-us-v1.json',
@@ -707,13 +778,183 @@ const US_DESCRIPTOR: ReviewedDeploymentDescriptor = {
   },
 };
 
+const RU_R5_DESCRIPTOR: ReviewedDeploymentDescriptor = {
+  deploymentKey: 'ru-moscow-r5',
+  role: 'supplement',
+  marketKey: 'ru-moscow',
+  watchlistPath: 'fixtures/watchlist-ru-r5.json',
+  catalogPath: 'fixtures/catalog/watchlist-ru-r5.json',
+  watchlistVersion: 'ru-r5',
+  catalogVersion: 'ru-r5',
+  rulesVersion: 'ru-r5',
+  currency: 'RUB',
+  locale: 'ru-RU',
+  channel: 'web',
+  market: {
+    key: 'ru-moscow',
+    country: 'RU',
+    region: 'Москва',
+    displayName: 'Москва',
+    tz: 'Europe/Moscow',
+  },
+  sourceKeys: KNS_SOURCE_KEYS,
+  sellerKeys: KNS_SELLER_KEYS,
+  origins: {
+    kns: KNS_ORIGIN,
+  },
+  policyVersion: 1,
+  boundaryVersion: 1,
+  requestContexts: KNS_REQUEST_CONTEXT,
+  adapterBuilds: KNS_ADAPTER_BUILDS,
+  liveLanguageHeader: 'ru-RU,ru;q=0.9',
+  pins: RU_R5_REVIEWED_PINS,
+  validateCatalogShape(catalog) {
+    const expectedFamilies = [
+      { slug: 'nvidia-geforce-rtx-5060-ti', vendor: 'NVIDIA', model: 'GeForce RTX 5060 Ti' },
+    ];
+    const expectedConfigs = [
+      {
+        slug: 'rtx-5060-ti-16gb-gddr7-desktop',
+        familySlug: 'nvidia-geforce-rtx-5060-ti',
+        vramMiB: 16384,
+        memoryType: 'GDDR7',
+        form: 'desktop',
+      },
+    ];
+    const expectedBoards = [
+      {
+        slug: 'asus-dual-rtx5060ti-o16g',
+        configSlug: 'rtx-5060-ti-16gb-gddr7-desktop',
+        brand: 'ASUS',
+        variant: 'Dual OC 16GB',
+        revision: '',
+        identifiers: [{ kind: 'mpn', namespace: 'global', value: 'DUAL-RTX5060TI-O16G' }],
+      },
+    ];
+    if (
+      catalog.families.length !== 1 ||
+      JSON.stringify(catalog.families) !== JSON.stringify(expectedFamilies) ||
+      catalog.configs.length !== 1 ||
+      JSON.stringify(catalog.configs) !== JSON.stringify(expectedConfigs) ||
+      catalog.boards.length !== 1 ||
+      JSON.stringify(catalog.boards) !== JSON.stringify(expectedBoards)
+    ) {
+      throw new Error(
+        'CONFIG_DRIFT: reviewed ru-moscow-r5 catalog must contain exactly the approved family/configuration/board literals',
+      );
+    }
+  },
+  mapSourceItems({ sourceKey, source, catalog, homepageOrigin, globalMpnBoards }) {
+    if (sourceKey !== 'kns') {
+      throw new Error(`CONFIG_DRIFT: unknown reviewed ru-moscow-r5 source ${sourceKey}`);
+    }
+    if (source.items.length !== 1) {
+      throw new Error('CONFIG_DRIFT: source kns must cover exactly its reviewed product route');
+    }
+    const item = source.items[0]!;
+    if (item.productId !== KNS_REQUIRED.productId) {
+      throw new Error('CONFIG_DRIFT: source kns product ID differs from reviewed route');
+    }
+    if (normalizeMpn(item.mpn) !== normalizeMpn(KNS_REQUIRED.mpn)) {
+      throw new Error('CONFIG_DRIFT: source kns MPN differs from reviewed route');
+    }
+    if (item.url !== KNS_URL) {
+      throw new Error('CONFIG_DRIFT: source kns URL differs from exact reviewed product route');
+    }
+    const origin = urlOrigin(item.url, `${sourceKey} ${item.productId}`);
+    if (origin !== homepageOrigin || origin !== KNS_ORIGIN) {
+      throw new Error('CONFIG_DRIFT: product URL origin mismatch for kns');
+    }
+    const board = catalog.boards.find((candidate) => candidate.slug === KNS_REQUIRED.boardSlug);
+    if (!board) throw new Error('CONFIG_DRIFT: board asus-dual-rtx5060ti-o16g missing from reviewed ru-r5 catalog');
+    if (board.configSlug !== KNS_REQUIRED.configSlug) {
+      throw new Error('CONFIG_DRIFT: configuration mapping mismatch for kns');
+    }
+    const mpnId = board.identifiers.find((id) => id.kind === 'mpn' && id.namespace === 'global');
+    if (!mpnId || normalizeMpn(mpnId.value) !== normalizeMpn(item.mpn)) {
+      throw new Error('CONFIG_DRIFT: MPN mapping mismatch for kns');
+    }
+    const mappedBoard = globalMpnBoards.get(normalizeMpn(item.mpn));
+    if (!mappedBoard || mappedBoard.slug !== board.slug) {
+      throw new Error('CONFIG_DRIFT: MPN mapping mismatch for kns');
+    }
+    return [{ item, board }];
+  },
+  createAdapter: knsCreateAdapter,
+  validateRegionEvidence(regionEvidence, attrs, scopeRegion) {
+    if (scopeRegion !== 'Москва') return { ok: false, code: 'REGION_MISMATCH' };
+    if (attrs.regionStatus === 'REGION_EVIDENCE_UNVERIFIED') {
+      return { ok: false, code: 'REGION_EVIDENCE_UNVERIFIED' };
+    }
+    if (attrs.regionStatus !== undefined) return { ok: false, code: 'REGION_MISMATCH' };
+    if (regionEvidence !== 'Москва') return { ok: false, code: 'REGION_MISMATCH' };
+    return { ok: true, region: scopeRegion };
+  },
+};
+
 export const REVIEWED_DESCRIPTORS: Readonly<Record<ReviewedMarketKey, ReviewedDeploymentDescriptor>> = {
   'ru-moscow': RF_DESCRIPTOR,
   'us-online': US_DESCRIPTOR,
 };
 
+export const REVIEWED_DEPLOYMENT_DESCRIPTORS: Readonly<
+  Record<ReviewedDeploymentKey, ReviewedDeploymentDescriptor>
+> = {
+  'ru-moscow': RF_DESCRIPTOR,
+  'us-online': US_DESCRIPTOR,
+  'ru-moscow-r5': RU_R5_DESCRIPTOR,
+};
+
 export function isReviewedMarketKey(value: string): value is ReviewedMarketKey {
   return (REVIEWED_MARKET_KEYS as readonly string[]).includes(value);
+}
+
+export function isReviewedDeploymentKey(value: string): value is ReviewedDeploymentKey {
+  return (REVIEWED_DEPLOYMENT_KEYS as readonly string[]).includes(value);
+}
+
+export function reviewedDescriptorForDeployment(deploymentKey: string): ReviewedDeploymentDescriptor {
+  if (!isReviewedDeploymentKey(deploymentKey)) {
+    throw new Error(`CONFIG_DRIFT: unknown reviewed deployment: ${deploymentKey}`);
+  }
+  return REVIEWED_DEPLOYMENT_DESCRIPTORS[deploymentKey];
+}
+
+export interface ReviewedDeploymentSelection {
+  marketKey: ReviewedMarketKey;
+  deploymentKey: ReviewedDeploymentKey;
+  descriptor: ReviewedDeploymentDescriptor;
+}
+
+/**
+ * Closed operational selector: GPU_LEDGER_DEPLOYMENT is absent for the market's original or names
+ * an explicit original/matching admitted supplement. GPU_LEDGER_MARKET keeps its default meaning.
+ */
+export function resolveReviewedDeploymentSelector(input: {
+  market?: string | null | undefined;
+  deployment?: string | null | undefined;
+}): ReviewedDeploymentSelection {
+  const marketKey = resolveReviewedMarketKey(input.market);
+  const rawDeployment = input.deployment;
+  if (rawDeployment === undefined || rawDeployment === null || rawDeployment.trim().length === 0) {
+    const deploymentKey = ORIGINAL_DEPLOYMENT_BY_MARKET[marketKey];
+    return {
+      marketKey,
+      deploymentKey,
+      descriptor: REVIEWED_DEPLOYMENT_DESCRIPTORS[deploymentKey],
+    };
+  }
+  const trimmed = rawDeployment.trim();
+  if (!isReviewedDeploymentKey(trimmed)) {
+    throw new Error(`CONFIG_DRIFT: unknown reviewed deployment selector: ${trimmed}`);
+  }
+  const descriptor = REVIEWED_DEPLOYMENT_DESCRIPTORS[trimmed];
+  if (descriptor.marketKey !== marketKey) {
+    throw new Error(
+      `CONFIG_DRIFT: reviewed deployment ${trimmed} does not belong to market ${marketKey}`,
+    );
+  }
+  return { marketKey, deploymentKey: trimmed, descriptor };
 }
 
 /** Parse the operational market selector; absence keeps RF compatibility. */
@@ -749,6 +990,30 @@ export function reviewedRegionForEvidence(
       : { ok: false, code: 'REGION_MISMATCH' };
   }
   return REVIEWED_DESCRIPTORS[marketKey].validateRegionEvidence(regionEvidence, attrs, scopeRegion);
+}
+
+export function reviewedRegionForDeployment(
+  deploymentKey: string,
+  regionEvidence: string,
+  attrs: Record<string, string>,
+  scopeRegion: string | null,
+): { ok: true; region: string | null } | { ok: false; code: 'REGION_EVIDENCE_UNVERIFIED' | 'REGION_MISMATCH' } {
+  if (!isReviewedDeploymentKey(deploymentKey)) {
+    return regionEvidence === scopeRegion
+      ? { ok: true, region: scopeRegion }
+      : { ok: false, code: 'REGION_MISMATCH' };
+  }
+  return REVIEWED_DEPLOYMENT_DESCRIPTORS[deploymentKey].validateRegionEvidence(
+    regionEvidence,
+    attrs,
+    scopeRegion,
+  );
+}
+
+export function reviewedCurrencyForDeployment(deploymentKey: string): string | null {
+  return isReviewedDeploymentKey(deploymentKey)
+    ? REVIEWED_DEPLOYMENT_DESCRIPTORS[deploymentKey].currency
+    : null;
 }
 
 function validateWatchlistAndCatalog(
@@ -1103,6 +1368,7 @@ function buildReviewedConfig(
 
   return {
     marketKey: descriptor.marketKey,
+    deploymentKey: descriptor.deploymentKey,
     descriptor,
     catalog,
     catalogProjection,
@@ -1136,7 +1402,7 @@ function buildReviewedConfig(
 export function buildReviewedConfigFromRaw(
   rawWatchlist: unknown,
   rawCatalog: unknown,
-  options: { safetyPolicy?: SafetyPolicy; marketKey?: string } = {},
+  options: { safetyPolicy?: SafetyPolicy; marketKey?: string; deploymentKey?: string } = {},
 ): ReviewedConfig {
   const inferredMarket =
     rawWatchlist &&
@@ -1144,12 +1410,22 @@ export function buildReviewedConfigFromRaw(
     typeof (rawWatchlist as { market?: { key?: unknown } }).market?.key === 'string'
       ? ((rawWatchlist as { market: { key: string } }).market.key)
       : undefined;
-  const marketKey =
+  const requestedMarket =
     options.marketKey ??
     (inferredMarket !== undefined && isReviewedMarketKey(inferredMarket)
       ? inferredMarket
       : DEFAULT_REVIEWED_MARKET_KEY);
-  const descriptor = reviewedDescriptorForMarket(marketKey);
+  const marketKey = resolveReviewedMarketKey(requestedMarket);
+  let descriptor: ReviewedDeploymentDescriptor;
+  if (options.deploymentKey !== undefined) {
+    const selection = resolveReviewedDeploymentSelector({
+      market: marketKey,
+      deployment: options.deploymentKey,
+    });
+    descriptor = selection.descriptor;
+  } else {
+    descriptor = reviewedDescriptorForMarket(marketKey);
+  }
   const { watchlist, catalog } = validateWatchlistAndCatalog(rawWatchlist, rawCatalog, descriptor);
   return buildReviewedConfig(
     watchlist,
@@ -1160,16 +1436,45 @@ export function buildReviewedConfigFromRaw(
 }
 
 export async function loadReviewedConfig(
-  options: { safetyPolicy?: SafetyPolicy; rootDir?: string; marketKey?: string } = {},
+  options: {
+    safetyPolicy?: SafetyPolicy;
+    rootDir?: string;
+    marketKey?: string;
+    deploymentKey?: string;
+  } = {},
 ): Promise<ReviewedConfig> {
   const root = options.rootDir ?? path.resolve('.');
-  const marketKey = options.marketKey ?? DEFAULT_REVIEWED_MARKET_KEY;
-  const descriptor = reviewedDescriptorForMarket(marketKey);
+  let selection: ReviewedDeploymentSelection;
+  if (options.deploymentKey !== undefined) {
+    if (options.marketKey === undefined) {
+      const descriptor = reviewedDescriptorForDeployment(options.deploymentKey);
+      selection = {
+        marketKey: descriptor.marketKey,
+        deploymentKey: descriptor.deploymentKey,
+        descriptor,
+      };
+    } else {
+      selection = resolveReviewedDeploymentSelector({
+        market: options.marketKey,
+        deployment: options.deploymentKey,
+      });
+    }
+  } else {
+    const marketKey = resolveReviewedMarketKey(options.marketKey);
+    const deploymentKey = ORIGINAL_DEPLOYMENT_BY_MARKET[marketKey];
+    selection = {
+      marketKey,
+      deploymentKey,
+      descriptor: REVIEWED_DEPLOYMENT_DESCRIPTORS[deploymentKey],
+    };
+  }
+  const descriptor = selection.descriptor;
   const watchlistRaw = JSON.parse(await readFile(path.join(root, descriptor.watchlistPath), 'utf8')) as unknown;
   const catalogRaw = JSON.parse(await readFile(path.join(root, descriptor.catalogPath), 'utf8')) as unknown;
   return buildReviewedConfigFromRaw(watchlistRaw, catalogRaw, {
-    ...options,
-    marketKey,
+    ...(options.safetyPolicy !== undefined ? { safetyPolicy: options.safetyPolicy } : {}),
+    marketKey: selection.marketKey,
+    deploymentKey: selection.deploymentKey,
   });
 }
 
@@ -1202,7 +1507,7 @@ export function buildManifest(
 }
 
 export function createReviewedAdapter(build: string): Adapter {
-  for (const descriptor of Object.values(REVIEWED_DESCRIPTORS)) {
+  for (const descriptor of Object.values(REVIEWED_DEPLOYMENT_DESCRIPTORS)) {
     const adapter = descriptor.createAdapter(build);
     if (adapter) return adapter;
   }
@@ -1210,7 +1515,7 @@ export function createReviewedAdapter(build: string): Adapter {
 }
 
 export function reviewedAdapterBuildForSource(sourceKey: string): string {
-  for (const descriptor of Object.values(REVIEWED_DESCRIPTORS)) {
+  for (const descriptor of Object.values(REVIEWED_DEPLOYMENT_DESCRIPTORS)) {
     if (descriptor.adapterBuilds[sourceKey]) return descriptor.adapterBuilds[sourceKey]!;
   }
   throw new Error(`CONFIG_DRIFT: unknown reviewed source ${sourceKey}`);

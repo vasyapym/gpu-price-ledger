@@ -1016,6 +1016,7 @@ async function finishQuarantinedAttempt(
       marketCountry: input.boundary.scope.country,
       marketRegion: input.boundary.scope.region,
       marketKey: input.boundary.marketKey,
+      deploymentKey: ctx.config.deploymentKey,
       marketCurrency: ctx.config.currency,
       scopeSpec: { ...input.boundary.scope, timezone: input.slot.timezone },
       captures: input.boundary.expectedRequests
@@ -1838,6 +1839,7 @@ async function executeDailyRun(
             marketCountry: boundary.scope.country,
             marketRegion: boundary.scope.region,
             marketKey: boundary.marketKey,
+            deploymentKey: ctx.config.deploymentKey,
             marketCurrency: ctx.config.currency,
             scopeSpec: { ...boundary.scope, timezone: slot.timezone },
             captures: byExpected,

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { closeDb, createDb } from '../src/db.js';
 import { createInitialDatabaseProfileGuard } from '../src/domain/profile-guard.js';
-import { loadReviewedConfig, resolveReviewedMarketKey } from '../src/domain/reviewed-config.js';
+import { loadReviewedConfig, resolveReviewedDeploymentSelector } from '../src/domain/reviewed-config.js';
 import { createLiveReadContext } from '../src/domain/read-context.js';
 import { LIVE_READ_PROFILE } from '../src/domain/operation-coverage.js';
 import { createHttpApp } from '../src/http.js';
@@ -27,8 +27,14 @@ let cleanup: (() => Promise<void>) | null = null;
 
 try {
   if (live) {
-    const marketKey = resolveReviewedMarketKey(process.env.GPU_LEDGER_MARKET);
-    const config = await loadReviewedConfig({ marketKey });
+    const selection = resolveReviewedDeploymentSelector({
+      market: process.env.GPU_LEDGER_MARKET,
+      deployment: process.env.GPU_LEDGER_DEPLOYMENT,
+    });
+    const config = await loadReviewedConfig({
+      marketKey: selection.marketKey,
+      deploymentKey: selection.deploymentKey,
+    });
     // DATABASE_URL is read only for the explicitly selected live read-only mode.
     const target = createOperationalDatabase(process.env.DATABASE_URL);
     const db = createDb(target.url);
