@@ -5,6 +5,8 @@ import { BeachAudioAdapter } from './adapter.js';
 
 export const source = defineSource({
   key: 'beachaudio',
+  release: 1,
+  status: 'active',
   market: 'us-online',
   storeName: 'Beach Audio',
   homepage: 'https://www.beachaudio.com',

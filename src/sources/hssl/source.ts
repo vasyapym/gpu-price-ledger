@@ -5,6 +5,8 @@ import { HsslAdapter } from './adapter.js';
 
 export const source = defineSource({
   key: 'hssl',
+  release: 1,
+  status: 'active',
   market: 'us-online',
   storeName: 'HSSL Technologies',
   homepage: 'https://hssl.us',

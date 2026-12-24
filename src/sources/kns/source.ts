@@ -5,6 +5,8 @@ import { StrictKnsDailyAdapter } from './daily-adapter.js';
 
 export const source = defineSource({
   key: 'kns',
+  release: 1,
+  status: 'active',
   market: 'ru-moscow',
   storeName: 'KNS',
   homepage: 'https://www.kns.ru/',

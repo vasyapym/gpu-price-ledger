@@ -5,6 +5,8 @@ import { inspectCitilinkCapture } from './inspect.js';
 
 export const source = defineSource({
   key: 'citilink',
+  release: 1,
+  status: 'active',
   market: 'ru-moscow',
   storeName: 'Ситилинк',
   homepage: 'https://www.citilink.ru',

@@ -5,6 +5,8 @@ import { StaplesAdapter } from './adapter.js';
 
 export const source = defineSource({
   key: 'staples',
+  release: 1,
+  status: 'active',
   market: 'us-online',
   storeName: 'Staples',
   homepage: 'https://www.staples.com',

@@ -5,6 +5,8 @@ import { inspectRegardCapture } from './inspect.js';
 
 export const source = defineSource({
   key: 'regard',
+  release: 1,
+  status: 'active',
   market: 'ru-moscow',
   storeName: 'Регард',
   homepage: 'https://www.regard.ru',

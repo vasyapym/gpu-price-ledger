@@ -5,6 +5,8 @@ import { AsusEshopUsAdapter } from './adapter.js';
 
 export const source = defineSource({
   key: 'asus-eshop-us',
+  release: 1,
+  status: 'active',
   market: 'us-online',
   storeName: 'ASUS eShop USA',
   homepage: 'https://eshop.asus.com',

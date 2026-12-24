@@ -41,3 +41,12 @@ export const moscowOnlyRegion: RegionRule = (regionEvidence, attrs, scopeRegion)
   if (regionEvidence !== 'Москва') return { ok: false, code: 'REGION_MISMATCH' };
   return { ok: true, region: scopeRegion };
 };
+
+const REGION_RULES = { matchScopeRegion, usOnlineRegion, moscowOnlyRegion };
+
+/** Names enter the digest, so a rule whose meaning changes gets a new name. */
+export function regionRuleName(rule: RegionRule): string {
+  const name = Object.entries(REGION_RULES).find(([, known]) => known === rule)?.[0];
+  if (name === undefined) throw new Error('SOURCE_DEFINITION: region rule has no registered name');
+  return name;
+}

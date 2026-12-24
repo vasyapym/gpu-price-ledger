@@ -26,6 +26,10 @@ export interface AdapterRecipe {
 
 export interface SourceDefinition {
   readonly key: string;
+  /** Raise on any contract change. */
+  readonly release: number;
+  /** Never part of the contract digest. */
+  readonly status: 'active' | 'paused' | 'retired';
   readonly market: MarketKey;
   readonly storeName: string;
   readonly homepage: string;
@@ -63,6 +67,9 @@ function urlOrigin(raw: string, label: string): string {
 export function defineSource(d: SourceDefinition): SourceDefinition {
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(d.key)) {
     throw new Error(`SOURCE_DEFINITION: ${d.key} key must be a lowercase slug`);
+  }
+  if (!Number.isSafeInteger(d.release) || d.release < 1) {
+    throw new Error(`SOURCE_DEFINITION: ${d.key} release must be a positive integer`);
   }
   let homepage: URL;
   try {
