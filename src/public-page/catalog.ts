@@ -1,10 +1,10 @@
-/** Editorial labels for this sheet, not an acquisition manifest. */
+import { RF_SHEET_COLUMNS } from '../sources/registry.js';
+
+/** Editorial labels for this sheet, not an acquisition manifest. Store columns are source data. */
 export const market = { key: 'ru-moscow', name: 'Москва', tz: 'Europe/Moscow' } as const;
 
-export const stores = [
-  { key: 'citilink', name: 'Ситилинк' },
-  { key: 'regard', name: 'Регард' },
-] as const;
+export interface Store { readonly key: string; readonly name: string }
+export const stores: readonly Store[] = RF_SHEET_COLUMNS.map((source) => ({ key: source.key, name: source.storeName }));
 
 export const boards = [
   {
@@ -31,5 +31,4 @@ export const boards = [
 ] as const;
 
 export type Board = (typeof boards)[number];
-export type Store = (typeof stores)[number];
 export type BoardScope = Pick<Board, 'configSlug' | 'boardSlug'>;

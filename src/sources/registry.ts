@@ -22,6 +22,10 @@ export const SOURCES: readonly SourceDefinition[] = Object.freeze([
   kns,
 ]);
 
+/** Printed column order of the RF-only sheet and of the archival notice of 2026-12-20: the two
+ * ru-moscow sources admitted by then. Closed: a later source never joins. Live sheet order is SOURCES order. */
+export const RF_SHEET_COLUMNS: readonly SourceDefinition[] = Object.freeze([citilink, regard]);
+
 const BY_KEY = new Map<string, SourceDefinition>();
 for (const source of SOURCES) {
   if (BY_KEY.has(source.key)) {

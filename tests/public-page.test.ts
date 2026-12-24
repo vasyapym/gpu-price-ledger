@@ -2,8 +2,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { safePublicHref } from '../src/domain/public-link.js';
+import { stores } from '../src/public-page/catalog.js';
 import { PublicSheetDeliveryError, renderCombinedSheet } from '../src/public-page/combined-sheet.js';
 import { manualEdition } from '../src/public-page/edition.js';
+import { renderPriceSheet } from '../src/public-page/render.js';
+import { storeLabel } from '../src/public-page/sheet-labels.js';
+import { SOURCES } from '../src/sources/registry.js';
 import { productionPublicSheetMode } from '../src/public-page/production-sheet.js';
 import { marketClock, sheetMoney } from '../src/public-page/sheet-format.js';
 import { renderCombinedPriceSheet, renderManualPriceSheet } from '../src/public-page/two-market-sheet.js';
@@ -377,4 +381,17 @@ test('production and local public command both require paired delivery; manual o
   assert.match(manualCommand, /renderManualPriceSheet\(manualEdition\)/);
   assert.match(manualCommand, /'manual\.html'/);
   assert.doesNotMatch(manualCommand, /DATABASE_URL|portfolio\/shell|page:sync/);
+});
+
+test('store labels and RF columns come from the source registry', () => {
+  assert.deepEqual(stores, [{ key: 'citilink', name: 'Ситилинк' }, { key: 'regard', name: 'Регард' }]);
+  for (const source of SOURCES) assert.equal(storeLabel(source.key, 'other'), source.storeName);
+  assert.equal(storeLabel('manual:corner-shop', 'Corner Shop'), 'Corner Shop');
+  assert.equal(storeLabel('fixture-beach', 'Beach Audio'), 'Beach Audio');
+  const manual = body(renderManualPriceSheet(manualEdition));
+  assert.equal(count(manual, '<bdi>Ситилинк</bdi>'), 3);
+  assert.equal(count(manual, '<bdi>Регард</bdi>'), 3);
+  assert.ok(manual.indexOf('<bdi>Ситилинк</bdi>') < manual.indexOf('<bdi>Регард</bdi>'));
+  assert.doesNotMatch(manual, /KNS/);
+  assert.match(renderPriceSheet(manualEdition), /content="Три модели видеокарт в Москве: Ситилинк и Регард\. На 20 декабря 2026 года, 00:43 МСК, проверенных цен нет\."/);
 });

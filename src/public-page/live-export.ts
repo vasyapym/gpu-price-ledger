@@ -1,6 +1,6 @@
 import { closeDb, createDb } from '../db.js';
 import { loadReviewedConfig } from '../domain/reviewed-config.js';
-import { boards, market, type Store } from './catalog.js';
+import { boards, market } from './catalog.js';
 import type {
   BoardSection,
   HistoricalEdition,
@@ -60,7 +60,7 @@ export async function renderLivePublicSheet(
       condition: 'new',
       terms: 'regular',
       offers: lane.offers.map((offer): PublishedOffer => ({
-        store: { key: offer.store.key as Store['key'] },
+        store: { key: offer.store.key },
         seller: { key: offer.seller.key, name: offer.seller.name },
         config: { slug: offer.board.configSlug as PublishedOffer['config']['slug'] },
         board: { slug: offer.board.slug as PublishedOffer['board']['slug'] },

@@ -25,6 +25,7 @@ import {
   originFor,
   requestContextFor,
   reviewedRequestFor,
+  RF_SHEET_COLUMNS,
   sourceDefinition,
   sourceKeysFor,
   SOURCES,
@@ -288,6 +289,8 @@ test('registry shape, reviewed requests, origins and public links are closed', (
     DEPLOYMENTS.flatMap(([, keys]) => [...keys]).sort(),
     [...ALL_REVIEWED_SOURCE_KEYS].sort(),
   );
+  assert.deepEqual(RF_SHEET_COLUMNS.map((s) => s.key), ['citilink', 'regard']);
+  assert.ok(RF_SHEET_COLUMNS.every((s) => s.market === 'ru-moscow' && SOURCES.includes(s)));
   assert.deepEqual(
     MARKETS.map((market) => market.key),
     [...PUBLIC_CONTRIBUTING_DEPLOYMENTS],
