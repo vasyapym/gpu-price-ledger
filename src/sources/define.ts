@@ -1,0 +1,81 @@
+import type { Adapter } from '../domain/adapter.js';
+import type { MarketKey } from '../markets.js';
+import type { RegionRule } from './region.js';
+
+export interface SourcePolicy {
+  readonly policyVersion: number;
+  readonly rights: string;
+}
+
+export const ADR_0003_POLICY: SourcePolicy = Object.freeze({
+  policyVersion: 1,
+  rights: 'Owner policy ADR 0003: public-page parsing approved for this project',
+});
+
+export interface SourceItem {
+  readonly mpn: string;
+  readonly productId: string;
+  readonly url: string;
+}
+
+export interface AdapterRecipe {
+  readonly version: string;
+  make(version: string): Adapter;
+}
+
+export interface SourceDefinition {
+  readonly key: string;
+  readonly market: MarketKey;
+  readonly storeName: string;
+  readonly homepage: string;
+  readonly trustClass: 'A' | 'B' | 'C';
+  readonly policy: SourcePolicy;
+  readonly assortment: string;
+  readonly requestHeaders?: Readonly<Record<string, string>>;
+  readonly legacyRequestContextId?: string;
+  readonly items: readonly SourceItem[];
+  readonly adapter: AdapterRecipe;
+  readonly verifyRegion: RegionRule;
+}
+
+export function derivedRequestContextId(d: Pick<SourceDefinition, 'key' | 'market'>): string {
+  return `${d.key}-${d.market}-v1`;
+}
+
+function urlOrigin(raw: string, label: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(`SOURCE_DEFINITION: ${label} is not a valid URL`);
+  }
+  return parsed.origin;
+}
+
+export function defineSource(d: SourceDefinition): SourceDefinition {
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(d.key)) {
+    throw new Error(`SOURCE_DEFINITION: ${d.key} key must be a lowercase slug`);
+  }
+  let homepage: URL;
+  try {
+    homepage = new URL(d.homepage);
+  } catch {
+    throw new Error(`SOURCE_DEFINITION: ${d.key} homepage is not a valid URL`);
+  }
+  if (homepage.protocol !== 'https:') {
+    throw new Error(`SOURCE_DEFINITION: ${d.key} homepage must use https`);
+  }
+  if (d.items.length === 0) {
+    throw new Error(`SOURCE_DEFINITION: ${d.key} must declare at least one item`);
+  }
+  const homepageOrigin = homepage.origin;
+  for (const item of d.items) {
+    if (urlOrigin(item.url, `${d.key} item ${item.productId} URL`) !== homepageOrigin) {
+      throw new Error(`SOURCE_DEFINITION: ${d.key} item ${item.productId} URL origin differs from homepage`);
+    }
+  }
+  if (d.legacyRequestContextId !== undefined && d.legacyRequestContextId === derivedRequestContextId(d)) {
+    throw new Error(`SOURCE_DEFINITION: ${d.key} legacyRequestContextId equals the derived id`);
+  }
+  return Object.freeze(d);
+}

@@ -1,0 +1,92 @@
+import type { Adapter } from '../domain/adapter.js';
+import { DailyError } from '../domain/errors.js';
+import { marketFor, type MarketKey } from '../markets.js';
+import { derivedRequestContextId, type SourceDefinition } from './define.js';
+import type { RegionRule } from './region.js';
+import { source as beachaudio } from './beachaudio/source.js';
+import { source as hssl } from './hssl/source.js';
+import { source as staples } from './staples/source.js';
+import { source as asusEshopUs } from './asus-eshop-us/source.js';
+import { source as regard } from './regard/source.js';
+import { source as citilink } from './citilink/source.js';
+import { source as kns } from './kns/source.js';
+
+/** The only list of sources. Order = ALL_REVIEWED_SOURCE_KEYS (tested). */
+export const SOURCES: readonly SourceDefinition[] = Object.freeze([
+  regard,
+  citilink,
+  beachaudio,
+  hssl,
+  staples,
+  asusEshopUs,
+  kns,
+]);
+
+const BY_KEY = new Map<string, SourceDefinition>();
+for (const source of SOURCES) {
+  if (BY_KEY.has(source.key)) {
+    throw new Error(`SOURCE_REGISTRY: duplicate source key ${source.key}`);
+  }
+  BY_KEY.set(source.key, source);
+}
+
+export function sourceDefinition(key: string): SourceDefinition {
+  const found = BY_KEY.get(key);
+  if (found === undefined) {
+    throw new DailyError('UNKNOWN_SOURCE', `unknown reviewed source: ${key}`);
+  }
+  return found;
+}
+
+export const originFor = (key: string): string => new URL(sourceDefinition(key).homepage).origin;
+
+export const sellerKeyFor = (key: string): string => sourceDefinition(key).key;
+
+export const adapterBuildFor = (key: string): string =>
+  `${key}@${sourceDefinition(key).adapter.version}`;
+
+export function requestContextFor(key: string): {
+  id: string;
+  sourceKey: string;
+  headers: Record<string, string>;
+} {
+  const d = sourceDefinition(key);
+  return {
+    id: d.legacyRequestContextId ?? derivedRequestContextId(d),
+    sourceKey: d.key,
+    headers: { ...marketFor(d.market).requestHeaders, ...d.requestHeaders },
+  };
+}
+
+/** Insertion order = keys order, so map order matches today's literals even where a digest would see it. */
+export function deriveMap<K extends string, V>(keys: readonly K[], f: (key: K) => V): Record<K, V> {
+  return Object.fromEntries(keys.map((k) => [k, f(k)])) as Record<K, V>;
+}
+
+/** Same contract as today's rf/us/knsCreateAdapter: a fresh instance for a member's build, otherwise null. */
+export function adapterFactory(keys: readonly string[]): (build: string) => Adapter | null {
+  return (build) => {
+    const key = keys.find((k) => adapterBuildFor(k) === build);
+    if (key === undefined) return null;
+    const { adapter } = sourceDefinition(key);
+    return adapter.make(adapter.version);
+  };
+}
+
+/** Throws CONFIG_DRIFT at load if a key's market != market or the keys' verifyRegion differ; returns the shared rule. */
+export function deploymentRegionRule(market: MarketKey, keys: readonly string[]): RegionRule {
+  if (keys.length === 0) {
+    throw new Error(`CONFIG_DRIFT: deployment for ${market} has no sources`);
+  }
+  const rule = sourceDefinition(keys[0]!).verifyRegion;
+  for (const key of keys) {
+    const source = sourceDefinition(key);
+    if (source.market !== market) {
+      throw new Error(`CONFIG_DRIFT: source ${key} belongs to ${source.market}, not ${market}`);
+    }
+    if (source.verifyRegion !== rule) {
+      throw new Error(`CONFIG_DRIFT: source ${key} has a different region rule`);
+    }
+  }
+  return rule;
+}

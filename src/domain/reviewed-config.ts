@@ -4,15 +4,18 @@ import path from 'node:path';
 import { catalogFixtureSchema, watchlistSchema, type CatalogFixture, type WatchlistSourceFixture } from '../contracts.js';
 import type { Adapter, RequestSpec, SourceScope } from './adapter.js';
 import { normalizeMpn } from './identity.js';
-import { StrictCitilinkDailyAdapter } from '../sources/citilink/daily-adapter.js';
-import { StrictKnsDailyAdapter } from '../sources/kns/daily-adapter.js';
-import { StrictRegardDailyAdapter } from '../sources/regard/daily-adapter.js';
 import { KNS_ORIGIN, KNS_REQUIRED, KNS_URL } from './kns-routes.js';
-import { BeachAudioAdapter } from '../sources/beachaudio/adapter.js';
-import { HsslAdapter } from '../sources/hssl/adapter.js';
-import { StaplesAdapter } from '../sources/staples/adapter.js';
-import { AsusEshopUsAdapter } from '../sources/asus-eshop-us/adapter.js';
 import { US_PRODUCT_ROUTES, US_SOURCE_KEYS, type UsProductRoute } from './us-routes.js';
+import { marketFor } from '../markets.js';
+import {
+  adapterBuildFor,
+  adapterFactory,
+  deploymentRegionRule,
+  deriveMap,
+  originFor,
+  requestContextFor,
+  sellerKeyFor,
+} from '../sources/registry.js';
 
 /** RF descriptor source keys (kept as the legacy exported constant). */
 export const REVIEWED_SOURCE_KEYS = ['regard', 'citilink'] as const;
@@ -62,21 +65,20 @@ export function isPublicContributingDeployment(deploymentKey: ReviewedDeployment
 /** Safety counters roll over on the Moscow civil date regardless of an enrollment's zone. */
 export const REVIEWED_SAFETY_CALENDAR_TIMEZONE = 'Europe/Moscow';
 
-export const REVIEWED_SELLER_KEYS: Record<(typeof REVIEWED_SOURCE_KEYS)[number], string> = {
-  regard: 'regard',
-  citilink: 'citilink',
-};
+export const REVIEWED_SELLER_KEYS: Record<(typeof REVIEWED_SOURCE_KEYS)[number], string> = deriveMap(
+  REVIEWED_SOURCE_KEYS,
+  sellerKeyFor,
+);
 
-export const KNS_SELLER_KEYS: Record<(typeof KNS_SOURCE_KEYS)[number], string> = {
-  kns: 'kns',
-};
+export const KNS_SELLER_KEYS: Record<(typeof KNS_SOURCE_KEYS)[number], string> = deriveMap(
+  KNS_SOURCE_KEYS,
+  sellerKeyFor,
+);
 
-export const US_SELLER_KEYS: Record<(typeof US_SOURCE_KEYS)[number], string> = {
-  beachaudio: 'beachaudio',
-  hssl: 'hssl',
-  staples: 'staples',
-  'asus-eshop-us': 'asus-eshop-us',
-};
+export const US_SELLER_KEYS: Record<(typeof US_SOURCE_KEYS)[number], string> = deriveMap(
+  US_SOURCE_KEYS,
+  sellerKeyFor,
+);
 
 export type SafetyPolicy = {
   version: string;
@@ -168,51 +170,35 @@ export const REVIEWED_SAFETY_POLICY: SafetyPolicy = {
 export const REVIEWED_REQUEST_CONTEXT: Record<
   (typeof REVIEWED_SOURCE_KEYS)[number],
   { id: string; sourceKey: string; headers: Record<string, string> }
-> = {
-  regard: { id: 'regard-moscow-v1', sourceKey: 'regard', headers: {} },
-  citilink: { id: 'citilink-msk_cl-v1', sourceKey: 'citilink', headers: { Cookie: '_space=msk_cl' } },
-};
+> = deriveMap(REVIEWED_SOURCE_KEYS, requestContextFor);
 
 export const KNS_REQUEST_CONTEXT: Record<
   (typeof KNS_SOURCE_KEYS)[number],
   { id: string; sourceKey: string; headers: Record<string, string> }
-> = {
-  kns: { id: 'kns-ru-moscow-v1', sourceKey: 'kns', headers: {} },
-};
+> = deriveMap(KNS_SOURCE_KEYS, requestContextFor);
 
-export const US_REQUEST_CONTEXT_HEADERS: Readonly<Record<string, string>> = {
-  'Accept-Language': 'en-US,en;q=0.9',
-};
+export const US_REQUEST_CONTEXT_HEADERS: Readonly<Record<string, string>> =
+  marketFor('us-online').requestHeaders;
 
 export const US_REQUEST_CONTEXT: Record<
   (typeof US_SOURCE_KEYS)[number],
   { id: string; sourceKey: string; headers: Record<string, string> }
-> = {
-  beachaudio: { id: 'beachaudio-us-online-v1', sourceKey: 'beachaudio', headers: { ...US_REQUEST_CONTEXT_HEADERS } },
-  hssl: { id: 'hssl-us-online-v1', sourceKey: 'hssl', headers: { ...US_REQUEST_CONTEXT_HEADERS } },
-  staples: { id: 'staples-us-online-v1', sourceKey: 'staples', headers: { ...US_REQUEST_CONTEXT_HEADERS } },
-  'asus-eshop-us': {
-    id: 'asus-eshop-us-us-online-v1',
-    sourceKey: 'asus-eshop-us',
-    headers: { ...US_REQUEST_CONTEXT_HEADERS },
-  },
-};
+> = deriveMap(US_SOURCE_KEYS, requestContextFor);
 
-export const REVIEWED_ADAPTER_BUILDS: Record<(typeof REVIEWED_SOURCE_KEYS)[number], string> = {
-  regard: 'regard@2.0.0',
-  citilink: 'citilink@2.0.0',
-};
+export const REVIEWED_ADAPTER_BUILDS: Record<(typeof REVIEWED_SOURCE_KEYS)[number], string> = deriveMap(
+  REVIEWED_SOURCE_KEYS,
+  adapterBuildFor,
+);
 
-export const KNS_ADAPTER_BUILDS: Record<(typeof KNS_SOURCE_KEYS)[number], string> = {
-  kns: 'kns@1.0.0',
-};
+export const KNS_ADAPTER_BUILDS: Record<(typeof KNS_SOURCE_KEYS)[number], string> = deriveMap(
+  KNS_SOURCE_KEYS,
+  adapterBuildFor,
+);
 
-export const US_ADAPTER_BUILDS: Record<(typeof US_SOURCE_KEYS)[number], string> = {
-  beachaudio: 'beachaudio@1.0.0',
-  hssl: 'hssl@1.0.0',
-  staples: 'staples@1.0.0',
-  'asus-eshop-us': 'asus-eshop-us@1.0.0',
-};
+export const US_ADAPTER_BUILDS: Record<(typeof US_SOURCE_KEYS)[number], string> = deriveMap(
+  US_SOURCE_KEYS,
+  adapterBuildFor,
+);
 
 export function validateSafetyPolicy(policy: SafetyPolicy): void {
   const ints = [
@@ -502,50 +488,48 @@ export interface ReviewedDeploymentDescriptor {
   ): { ok: true; region: string | null } | { ok: false; code: 'REGION_EVIDENCE_UNVERIFIED' | 'REGION_MISMATCH' };
 }
 
-function rfCreateAdapter(build: string): Adapter | null {
-  if (build === REVIEWED_ADAPTER_BUILDS.regard) return new StrictRegardDailyAdapter('2.0.0');
-  if (build === REVIEWED_ADAPTER_BUILDS.citilink) return new StrictCitilinkDailyAdapter('2.0.0');
-  return null;
+function marketFields(
+  key: ReviewedMarketKey,
+): Pick<ReviewedDeploymentDescriptor, 'marketKey' | 'currency' | 'locale' | 'channel' | 'market'> {
+  const m = marketFor(key);
+  return {
+    marketKey: key,
+    currency: m.currency,
+    locale: m.locale,
+    channel: m.channel,
+    market: {
+      key: m.key,
+      country: m.country,
+      region: m.region,
+      displayName: m.displayName,
+      tz: m.tz,
+    },
+  };
 }
 
-function knsCreateAdapter(build: string): Adapter | null {
-  if (build === KNS_ADAPTER_BUILDS.kns) return new StrictKnsDailyAdapter('1.0.0');
-  return null;
-}
-
-function usCreateAdapter(build: string): Adapter | null {
-  if (build === US_ADAPTER_BUILDS.beachaudio) return new BeachAudioAdapter('1.0.0');
-  if (build === US_ADAPTER_BUILDS.hssl) return new HsslAdapter('1.0.0');
-  if (build === US_ADAPTER_BUILDS.staples) return new StaplesAdapter('1.0.0');
-  if (build === US_ADAPTER_BUILDS['asus-eshop-us']) return new AsusEshopUsAdapter('1.0.0');
-  return null;
+function sourceFields(
+  market: ReviewedMarketKey,
+  keys: readonly ReviewedSourceKey[],
+): Pick<ReviewedDeploymentDescriptor, 'sourceKeys' | 'origins' | 'createAdapter' | 'validateRegionEvidence'> {
+  return {
+    sourceKeys: keys,
+    origins: deriveMap(keys, originFor),
+    createAdapter: adapterFactory(keys),
+    validateRegionEvidence: deploymentRegionRule(market, keys),
+  };
 }
 
 const RF_DESCRIPTOR: ReviewedDeploymentDescriptor = {
   deploymentKey: 'ru-moscow',
   role: 'original',
-  marketKey: 'ru-moscow',
   watchlistPath: 'fixtures/watchlist-v1.json',
   catalogPath: 'fixtures/catalog/watchlist-v1.json',
   watchlistVersion: '1',
   catalogVersion: REVIEWED_CATALOG_VERSION,
   rulesVersion: REVIEWED_RULES_VERSION,
-  currency: 'RUB',
-  locale: 'ru-RU',
-  channel: 'web',
-  market: {
-    key: 'ru-moscow',
-    country: 'RU',
-    region: 'Москва',
-    displayName: 'Москва',
-    tz: 'Europe/Moscow',
-  },
-  sourceKeys: REVIEWED_SOURCE_KEYS,
+  ...marketFields('ru-moscow'),
+  ...sourceFields('ru-moscow', REVIEWED_SOURCE_KEYS),
   sellerKeys: REVIEWED_SELLER_KEYS,
-  origins: {
-    regard: 'https://www.regard.ru',
-    citilink: 'https://www.citilink.ru',
-  },
   policyVersion: 1,
   boundaryVersion: 1,
   requestContexts: REVIEWED_REQUEST_CONTEXT,
@@ -594,13 +578,6 @@ const RF_DESCRIPTOR: ReviewedDeploymentDescriptor = {
     }
     return items;
   },
-  createAdapter: rfCreateAdapter,
-  validateRegionEvidence(regionEvidence, attrs, scopeRegion) {
-    if (regionEvidence === scopeRegion) return { ok: true, region: scopeRegion };
-    return attrs.regionStatus === 'REGION_EVIDENCE_UNVERIFIED'
-      ? { ok: false, code: 'REGION_EVIDENCE_UNVERIFIED' }
-      : { ok: false, code: 'REGION_MISMATCH' };
-  },
 };
 
 const US_ROUTES_BY_SOURCE = US_SOURCE_KEYS.map((sourceKey) => ({
@@ -613,25 +590,14 @@ const US_ROUTE_MAP = new Map<string, UsProductRoute>(US_ROUTES_BY_SOURCE.map((en
 const US_DESCRIPTOR: ReviewedDeploymentDescriptor = {
   deploymentKey: 'us-online',
   role: 'original',
-  marketKey: 'us-online',
   watchlistPath: 'fixtures/watchlist-us-v1.json',
   catalogPath: 'fixtures/catalog/watchlist-us-v1.json',
   watchlistVersion: 'us-1',
   catalogVersion: US_CATALOG_VERSION,
   rulesVersion: US_RULES_VERSION,
-  currency: 'USD',
-  locale: 'en-US',
-  channel: 'web',
-  market: {
-    key: 'us-online',
-    country: 'US',
-    region: null,
-    displayName: 'United States',
-    tz: 'America/New_York',
-  },
-  sourceKeys: US_SOURCE_KEYS,
+  ...marketFields('us-online'),
+  ...sourceFields('us-online', US_SOURCE_KEYS),
   sellerKeys: US_SELLER_KEYS,
-  origins: Object.fromEntries(US_SOURCE_KEYS.map((sourceKey) => [sourceKey, US_PRODUCT_ROUTES[sourceKey].origin])),
   policyVersion: 1,
   boundaryVersion: 1,
   requestContexts: US_REQUEST_CONTEXT,
@@ -759,49 +725,19 @@ const US_DESCRIPTOR: ReviewedDeploymentDescriptor = {
     }
     return [{ item, board }];
   },
-  createAdapter: usCreateAdapter,
-  validateRegionEvidence(regionEvidence, attrs) {
-    if (regionEvidence === 'US-online' && attrs.regionStatus === 'verified') {
-      return { ok: true, region: null };
-    }
-    if (
-      regionEvidence.length === 0 ||
-      attrs.regionStatus === undefined ||
-      attrs.regionStatus === 'REGION_EVIDENCE_UNVERIFIED'
-    ) {
-      return { ok: false, code: 'REGION_EVIDENCE_UNVERIFIED' };
-    }
-    if (attrs.regionStatus !== 'verified') {
-      return { ok: false, code: 'REGION_EVIDENCE_UNVERIFIED' };
-    }
-    return { ok: false, code: 'REGION_MISMATCH' };
-  },
 };
 
 const RU_R5_DESCRIPTOR: ReviewedDeploymentDescriptor = {
   deploymentKey: 'ru-moscow-r5',
   role: 'supplement',
-  marketKey: 'ru-moscow',
   watchlistPath: 'fixtures/watchlist-ru-r5.json',
   catalogPath: 'fixtures/catalog/watchlist-ru-r5.json',
   watchlistVersion: 'ru-r5',
   catalogVersion: 'ru-r5',
   rulesVersion: 'ru-r5',
-  currency: 'RUB',
-  locale: 'ru-RU',
-  channel: 'web',
-  market: {
-    key: 'ru-moscow',
-    country: 'RU',
-    region: 'Москва',
-    displayName: 'Москва',
-    tz: 'Europe/Moscow',
-  },
-  sourceKeys: KNS_SOURCE_KEYS,
+  ...marketFields('ru-moscow'),
+  ...sourceFields('ru-moscow', KNS_SOURCE_KEYS),
   sellerKeys: KNS_SELLER_KEYS,
-  origins: {
-    kns: KNS_ORIGIN,
-  },
   policyVersion: 1,
   boundaryVersion: 1,
   requestContexts: KNS_REQUEST_CONTEXT,
@@ -879,16 +815,6 @@ const RU_R5_DESCRIPTOR: ReviewedDeploymentDescriptor = {
       throw new Error('CONFIG_DRIFT: MPN mapping mismatch for kns');
     }
     return [{ item, board }];
-  },
-  createAdapter: knsCreateAdapter,
-  validateRegionEvidence(regionEvidence, attrs, scopeRegion) {
-    if (scopeRegion !== 'Москва') return { ok: false, code: 'REGION_MISMATCH' };
-    if (attrs.regionStatus === 'REGION_EVIDENCE_UNVERIFIED') {
-      return { ok: false, code: 'REGION_EVIDENCE_UNVERIFIED' };
-    }
-    if (attrs.regionStatus !== undefined) return { ok: false, code: 'REGION_MISMATCH' };
-    if (regionEvidence !== 'Москва') return { ok: false, code: 'REGION_MISMATCH' };
-    return { ok: true, region: scopeRegion };
   },
 };
 
