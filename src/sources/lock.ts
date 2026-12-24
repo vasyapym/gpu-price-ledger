@@ -6,15 +6,14 @@ import { SOURCES } from './registry.js';
 
 export const LOCK_FILE = fileURLToPath(new URL('./sources.lock.json', import.meta.url));
 
-const CATALOG_FILES = ['watchlist-v1.json', 'watchlist-us-v1.json', 'watchlist-ru-r5.json'] as const;
+/** Repository-relative; rows are only ever appended. */
+export const CATALOG_PATH = 'data/catalog.json';
 
 export type SourceLock = Readonly<Record<string, string>>;
 
 export function readCatalogs(): readonly CatalogFixture[] {
-  return CATALOG_FILES.map((file) => {
-    const path = fileURLToPath(new URL(`../../fixtures/catalog/${file}`, import.meta.url));
-    return catalogFixtureSchema.parse(JSON.parse(readFileSync(path, 'utf8'))) as CatalogFixture;
-  });
+  const file = fileURLToPath(new URL(`../../${CATALOG_PATH}`, import.meta.url));
+  return [catalogFixtureSchema.parse(JSON.parse(readFileSync(file, 'utf8'))) as CatalogFixture];
 }
 
 export function formatLock(lock: SourceLock): string {
