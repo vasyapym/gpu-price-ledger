@@ -1,6 +1,7 @@
 import { ADR_0003_POLICY, defineSource } from '../define.js';
 import { matchScopeRegion } from '../region.js';
 import { StrictRegardDailyAdapter } from './daily-adapter.js';
+import { inspectRegardCapture } from './inspect.js';
 
 export const source = defineSource({
   key: 'regard',
@@ -22,4 +23,5 @@ export const source = defineSource({
   ],
   adapter: { version: '2.0.0', make: (version) => new StrictRegardDailyAdapter(version) },
   verifyRegion: matchScopeRegion,
+  inspectCapture: inspectRegardCapture,
 });

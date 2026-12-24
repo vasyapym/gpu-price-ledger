@@ -1,5 +1,6 @@
 import type { Adapter, DailyRequiredRequest } from '../domain/adapter.js';
 import type { MarketKey } from '../markets.js';
+import type { CaptureInspector } from './capture-inspect.js';
 import type { RegionRule } from './region.js';
 
 export interface SourcePolicy {
@@ -42,6 +43,7 @@ export interface SourceDefinition {
   readonly items: readonly SourceItem[];
   readonly adapter: AdapterRecipe;
   readonly verifyRegion: RegionRule;
+  readonly inspectCapture?: CaptureInspector;
 }
 
 export function derivedRequestContextId(d: Pick<SourceDefinition, 'key' | 'market'>): string {

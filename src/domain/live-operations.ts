@@ -5,8 +5,16 @@ import type { DailyContext } from './daily-clock.js';
 import { DailyError } from './errors.js';
 import { filesystemAvailableBytes, readVerifiedEvidence } from './evidence.js';
 import { verifyLiveEvidenceRoot } from './live-evidence.js';
-import { parseInertHtml, screenInertDenial } from '../sources/html-document.js';
-import { readRegardRegionEvidence } from '../sources/regard/daily-adapter.js';
+import { HtmlDocumentError, parseInertHtml, screenInertDenial, type InertDocument } from '../sources/html-document.js';
+import { findSource } from '../sources/registry.js';
+import {
+  asRecord,
+  inspectCaptureGeneric,
+  sanitizeInspectionIssues,
+  sanitizeInspectionRecord,
+  type InspectionIssue,
+  type InspectionScalar,
+} from '../sources/capture-inspect.js';
 import type { WriterSession } from './writer-session.js';
 
 function isBinaryName(name: string): boolean {
@@ -139,7 +147,16 @@ export async function storageReport(
   };
 }
 
-export interface CaptureInspectionReport {
+export interface CaptureBodyInspection {
+  physicalClassification: string;
+  scriptCount: number;
+  scriptTypes: string[];
+  authoritativePaths: Record<string, InspectionScalar>;
+  selectedDiagnostics: Record<string, InspectionScalar>;
+  issues: InspectionIssue[];
+}
+
+export interface CaptureInspectionReport extends CaptureBodyInspection {
   ledgerId: string;
   captureId: string;
   sourceKey: string;
@@ -151,41 +168,50 @@ export interface CaptureInspectionReport {
   status: number;
   fetchedAt: string;
   verifiedAt: string;
-  physicalClassification: string;
   sizeBytes: string;
   bodyHash: string;
   storageKey: string;
   evidenceStatus: string;
-  scriptCount: number;
-  scriptTypes: string[];
-  authoritativePaths: {
-    regardProductJsonLd: boolean;
-    regardProductCount: number | null;
-    citilinkNextData: boolean;
-    citilinkProductBase: boolean;
-    citilinkCity: boolean;
-  };
-  selectedDiagnostics: {
-    productId: string | null;
-    selectedCityId: string | null;
-    selectedCityName: string | null;
-    productPriceCurrentPresent: boolean | null;
-    regionStatus: string | null;
-  };
-  issues: Array<{ code: string; locator: string }>;
 }
 
-function boundedScalar(value: unknown, max = 128): string | null {
-  if (typeof value !== 'string' && typeof value !== 'number') return null;
-  const text = String(value).normalize('NFKC').trim();
-  if (!text || text.length > max || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text)) return null;
-  return text;
-}
-
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
+export function inspectCaptureBytes(input: {
+  sourceKey: string;
+  requestKey: string;
+  expectedRequest: Readonly<Record<string, unknown>> | null;
+  bytes: Uint8Array | null;
+}): CaptureBodyInspection {
+  let doc: InertDocument;
+  try {
+    if (!input.bytes) throw new Error('EVIDENCE_UNAVAILABLE');
+    doc = parseInertHtml(input.bytes);
+  } catch (error) {
+    const code = error instanceof HtmlDocumentError ? error.code
+      : error instanceof Error && /^[A-Z][A-Z0-9_]+$/.test(error.message) ? error.message
+      : 'INVALID_BODY';
+    return {
+      physicalClassification: code,
+      scriptCount: 0,
+      scriptTypes: [],
+      authoritativePaths: {},
+      selectedDiagnostics: {},
+      issues: [{ code, locator: 'document' }],
+    };
+  }
+  const scriptTypes = [...new Set(
+    doc.scripts.map((s) => (s.type ?? '').split(';', 1)[0]!.trim().toLowerCase()).filter(Boolean),
+  )].sort();
+  const denial = screenInertDenial(doc);
+  const frameIssues: InspectionIssue[] = denial ? [{ code: denial, locator: 'document' }] : [];
+  const inspector = findSource(input.sourceKey)?.inspectCapture ?? inspectCaptureGeneric;
+  const result = inspector({ doc, requestKey: input.requestKey, expectedRequest: input.expectedRequest });
+  return {
+    physicalClassification: 'OK',
+    scriptCount: doc.scripts.length,
+    scriptTypes,
+    authoritativePaths: sanitizeInspectionRecord(result.authoritativePaths),
+    selectedDiagnostics: sanitizeInspectionRecord(result.selectedDiagnostics),
+    issues: [...frameIssues, ...sanitizeInspectionIssues(result.issues)],
+  };
 }
 
 export async function inspectCaptureById(
@@ -226,11 +252,10 @@ export async function inspectCaptureById(
     .where('c.id', '=', input.captureId)
     .executeTakeFirst();
   if (!row || !row.body_hash) throw new DailyError('NOT_FOUND', `capture not found: ${input.captureId}`);
-  const manifest = record(row.manifest);
+  const manifest = asRecord(row.manifest);
   const expectedRequests = Array.isArray(manifest?.expectedRequests) ? manifest.expectedRequests : [];
-  const expectedInManifest = expectedRequests.some(
-    (request) => record(request)?.key === row.request_key,
-  );
+  const expectedRequest = expectedRequests.map(asRecord).find((item) => item?.key === row.request_key) ?? null;
+  const expectedInManifest = expectedRequest !== null;
   let bytes: Uint8Array | null = null;
   let evidenceStatus = 'ok';
   try {
@@ -244,150 +269,12 @@ export async function inspectCaptureById(
     const message = error instanceof Error ? error.message : String(error);
     evidenceStatus = message.split(':', 1)[0] ?? 'EVIDENCE_CORRUPT';
   }
-  let doc;
-  let physicalClassification = 'OK';
-  try {
-    if (!bytes) throw new Error('EVIDENCE_UNAVAILABLE');
-    doc = parseInertHtml(bytes);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    physicalClassification = /^[A-Z][A-Z0-9_]+$/.test(message) ? message : 'INVALID_BODY';
-    return {
-      ledgerId: session.ledgerId,
-      captureId: row.id,
-      sourceKey: row.sourceKey,
-      scopeId: row.scopeId,
-      runId: row.run_id,
-      localDate: row.local_date,
-      requestKey: row.request_key,
-      expectedInManifest,
-      status: Number(row.status),
-      fetchedAt: new Date(row.fetched_at).toISOString(),
-      verifiedAt: new Date(row.verified_at).toISOString(),
-      physicalClassification,
-      sizeBytes: String(row.size_bytes),
-      bodyHash: row.body_hash,
-      storageKey: row.storage_key,
-      evidenceStatus,
-      scriptCount: 0,
-      scriptTypes: [],
-      authoritativePaths: {
-        regardProductJsonLd: false,
-        regardProductCount: null,
-        citilinkNextData: false,
-        citilinkProductBase: false,
-        citilinkCity: false,
-      },
-      selectedDiagnostics: {
-        productId: null,
-        selectedCityId: null,
-        selectedCityName: null,
-        productPriceCurrentPresent: null,
-        regionStatus: null,
-      },
-      issues: [{ code: physicalClassification, locator: 'document' }],
-    };
-  }
-  const scriptTypes = [...new Set(doc.scripts.map((script) => (script.type ?? '').split(';', 1)[0]!.trim().toLowerCase()).filter(Boolean))].sort();
-  const issues: Array<{ code: string; locator: string }> = [];
-  const denial = screenInertDenial(doc);
-  if (denial) issues.push({ code: denial, locator: 'document' });
-  const isRegard = row.sourceKey === 'regard';
-  const isCitilink = row.sourceKey === 'citilink';
-  let regardProductCount: number | null = null;
-  let productId: string | null = null;
-  let selectedCityId: string | null = null;
-  let selectedCityName: string | null = null;
-  let productPriceCurrentPresent: boolean | null = null;
-  let regionStatus: string | null = null;
-  let citilinkNextData = false;
-  let citilinkProductBase = false;
-  let citilinkCity = false;
-
-  if (isRegard) {
-    const ld = doc.scripts.filter(
-      (script) => (script.type ?? '').split(';', 1)[0]?.trim().toLowerCase() === 'application/ld+json',
-    );
-    let products = 0;
-    for (const script of ld) {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(script.text);
-      } catch {
-        issues.push({ code: 'JSONLD_PARSE_ERROR', locator: 'script[application/ld+json]' });
-        continue;
-      }
-      const visit = (value: unknown): void => {
-        if (Array.isArray(value)) {
-          for (const entry of value) visit(entry);
-          return;
-        }
-        const obj = record(value);
-        if (!obj) return;
-        const type = obj['@type'];
-        const product = type === 'Product' || (Array.isArray(type) && type.includes('Product'));
-        if (product) {
-          products += 1;
-          const sku = boundedScalar(obj.sku, 32);
-          if (sku && (productId === null || productId === sku)) productId = sku;
-        }
-        if (Object.hasOwn(obj, '@graph')) visit(obj['@graph']);
-      };
-      visit(parsed);
-    }
-    regardProductCount = products;
-    if (products === 0) issues.push({ code: 'STRUCTURE_UNRECOGNIZED', locator: 'jsonld:Product' });
-    const region = readRegardRegionEvidence(doc);
-    if (region.verified) {
-      regionStatus = 'verified';
-      selectedCityId = region.townId;
-      selectedCityName = region.townName;
-    } else {
-      regionStatus = 'REGION_EVIDENCE_UNVERIFIED';
-    }
-  } else if (isCitilink) {
-    const nextScripts = doc.scripts.filter((script) => script.id === '__NEXT_DATA__');
-    citilinkNextData = nextScripts.length === 1;
-    if (nextScripts.length > 1) issues.push({ code: 'STRUCTURE_UNRECOGNIZED', locator: 'script#__NEXT_DATA__ duplicate' });
-    if (!citilinkNextData) issues.push({ code: 'STRUCTURE_UNRECOGNIZED', locator: 'script#__NEXT_DATA__' });
-    const script = nextScripts[0];
-    if (script) {
-      try {
-        const parsed = JSON.parse(script.text) as unknown;
-        const initialState = record(record(record(parsed)?.props)?.initialState);
-        const city = record(
-          record(record(record(initialState?.layoutMain)?.cityList)?.payload)?.city,
-        );
-        const productBase = record(
-          record(record(record(record(initialState?.productPage)?.productHeader)?.payload)?.productBase),
-        );
-        citilinkProductBase = productBase !== null;
-        citilinkCity = city !== null;
-        if (productBase) {
-          productId = boundedScalar(productBase.id, 32);
-          const price = record(productBase.price);
-          productPriceCurrentPresent = price ? Object.hasOwn(price, 'current') : false;
-        }
-        if (city) {
-          selectedCityId = boundedScalar(city.id ?? city.spaceId, 32);
-          selectedCityName = boundedScalar(city.name, 128);
-          regionStatus =
-            selectedCityId === 'msk_cl' && selectedCityName === 'Москва' ? 'verified' : 'invalid';
-        }
-        if (!productBase) issues.push({ code: 'STRUCTURE_UNRECOGNIZED', locator: 'props.initialState.productPage.productHeader.payload.productBase' });
-        if (!city) issues.push({ code: 'REGION_EVIDENCE_MISSING', locator: 'props.initialState.layoutMain.cityList.payload.city' });
-      } catch {
-        issues.push({ code: 'NEXT_DATA_PARSE_ERROR', locator: 'script#__NEXT_DATA__' });
-      }
-    }
-  } else {
-    const expectedRequest = expectedRequests
-      .map((item) => record(item))
-      .find((item) => item?.key === row.request_key);
-    productId = boundedScalar(expectedRequest?.productId, 128);
-    productPriceCurrentPresent = null;
-    regionStatus = null;
-  }
+  const body = inspectCaptureBytes({
+    sourceKey: row.sourceKey,
+    requestKey: row.request_key,
+    expectedRequest,
+    bytes,
+  });
   return {
     ledgerId: session.ledgerId,
     captureId: row.id,
@@ -400,27 +287,15 @@ export async function inspectCaptureById(
     status: Number(row.status),
     fetchedAt: new Date(row.fetched_at).toISOString(),
     verifiedAt: new Date(row.verified_at).toISOString(),
-    physicalClassification,
+    physicalClassification: body.physicalClassification,
     sizeBytes: String(row.size_bytes),
     bodyHash: row.body_hash,
     storageKey: row.storage_key,
     evidenceStatus,
-    scriptCount: doc.scripts.length,
-    scriptTypes,
-    authoritativePaths: {
-      regardProductJsonLd: isRegard && regardProductCount !== null && regardProductCount > 0,
-      regardProductCount,
-      citilinkNextData,
-      citilinkProductBase,
-      citilinkCity,
-    },
-    selectedDiagnostics: {
-      productId,
-      selectedCityId,
-      selectedCityName,
-      productPriceCurrentPresent,
-      regionStatus,
-    },
-    issues,
+    scriptCount: body.scriptCount,
+    scriptTypes: body.scriptTypes,
+    authoritativePaths: body.authoritativePaths,
+    selectedDiagnostics: body.selectedDiagnostics,
+    issues: body.issues,
   };
 }

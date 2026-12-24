@@ -1,6 +1,7 @@
 import { ADR_0003_POLICY, defineSource } from '../define.js';
 import { matchScopeRegion } from '../region.js';
 import { StrictCitilinkDailyAdapter } from './daily-adapter.js';
+import { inspectCitilinkCapture } from './inspect.js';
 
 export const source = defineSource({
   key: 'citilink',
@@ -25,4 +26,5 @@ export const source = defineSource({
   ],
   adapter: { version: '2.0.0', make: (version) => new StrictCitilinkDailyAdapter(version) },
   verifyRegion: matchScopeRegion,
+  inspectCapture: inspectCitilinkCapture,
 });
