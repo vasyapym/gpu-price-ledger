@@ -1,6 +1,7 @@
 import { sql, type Transaction } from 'kysely';
 import type { Db, Database } from '../db.js';
 import { migrateToLatest } from '../db/migrate.js';
+import { DailyError } from './errors.js';
 import {
   DEFAULT_REVIEWED_MARKET_KEY,
   resolveReviewedDeploymentSelector,
@@ -28,6 +29,9 @@ export interface LedgerIdentity {
 
 export const SYNTHETIC_FIXTURE_SOURCE_KEY = 'demo-mall';
 export const FIXTURE_BOOTSTRAP_ACTOR = 'fixture-bootstrap';
+export const LEDGER_SCHEMA_CONTRACT = 2;
+export const V1_LEDGER =
+  'V1_LEDGER: schema contract 1. Run an initialized v1 ledger from the ledger-v1 tag; an empty one needs npm run migrate first.';
 
 type Executor = Db | Transaction<Database>;
 
@@ -62,7 +66,8 @@ export async function getLedgerIdentity(db: Executor): Promise<LedgerIdentity> {
   if (!identity) {
     throw new Error('Database is not initialized (ledger schema missing); run migrations first.');
   }
-  if (identity.schemaContract !== 1) {
+  if (identity.schemaContract === 1) throw new DailyError('CONFIG_DRIFT', V1_LEDGER);
+  if (identity.schemaContract !== LEDGER_SCHEMA_CONTRACT) {
     throw new Error(`Unsupported ledger schema contract ${identity.schemaContract}`);
   }
   return identity;

@@ -3,7 +3,7 @@ import type { DailyContext } from './daily-clock.js';
 import { addDaysIso, localDateAt, parseIsoDateStrict } from './daily-calendar.js';
 import { DailyError } from './errors.js';
 import type { Tx } from './executor.js';
-import { getLedgerIdentity, type LedgerProfile } from './profile-guard.js';
+import { LEDGER_SCHEMA_CONTRACT, getLedgerIdentity, type LedgerProfile } from './profile-guard.js';
 import { originFor } from '../sources/registry.js';
 import { ALL_REVIEWED_SOURCE_KEYS, type ReviewedBoundary, type ReviewedConfig, type ReviewedSourceKey } from './reviewed-config.js';
 import { ensureMarket, ensurePolicy, ensureScope, ensureSource } from './registry.js';
@@ -647,7 +647,8 @@ export async function disableSourceStandalone(
     connectionString,
     async (query) => {
       const identity = await query<{ ledger_id: string; profile: string }>(
-        `select ledger_id::text, profile from ledger_identity where singleton`,
+        `select ledger_id::text, profile from ledger_identity where singleton and schema_contract = $1`,
+        [LEDGER_SCHEMA_CONTRACT],
       );
       const profile = identity.rows[0]?.profile;
       const ledgerId = identity.rows[0]?.ledger_id ?? '';

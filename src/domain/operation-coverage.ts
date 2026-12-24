@@ -1,6 +1,7 @@
 import { sql } from 'kysely';
 import type { Db } from '../db.js';
 import type { Executor } from './executor.js';
+import { LEDGER_SCHEMA_CONTRACT } from './profile-guard.js';
 import {
   addDaysIso,
   daysBetweenIso,
@@ -1111,7 +1112,7 @@ async function assertLedgerIdentity(tx: Executor, profile: LedgerReadProfile): P
   let profileRows: string[];
   try {
     const result = await sql<{ profile: string }>`
-      select profile from ledger_identity where singleton
+      select profile from ledger_identity where singleton and schema_contract = ${LEDGER_SCHEMA_CONTRACT}
     `.execute(tx);
     profileRows = result.rows.map((row) => row.profile);
   } catch {

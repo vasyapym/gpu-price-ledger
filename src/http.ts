@@ -17,7 +17,7 @@ import { NestFactory } from '@nestjs/core';
 import type { INestApplication } from '@nestjs/common';
 import { sql } from 'kysely';
 import type { Db } from './db.js';
-import type { DatabaseProfileGuard } from './domain/profile-guard.js';
+import { LEDGER_SCHEMA_CONTRACT, type DatabaseProfileGuard } from './domain/profile-guard.js';
 import { getCoverage, getHomeOffers, getOffers, listConfigs, listMarkets } from './domain/query.js';
 import { createLiveReadContext, type ReadContext } from './domain/read-context.js';
 import { renderShoppingPage } from './domain/render.js';
@@ -245,7 +245,7 @@ export class AppController {
     parseReadQuery(queryString(request), new Set());
     try {
       const result = await sql<{ profile: string }>`
-        select profile from ledger_identity where singleton
+        select profile from ledger_identity where singleton and schema_contract = ${LEDGER_SCHEMA_CONTRACT}
       `.execute(this.db);
       if (
         result.rows.length === 1 &&

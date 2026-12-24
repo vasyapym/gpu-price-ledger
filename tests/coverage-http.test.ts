@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { INestApplication } from '@nestjs/common';
+import { sql } from 'kysely';
 import { closeDb, createDb, type Db } from '../src/db.ts';
+import { migrateToLatest } from '../src/db/migrate.ts';
 import { migrateFixtureDatabase } from '../src/domain/profile-guard.ts';
 import { createReadContext } from '../src/domain/read-context.ts';
 import {
@@ -387,5 +389,42 @@ test('readiness and read routes fail closed with safe 503 payloads when the data
     await closeDb(db);
     // The embedded target may already be stopped by the test; stop is idempotent.
     await target.stop().catch(() => {});
+  }
+});
+
+test('a v1-classified database is refused by the direct profile readers', async () => {
+  const migrations = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-v1-http-'));
+  const target = await createFixtureDatabase();
+  const db = createDb(target.url);
+  let app: INestApplication | null = null;
+  try {
+    for (const name of ['0001_init.sql', '0002_daily_ledger.sql', '0003_live_watchlist.sql']) {
+      await writeFile(path.join(migrations, name), await readFile(path.resolve('db/migrations', name), 'utf8'));
+    }
+    await migrateToLatest(db, migrations);
+    await sql`
+      update ledger_identity set profile = 'fixture', initialized_at = now(), initialized_by = 'test' where singleton
+    `.execute(db);
+    app = await createHttpApp(db, {
+      ledgerProfile: FIXTURE_READ_PROFILE,
+      readContextResolver: () => createReadContext('2026-12-18T22:30:00.000Z', 'live'),
+    });
+    const url = await listen(app);
+    const health = await fetch(`${url}/health`);
+    assert.equal(health.status, 503);
+    assertNoStore(health);
+    assert.deepEqual(await health.json(), { status: 'unavailable', database: 'unavailable' });
+    for (const endpoint of ['/v1/operation/coverage?market=ru-moscow']) {
+      const response = await fetch(`${url}${endpoint}`);
+      assert.equal(response.status, 503, endpoint);
+      assertNoStore(response);
+      const body = await errorJson(response);
+      assert.equal(body.error.code, 'READ_UNAVAILABLE');
+    }
+  } finally {
+    if (app) await app.close();
+    await closeDb(db);
+    await target.stop();
+    await rm(migrations, { recursive: true, force: true });
   }
 });

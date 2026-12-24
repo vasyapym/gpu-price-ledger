@@ -6,7 +6,7 @@ import { migrateToLatest } from '../src/db/migrate.js';
 import { seedCatalog } from '../src/domain/catalog.js';
 import { DailyError } from '../src/domain/errors.js';
 import { ingestSyntheticFeed } from '../src/domain/ingest.js';
-import { migrateFixtureDatabase } from '../src/domain/profile-guard.js';
+import { LEDGER_SCHEMA_CONTRACT, V1_LEDGER, migrateFixtureDatabase } from '../src/domain/profile-guard.js';
 import { ClockSkewError, SessionError, runWithWriterSession } from '../src/domain/writer-session.js';
 import { createFixtureDatabase, createOperationalDatabase } from './lib/embedded-db.js';
 
@@ -14,6 +14,7 @@ const SUPPORTED_MIGRATIONS = new Set([
   '0001_init.sql',
   '0002_daily_ledger.sql',
   '0003_live_watchlist.sql',
+  '0004_source_release.sql',
 ]);
 
 async function runOperationalMigrate(url: string, migrationsDir: string): Promise<string[]> {
@@ -51,10 +52,15 @@ async function runOperationalMigrate(url: string, migrationsDir: string): Promis
         select to_regclass('public.ledger_identity') is not null as present
       `.execute(db);
       if (identity.rows[0]?.present === true) {
-        const contract = await sql<{ contract: number }>`
-          select schema_contract as contract from ledger_identity where singleton
+        const rows = await sql<{ contract: number; profile: string }>`
+          select schema_contract as contract, profile from ledger_identity where singleton
         `.execute(db);
-        if (Number(contract.rows[0]?.contract) !== 1) {
+        const row = rows.rows[0];
+        const contract = Number(row?.contract);
+        if (contract === 1 && row?.profile !== 'unclassified') {
+          throw new DailyError('CONFIG_DRIFT', V1_LEDGER);
+        }
+        if (contract !== 1 && contract !== LEDGER_SCHEMA_CONTRACT) {
           throw new DailyError('CONFIG_DRIFT', 'future or unsupported ledger schema contract');
         }
       }

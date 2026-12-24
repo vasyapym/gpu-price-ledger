@@ -11,6 +11,7 @@ import { closeDb, createDb } from '../src/db.ts';
 import { migrateToLatest } from '../src/db/migrate.ts';
 import { DailyError } from '../src/domain/errors.ts';
 import { disableSourceStandalone } from '../src/domain/daily-ledger.ts';
+import { LEDGER_SCHEMA_CONTRACT } from '../src/domain/profile-guard.ts';
 import { attemptNeedsAttention, collectExitCode } from '../src/domain/daily-collect.ts';
 import { buildManifest } from '../src/domain/reviewed-config.ts';
 import {
@@ -179,7 +180,7 @@ async function writeSyntheticCheckpoint(
     checkpointId: '20261219T000000Z-test',
     profile: 'simulation',
     ledgerId: 'ledger',
-    schemaContract: 1,
+    schemaContract: LEDGER_SCHEMA_CONTRACT,
     storeId: null,
     evaluatedAt: '2031-03-08T00:00:00.000Z',
     databaseArchive: { path: 'ledger.dump', bytes: String(dump.length), sha256: sha(dump) },
@@ -909,7 +910,7 @@ test('shared populated recovery scenario has corrected history, isolated bad cel
     assert.equal(snapshot.shoppingTwoSourceConfigs, 3);
     assert.equal(snapshot.sequenceSafety.ok, true);
     assert.equal(snapshot.sequenceSafety.requiredTablesPresent, true);
-    assert.equal(snapshot.schemaMigrations.length, 3);
+    assert.equal(snapshot.schemaMigrations.length, 4);
     assert.equal(
       snapshot.schemaMigrations.some((row) => row.filename === '0003_live_watchlist.sql'),
       true,
@@ -1074,7 +1075,7 @@ test('checkpoint verifier checks archive, reviewed config, live dotfile and body
       checkpointId: '20261219T000000Z-test',
       profile: 'live',
       ledgerId: 'ledger',
-      schemaContract: 1,
+      schemaContract: LEDGER_SCHEMA_CONTRACT,
       storeId: 'store',
       databaseArchive: { path: 'ledger.dump', bytes: String(dump.length), sha256: sha(dump) },
       reviewedFiles: {

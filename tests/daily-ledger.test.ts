@@ -416,6 +416,10 @@ test('0002 migration preserves populated 0001 legacy rows and refuses promotion/
         `.execute(db),
       /classified|cannot classify populated ledger/,
     );
+    const liveSql = await readFile(path.resolve('db/migrations/0003_live_watchlist.sql'), 'utf8');
+    await sql.raw(liveSql).execute(db);
+    const releaseSql = await readFile(path.resolve('db/migrations/0004_source_release.sql'), 'utf8');
+    await sql.raw(releaseSql).execute(db);
     const identity = await getLedgerIdentity(db);
     assert.equal(identity.profile, 'unclassified');
   } finally {

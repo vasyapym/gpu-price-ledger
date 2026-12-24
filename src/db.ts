@@ -126,6 +126,13 @@ export interface Database {
     trust_class: 'A' | 'B' | 'C';
     reviewed_at: Timestamp;
   };
+  source_release: {
+    source_key: string;
+    release: number;
+    contract_digest: string;
+    contract: unknown;
+    admitted_at: OptionalTimestamp;
+  };
   scope: {
     id: Generated<string>;
     source_id: string;

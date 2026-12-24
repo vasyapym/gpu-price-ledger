@@ -47,7 +47,7 @@ function runMigrateCli(databaseUrl?: string, extraEnv: Record<string, string> = 
   });
 }
 
-test('operational migrate CLI applies the three supported migrations, is idempotent, and compares to disk', async () => {
+test('operational migrate CLI applies the four supported migrations, is idempotent, and compares to disk', async () => {
   const target = await createFixtureDatabase();
   const db = createDb(target.url);
   try {
@@ -62,6 +62,7 @@ test('operational migrate CLI applies the three supported migrations, is idempot
       '0001_init.sql',
       '0002_daily_ledger.sql',
       '0003_live_watchlist.sql',
+      '0004_source_release.sql',
     ]);
 
     const rows = await sql<{ filename: string }>`
@@ -71,10 +72,11 @@ test('operational migrate CLI applies the three supported migrations, is idempot
       '0001_init.sql',
       '0002_daily_ledger.sql',
       '0003_live_watchlist.sql',
+      '0004_source_release.sql',
     ]);
     const identity = await getLedgerIdentity(db);
     assert.equal(identity.profile, 'unclassified');
-    assert.equal(identity.schemaContract, 1);
+    assert.equal(identity.schemaContract, 2);
 
     const repeat = await runMigrateCli(target.url);
     assert.equal(repeat.exitCode, 0, repeat.stderr);
@@ -85,7 +87,7 @@ test('operational migrate CLI applies the three supported migrations, is idempot
   }
 });
 
-test('operational migrate CLI upgrades an existing 0001/0002 database with only 0003', async () => {
+test('operational migrate CLI upgrades an existing 0001/0002 database with only 0003 and 0004', async () => {
   const target = await createFixtureDatabase();
   const db = createDb(target.url);
   try {
@@ -101,12 +103,14 @@ test('operational migrate CLI upgrades an existing 0001/0002 database with only 
     assert.equal(upgrade.exitCode, 0, upgrade.stderr);
     assert.deepEqual((JSON.parse(upgrade.stdout) as { migrationsApplied: string[] }).migrationsApplied, [
       '0003_live_watchlist.sql',
+      '0004_source_release.sql',
     ]);
     const applied = await sql<{ filename: string }>`select filename from schema_migrations order by filename`.execute(db);
     assert.deepEqual(applied.rows.map((row) => row.filename), [
       '0001_init.sql',
       '0002_daily_ledger.sql',
       '0003_live_watchlist.sql',
+      '0004_source_release.sql',
     ]);
   } finally {
     await closeDb(db);
