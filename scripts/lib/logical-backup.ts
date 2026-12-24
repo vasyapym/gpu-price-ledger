@@ -27,6 +27,7 @@ import {
   DEFAULT_REVIEWED_MARKET_KEY,
   resolveReviewedDeploymentSelector,
   reviewedDescriptorForDeployment,
+  readDeploymentCatalog,
   reviewedDescriptorForMarket,
   type ReviewedConfig,
   type ReviewedSourceKey,
@@ -134,10 +135,12 @@ export async function loadReviewedConfigSnapshot(
           }).descriptor
       : reviewedDescriptorForMarket(marketKey);
   const watchlistRaw = await readFile(path.join(rootDir, descriptor.watchlistPath));
-  const catalogRaw = await readFile(path.join(rootDir, descriptor.catalogPath));
+  const catalog = await readDeploymentCatalog(descriptor, rootDir);
+  // The deployment's reviewed subset: stable when the shared catalog grows.
+  const catalogRaw = Buffer.from(`${JSON.stringify(catalog, null, 2)}\n`, 'utf8');
   const config = buildReviewedConfigFromRaw(
     JSON.parse(watchlistRaw.toString('utf8')) as unknown,
-    JSON.parse(catalogRaw.toString('utf8')) as unknown,
+    catalog,
     {
       marketKey: descriptor.marketKey,
       ...(options.deploymentKey !== undefined

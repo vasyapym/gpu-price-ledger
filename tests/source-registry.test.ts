@@ -9,6 +9,7 @@ import {
   KNS_SELLER_KEYS,
   loadReviewedConfig,
   PUBLIC_CONTRIBUTING_DEPLOYMENTS,
+  readDeploymentCatalog,
   REVIEWED_ADAPTER_BUILDS,
   REVIEWED_REQUEST_CONTEXT,
   REVIEWED_SELLER_KEYS,
@@ -258,7 +259,7 @@ for (const [dep, keys] of DEPLOYMENTS) {
     const raw = JSON.parse(await readFile(d.watchlistPath, 'utf8')) as {
       sources: Record<string, unknown>;
     } & Record<string, unknown>;
-    const catalog = JSON.parse(await readFile(d.catalogPath, 'utf8')) as unknown;
+    const catalog = await readDeploymentCatalog(d);
     const sources = Object.fromEntries(keys.map((key) => [key, fixtureSource(key)]));
     assert.deepEqual(sources, raw.sources);
     const derived = buildReviewedConfigFromRaw(

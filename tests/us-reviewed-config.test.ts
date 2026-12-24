@@ -11,6 +11,7 @@ import {
   REVIEWED_PINS,
   REVIEWED_SAFETY_POLICY,
   resolveReviewedMarketKey,
+  readDeploymentCatalog,
   reviewedAdapterBuildForSource,
   reviewedCurrencyForMarket,
   reviewedDescriptorForMarket,
@@ -301,7 +302,7 @@ test('US descriptor validates approved catalog, routes, per-source subsets, reci
 
 test('US descriptor rejects swapped routes, missing or extra products, duplicate identifiers, drift and wrong market fields', async () => {
   const watchlist = JSON.parse(await readFile(path.resolve('fixtures/watchlist-us-v1.json'), 'utf8')) as Record<string, any>;
-  const catalog = JSON.parse(await readFile(path.resolve('fixtures/catalog/watchlist-us-v1.json'), 'utf8')) as Record<string, any>;
+  const catalog = (await readDeploymentCatalog(reviewedDescriptorForMarket('us-online'))) as unknown as Record<string, any>;
   const build = (w: unknown, c: unknown) =>
     buildReviewedConfigFromRaw(w, c, { marketKey: 'us-online' });
   await loadReviewedConfig({ marketKey: 'us-online' });

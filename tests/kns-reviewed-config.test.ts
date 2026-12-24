@@ -11,9 +11,11 @@ import {
   KNS_REQUEST_CONTEXT,
   loadReviewedConfig,
   PUBLIC_CONTRIBUTING_DEPLOYMENTS,
+  readDeploymentCatalog,
   resolveReviewedDeploymentSelector,
   REVIEWED_DEPLOYMENT_KEYS,
   reviewedDescriptorForDeployment,
+  reviewedDescriptorForMarket,
   reviewedAdapterBuildForSource,
   reviewedRegionForDeployment,
   RU_R5_REVIEWED_PINS,
@@ -174,13 +176,13 @@ test('ru-moscow-r5 supplemental descriptor validates exact one-board literals an
   );
 });
 
-test('ru-r5 fixture pair is an exact standalone selection from the original catalog', async () => {
-  const original = JSON.parse(await readFile(path.resolve('fixtures/catalog/watchlist-v1.json'), 'utf8')) as {
+test('ru-r5 catalog selection is an exact standalone part of the Moscow selection', async () => {
+  const original = (await readDeploymentCatalog(reviewedDescriptorForMarket('ru-moscow'))) as unknown as {
     families: Array<Record<string, unknown>>;
     configs: Array<Record<string, unknown>>;
     boards: Array<Record<string, unknown>>;
   };
-  const supplement = JSON.parse(await readFile(path.resolve('fixtures/catalog/watchlist-ru-r5.json'), 'utf8')) as {
+  const supplement = (await readDeploymentCatalog(reviewedDescriptorForDeployment('ru-moscow-r5'))) as unknown as {
     version: string;
     families: Array<Record<string, unknown>>;
     configs: Array<Record<string, unknown>>;
@@ -233,7 +235,7 @@ test('ru-r5 fixture pair is an exact standalone selection from the original cata
 
 test('ru-moscow-r5 descriptor rejects fixture drift, extra identities and mismatched selectors', async () => {
   const watchlist = JSON.parse(await readFile(path.resolve('fixtures/watchlist-ru-r5.json'), 'utf8')) as Record<string, any>;
-  const catalog = JSON.parse(await readFile(path.resolve('fixtures/catalog/watchlist-ru-r5.json'), 'utf8')) as Record<string, any>;
+  const catalog = (await readDeploymentCatalog(reviewedDescriptorForDeployment('ru-moscow-r5'))) as unknown as Record<string, any>;
   const build = (w: unknown, c: unknown, deploymentKey = 'ru-moscow-r5') =>
     buildReviewedConfigFromRaw(w, c, { marketKey: 'ru-moscow', deploymentKey });
 

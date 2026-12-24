@@ -16,8 +16,9 @@ import {
   sellerKeyFor,
   sourceDefinition,
   sourceKeysFor,
+  SOURCES,
 } from '../sources/registry.js';
-import { assertSourceLock } from '../sources/lock.js';
+import { CATALOG_PATH, assertSourceLock } from '../sources/lock.js';
 
 /** RF descriptor source keys (kept as the legacy exported constant). */
 export const REVIEWED_SOURCE_KEYS = ['regard', 'citilink'] as const;
@@ -453,7 +454,6 @@ export interface ReviewedDeploymentDescriptor {
   role: ReviewedDeploymentRole;
   marketKey: ReviewedMarketKey;
   watchlistPath: string;
-  catalogPath: string;
   watchlistVersion: string;
   catalogVersion: string;
   rulesVersion: string;
@@ -524,7 +524,6 @@ const RF_DESCRIPTOR: ReviewedDeploymentDescriptor = {
   deploymentKey: 'ru-moscow',
   role: 'original',
   watchlistPath: 'fixtures/watchlist-v1.json',
-  catalogPath: 'fixtures/catalog/watchlist-v1.json',
   watchlistVersion: '1',
   catalogVersion: REVIEWED_CATALOG_VERSION,
   rulesVersion: REVIEWED_RULES_VERSION,
@@ -579,7 +578,6 @@ const US_DESCRIPTOR: ReviewedDeploymentDescriptor = {
   deploymentKey: 'us-online',
   role: 'original',
   watchlistPath: 'fixtures/watchlist-us-v1.json',
-  catalogPath: 'fixtures/catalog/watchlist-us-v1.json',
   watchlistVersion: 'us-1',
   catalogVersion: US_CATALOG_VERSION,
   rulesVersion: US_RULES_VERSION,
@@ -719,7 +717,6 @@ const RU_R5_DESCRIPTOR: ReviewedDeploymentDescriptor = {
   deploymentKey: 'ru-moscow-r5',
   role: 'supplement',
   watchlistPath: 'fixtures/watchlist-ru-r5.json',
-  catalogPath: 'fixtures/catalog/watchlist-ru-r5.json',
   watchlistVersion: 'ru-r5',
   catalogVersion: 'ru-r5',
   rulesVersion: 'ru-r5',
@@ -1348,6 +1345,32 @@ export function buildReviewedConfigFromRaw(
   );
 }
 
+/** The part of the single catalog that one v1 deployment reviews, in file order. */
+export async function readDeploymentCatalog(
+  descriptor: ReviewedDeploymentDescriptor,
+  root = path.resolve('.'),
+): Promise<CatalogFixture> {
+  const all = catalogFixtureSchema.parse(
+    JSON.parse(await readFile(path.join(root, CATALOG_PATH), 'utf8')),
+  );
+  const keys = new Set<string>(descriptor.sourceKeys);
+  const mpns = new Set(
+    SOURCES.filter((source) => keys.has(source.key)).flatMap((source) =>
+      source.items.map((item) => normalizeMpn(item.mpn)),
+    ),
+  );
+  const boards = all.boards.filter((board) =>
+    board.identifiers.some(
+      (id) => id.kind === 'mpn' && id.namespace === 'global' && mpns.has(normalizeMpn(id.value)),
+    ),
+  );
+  const configSlugs = new Set(boards.map((board) => board.configSlug));
+  const configs = all.configs.filter((config) => configSlugs.has(config.slug));
+  const familySlugs = new Set(configs.map((config) => config.familySlug));
+  const families = all.families.filter((family) => familySlugs.has(family.slug));
+  return { version: descriptor.catalogVersion, families, configs, boards };
+}
+
 export async function loadReviewedConfig(
   options: {
     safetyPolicy?: SafetyPolicy;
@@ -1384,8 +1407,8 @@ export async function loadReviewedConfig(
   }
   const descriptor = selection.descriptor;
   const watchlistRaw = JSON.parse(await readFile(path.join(root, descriptor.watchlistPath), 'utf8')) as unknown;
-  const catalogRaw = JSON.parse(await readFile(path.join(root, descriptor.catalogPath), 'utf8')) as unknown;
-  return buildReviewedConfigFromRaw(watchlistRaw, catalogRaw, {
+  const catalog = await readDeploymentCatalog(descriptor, root);
+  return buildReviewedConfigFromRaw(watchlistRaw, catalog, {
     ...(options.safetyPolicy !== undefined ? { safetyPolicy: options.safetyPolicy } : {}),
     marketKey: selection.marketKey,
     deploymentKey: selection.deploymentKey,

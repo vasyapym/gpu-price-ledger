@@ -29,6 +29,8 @@ import { createReadContext } from '../src/domain/read-context.ts';
 import {
   createReviewedAdapter,
   loadReviewedConfig,
+  readDeploymentCatalog,
+  reviewedDescriptorForMarket,
   REVIEWED_SAFETY_POLICY,
   US_REVIEWED_PINS,
   type ReviewedConfig,
@@ -917,8 +919,8 @@ test('US shopping/coverage read paths exclude observations in a non-reviewed cur
   const evidenceDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-us-synthetic-'));
   try {
     await migrateFixtureDatabase(db, path.resolve('db/migrations'));
-    const catalogRaw = JSON.parse(await readFile(path.resolve('fixtures/catalog/watchlist-us-v1.json'), 'utf8'));
-    await seedCatalog(db, catalogRaw as never);
+    const catalogRaw = await readDeploymentCatalog(reviewedDescriptorForMarket('us-online'));
+    await seedCatalog(db, catalogRaw);
     const rawFeed = {
       synthetic: true,
       capturedAt: '2026-12-20T15:00:00.000Z',

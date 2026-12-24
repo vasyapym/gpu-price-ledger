@@ -3,6 +3,7 @@ import path from 'node:path';
 import { watchlistSchema, type WatchlistFixture } from '../../src/contracts.ts';
 import type { Db } from '../../src/db.ts';
 import { seedCatalog } from '../../src/domain/catalog.ts';
+import { readDeploymentCatalog, reviewedDescriptorForMarket } from '../../src/domain/reviewed-config.ts';
 import type { ReadContext } from '../../src/domain/read-context.ts';
 import { ingestSourceSnapshot, type SnapshotCaptureInput, type SnapshotIngestResult } from '../../src/domain/source-ingest.ts';
 import { CitilinkAdapter, citilinkSeeds } from '../../src/sources/citilink/adapter.ts';
@@ -31,8 +32,8 @@ export async function ingestWatchlistFixtures(
   evidenceDir: string,
   scheduledForOverride?: string,
 ): Promise<WatchlistFixtureIngestResult> {
-  const catalog = JSON.parse(await readFile(path.resolve('fixtures/catalog/watchlist-v1.json'), 'utf8')) as unknown;
-  await seedCatalog(db, catalog as never);
+  const catalog = await readDeploymentCatalog(reviewedDescriptorForMarket('ru-moscow'));
+  await seedCatalog(db, catalog);
   const watchlist = watchlistSchema.parse(
     JSON.parse(await readFile(path.resolve('fixtures/watchlist-v1.json'), 'utf8')),
   );

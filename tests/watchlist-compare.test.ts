@@ -6,6 +6,7 @@ import path from 'node:path';
 import { watchlistSchema } from '../src/contracts.ts';
 import { closeDb, createDb } from '../src/db.ts';
 import { migrateFixtureDatabase } from '../src/domain/profile-guard.ts';
+import { readDeploymentCatalog, reviewedDescriptorForMarket } from '../src/domain/reviewed-config.ts';
 import type { Adapter } from '../src/domain/adapter.ts';
 import { seedCatalog } from '../src/domain/catalog.ts';
 import { getOffers } from '../src/domain/query.ts';
@@ -25,7 +26,7 @@ test('Regard + Citilink common Moscow RF scope: config-level, exact-board, fresh
   const evidenceDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-watchlist-evidence-'));
   try {
     await migrateFixtureDatabase(db, path.resolve('db/migrations'));
-    const catalog = JSON.parse(await readFile(path.resolve('fixtures/catalog/watchlist-v1.json'), 'utf8')) as unknown;
+    const catalog = await readDeploymentCatalog(reviewedDescriptorForMarket('ru-moscow'));
     await seedCatalog(db, catalog as never);
     const watchlist = watchlistSchema.parse(
       JSON.parse(await readFile(path.resolve('fixtures/watchlist-v1.json'), 'utf8')),

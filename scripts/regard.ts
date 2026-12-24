@@ -4,6 +4,7 @@ import { watchlistSchema } from '../src/contracts.js';
 import { closeDb, createDb } from '../src/db.js';
 import { migrateFixtureDatabase } from '../src/domain/profile-guard.js';
 import { seedCatalog } from '../src/domain/catalog.js';
+import { readDeploymentCatalog, reviewedDescriptorForMarket } from '../src/domain/reviewed-config.js';
 import { getOffers, getOffersWithProvenance } from '../src/domain/query.js';
 import { renderShoppingPage } from '../src/domain/render.js';
 import { ingestSourceSnapshot } from '../src/domain/source-ingest.js';
@@ -16,7 +17,6 @@ import {
 import { loadRegardFixtureCaptures, regardDefinitionFromWatchlist } from './lib/regard-captures.js';
 
 const migrationsDir = path.resolve('db/migrations');
-const catalogPath = path.resolve('fixtures/catalog/watchlist-v1.json');
 const watchlistPath = path.resolve('fixtures/watchlist-v1.json');
 const evidenceDir = path.resolve('.local/evidence');
 const outputDir = path.resolve('.local');
@@ -26,8 +26,8 @@ const db = createDb(fixtureDb.url);
 
 try {
   const applied = await migrateFixtureDatabase(db, migrationsDir);
-  const catalog = JSON.parse(await readFile(catalogPath, 'utf8')) as unknown;
-  await seedCatalog(db, catalog as never);
+  const catalog = await readDeploymentCatalog(reviewedDescriptorForMarket('ru-moscow'));
+  await seedCatalog(db, catalog);
   const watchlist = watchlistSchema.parse(JSON.parse(await readFile(watchlistPath, 'utf8')));
   const regard = watchlist.sources['regard'];
   if (!regard) throw new Error('watchlist-v1.json has no regard source');

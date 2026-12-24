@@ -39,6 +39,8 @@ import { assertFixtureLedger, createInitialDatabaseProfileGuard, getLedgerIdenti
 import {
   buildReviewedConfigFromRaw,
   loadReviewedConfig,
+  readDeploymentCatalog,
+  reviewedDescriptorForMarket,
   REVIEWED_SAFETY_POLICY,
   type ReviewedConfig,
   type SafetyPolicy,
@@ -228,7 +230,7 @@ async function replay(
 
 test('reviewed config pins reject independently mutated URL, board, header, region and policy', async () => {
   const watchlist = JSON.parse(await readFile(path.resolve('fixtures/watchlist-v1.json'), 'utf8')) as Record<string, any>;
-  const catalog = JSON.parse(await readFile(path.resolve('fixtures/catalog/watchlist-v1.json'), 'utf8')) as Record<string, any>;
+  const catalog = (await readDeploymentCatalog(reviewedDescriptorForMarket('ru-moscow'))) as unknown as Record<string, any>;
   await loadReviewedConfig();
 
   // Mutate watchlist URL directly.
