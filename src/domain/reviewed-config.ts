@@ -17,6 +17,7 @@ import {
   sourceDefinition,
   sourceKeysFor,
 } from '../sources/registry.js';
+import { assertSourceLock } from '../sources/lock.js';
 
 /** RF descriptor source keys (kept as the legacy exported constant). */
 export const REVIEWED_SOURCE_KEYS = ['regard', 'citilink'] as const;
@@ -1355,6 +1356,7 @@ export async function loadReviewedConfig(
     deploymentKey?: string;
   } = {},
 ): Promise<ReviewedConfig> {
+  assertSourceLock();
   const root = options.rootDir ?? path.resolve('.');
   let selection: ReviewedDeploymentSelection;
   if (options.deploymentKey !== undefined) {
