@@ -20,8 +20,9 @@ import {
   US_REQUEST_CONTEXT,
   US_SELLER_KEYS,
 } from '../src/domain/reviewed-config.ts';
-import { US_PRODUCT_ROUTES, US_SOURCE_KEYS, type UsSourceKey } from '../src/domain/us-routes.ts';
+import { US_SOURCE_KEYS, usRoute, type UsSourceKey } from './helpers/us-fixtures.ts';
 import { createLiveAcquisition } from '../src/domain/native-acquisition.ts';
+import { sourceDefinition } from '../src/sources/registry.ts';
 
 test('RF golden descriptor regression preserves every reviewed digest, normalized input and adapter version', async () => {
   const config = await loadReviewedConfig();
@@ -205,9 +206,9 @@ test('US descriptor validates approved catalog, routes, per-source subsets, reci
   };
   for (const sourceKey of US_SOURCE_KEYS) {
     const source = config.sources[sourceKey]!;
-    const route = US_PRODUCT_ROUTES[sourceKey];
+    const route = usRoute(sourceKey);
     assert.equal(source.storeName, expectedStoreNames[sourceKey]);
-    assert.equal(source.homepage, route.homepage);
+    assert.equal(source.homepage, sourceDefinition(sourceKey).homepage);
     assert.equal(source.sellerKey, US_SELLER_KEYS[sourceKey]);
     assert.equal(source.locale, 'en-US');
     assert.equal(source.channel, 'web');
@@ -216,7 +217,7 @@ test('US descriptor validates approved catalog, routes, per-source subsets, reci
     assert.equal(source.trustClass, 'B');
     assert.equal(source.boundaryVersion, 1);
     assert.equal(source.enabled, true);
-    assert.equal(source.assortment, route.assortment);
+    assert.equal(source.assortment, sourceDefinition(sourceKey).assortment);
     assert.equal(source.assortment, `watchlist:${route.configSlug}`);
     assert.equal(source.requestContextId, `${sourceKey}-us-online-v1`);
     assert.deepEqual(source.items, [
@@ -233,7 +234,7 @@ test('US descriptor validates approved catalog, routes, per-source subsets, reci
     const { boundary, boundaryDigest } = config.boundary(sourceKey);
     assert.match(boundaryDigest, /^[0-9a-f]{64}$/);
     assert.equal(boundary.marketKey, 'us-online');
-    assert.equal(boundary.sourceHomepage, route.homepage);
+    assert.equal(boundary.sourceHomepage, sourceDefinition(sourceKey).homepage);
     assert.equal(boundary.adapterBuild, `${sourceKey}@1.0.0`);
     assert.equal(boundary.rulesVersion, 'us-1');
     assert.equal(boundary.catalogVersion, 'us-1');
@@ -456,7 +457,7 @@ test('US live acquisition transmits exact reviewed routes and en-US headers cook
   assert.equal(seen.length, 4);
   for (const [index, call] of seen.entries()) {
     const sourceKey = US_SOURCE_KEYS[index]!;
-    const route = US_PRODUCT_ROUTES[sourceKey];
+    const route = usRoute(sourceKey);
     const init = call.init;
     const headers = init.headers as Record<string, string>;
     assert.equal(call.url, route.url);

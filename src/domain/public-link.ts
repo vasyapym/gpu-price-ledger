@@ -1,5 +1,4 @@
-import { isReviewedKnsProductUrl } from './kns-routes.js';
-import { isReviewedUsProductUrl, isUsSourceKey } from './us-routes.js';
+import { findSource, originFor } from '../sources/registry.js';
 
 /** Validate a stored public product link without inventing a fallback link. */
 export function validatePublicProductUrl(raw: unknown, sourceKey?: string): string | null {
@@ -18,17 +17,12 @@ export function validatePublicProductUrl(raw: unknown, sourceKey?: string): stri
   if (parsed.username || parsed.password) return null;
   if (parsed.port) return null;
   if (parsed.hash) return null;
-  if (sourceKey === 'regard' && parsed.origin !== 'https://www.regard.ru') return null;
-  if (sourceKey === 'citilink' && parsed.origin !== 'https://www.citilink.ru') return null;
-  if (sourceKey === 'kns') {
-    if (parsed.origin !== 'https://www.kns.ru') return null;
-    if (!isReviewedKnsProductUrl(value)) return null;
+  const source = sourceKey === undefined ? undefined : findSource(sourceKey);
+  if (source === undefined) return value; // no key or unknown key: generic gate only
+  if (source.publicLink === 'origin') {
+    return parsed.origin === originFor(source.key) ? value : null;
   }
-  if (sourceKey !== undefined && isUsSourceKey(sourceKey)) {
-    if (parsed.search) return null;
-    if (!isReviewedUsProductUrl(sourceKey, value)) return null;
-  }
-  return value;
+  return source.items.some((item) => item.url === value) ? value : null;
 }
 
 export function safePublicHref(raw: unknown, sourceKey?: string): string | null {

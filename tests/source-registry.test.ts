@@ -19,11 +19,17 @@ import {
   US_SELLER_KEYS,
   type ReviewedDeploymentKey,
 } from '../src/domain/reviewed-config.ts';
-import { US_PRODUCT_ROUTES, US_SOURCE_KEYS } from '../src/domain/us-routes.ts';
-import { KNS_ORIGIN, KNS_REQUIRED, KNS_SCOPE, KNS_URL } from '../src/domain/kns-routes.ts';
-import { reviewedOriginForSourceKey } from '../src/domain/reviewed-origins.ts';
 import { MARKETS, marketFor } from '../src/markets.ts';
-import { sourceDefinition, SOURCES, originFor, adapterBuildFor, requestContextFor } from '../src/sources/registry.ts';
+import {
+  adapterBuildFor,
+  originFor,
+  requestContextFor,
+  reviewedRequestFor,
+  sourceDefinition,
+  sourceKeysFor,
+  SOURCES,
+} from '../src/sources/registry.ts';
+import { REVIEWED_SCOPE } from '../src/sources/kns/request.ts';
 import type { RegionVerdict } from '../src/sources/region.ts';
 import { StrictRegardDailyAdapter } from '../src/sources/regard/daily-adapter.ts';
 import { StrictCitilinkDailyAdapter } from '../src/sources/citilink/daily-adapter.ts';
@@ -271,7 +277,9 @@ for (const [dep, keys] of DEPLOYMENTS) {
   });
 }
 
-test('registry shape and v1 route/origin modules agree', () => {
+test('registry shape, reviewed requests, origins and public links are closed', () => {
+  const US_SOURCE_KEYS = sourceKeysFor('us-online');
+  assert.deepEqual(US_SOURCE_KEYS, ['beachaudio', 'hssl', 'staples', 'asus-eshop-us']);
   assert.deepEqual(
     SOURCES.map((source) => source.key),
     [...ALL_REVIEWED_SOURCE_KEYS],
@@ -288,57 +296,113 @@ test('registry shape and v1 route/origin modules agree', () => {
     SOURCES.filter((source) => source.legacyRequestContextId !== undefined).map((source) => source.key),
     ['regard', 'citilink'],
   );
+  assert.deepEqual(
+    SOURCES.filter((source) => source.publicLink !== undefined).map((source) => source.key),
+    ['regard', 'citilink'],
+  );
   for (const source of SOURCES) {
-    assert.equal(reviewedOriginForSourceKey(source.key), originFor(source.key));
+    assert.equal(originFor(source.key), ORIGIN[source.key]);
+    assert.equal(source.adapter.make(source.adapter.version).key, source.key);
   }
-  for (const key of US_SOURCE_KEYS) {
-    const route = US_PRODUCT_ROUTES[key];
+
+  const requests = {
+    beachaudio: {
+      key: 'product:21290716',
+      url: 'https://www.beachaudio.com/msi-rtx5060ti16gventus2xocblackplus-vga-msi-rtx-5060-ti-16g-ventus-2x-oc-black-plus-r/',
+      origin: 'https://www.beachaudio.com',
+      productId: '21290716',
+      mpn: 'G506T-16V2CBP',
+      boardSlug: 'msi-rtx-5060-ti-16gb-ventus-2x-oc-black-plus',
+      configSlug: 'rtx-5060-ti-16gb-gddr7-desktop',
+      sellerKey: 'beachaudio',
+      requestContextId: 'beachaudio-us-online-v1',
+      purpose: 'product',
+    },
+    hssl: {
+      key: 'product:HS-MSI-G506T-16V2CBP',
+      url: 'https://hssl.us/msi-nvidia-geforce-rtx-5060-ti-pci-express-5-0-x16-16gb-gddr7-displayport-x-3-v2-1b-hdmi-x-1-as-specified-in-hdmi-2-1b-up-to-4k-480hz-or-8k-120hz-with-dsc-gaming-vrr-hdr-g506t-16v2cbp/',
+      origin: 'https://hssl.us',
+      productId: 'HS-MSI-G506T-16V2CBP',
+      mpn: 'G506T-16V2CBP',
+      boardSlug: 'msi-rtx-5060-ti-16gb-ventus-2x-oc-black-plus',
+      configSlug: 'rtx-5060-ti-16gb-gddr7-desktop',
+      sellerKey: 'hssl',
+      requestContextId: 'hssl-us-online-v1',
+      purpose: 'product',
+    },
+    staples: {
+      key: 'product:24645449',
+      url: 'https://www.staples.com/pny-geforce-rtx-5060-gddr7-gen-5-nvidia-geforce-pci-express-5-0-8gb-gaming-graphics-card-28-mhz-black-vcg50608dfxpb1-o/product_24645449',
+      origin: 'https://www.staples.com',
+      productId: '24645449',
+      mpn: 'VCG50608DFXPB1-O',
+      boardSlug: 'pny-rtx-5060-8gb-oc-dual-fan',
+      configSlug: 'rtx-5060-8gb-gddr7-desktop',
+      sellerKey: 'staples',
+      requestContextId: 'staples-us-online-v1',
+      purpose: 'product',
+    },
+    'asus-eshop-us': {
+      key: 'product:38884',
+      url: 'https://eshop.asus.com/us/90yv0n10-mvaa00-asus-prime-geforce-rtxtm-5060-8gb-gddr7-oc-edition.html',
+      origin: 'https://eshop.asus.com',
+      productId: '38884',
+      mpn: 'PRIME-RTX5060-O8G',
+      boardSlug: 'asus-prime-rtx-5060-8gb-oc',
+      configSlug: 'rtx-5060-8gb-gddr7-desktop',
+      sellerKey: 'asus-eshop-us',
+      requestContextId: 'asus-eshop-us-us-online-v1',
+      purpose: 'product',
+    },
+    kns: {
+      key: 'product:758716',
+      url: 'https://www.kns.ru/product/videokarta-asus-nvidia-geforce-rtx-5060-ti-16gb-dual-rtx5060ti-o16g/',
+      origin: 'https://www.kns.ru',
+      productId: '758716',
+      mpn: 'DUAL-RTX5060TI-O16G',
+      boardSlug: 'asus-dual-rtx5060ti-o16g',
+      configSlug: 'rtx-5060-ti-16gb-gddr7-desktop',
+      sellerKey: 'kns',
+      requestContextId: 'kns-ru-moscow-v1',
+      purpose: 'product',
+    },
+  } as const;
+  for (const key of US_SOURCE_KEYS as Array<keyof typeof requests>) {
+    assert.deepEqual(reviewedRequestFor(key, 'us-online'), requests[key]);
+  }
+  assert.deepEqual(reviewedRequestFor('kns', 'ru-moscow'), requests.kns);
+
+  const stores = {
+    beachaudio: ['Beach Audio', 'https://www.beachaudio.com', 'watchlist:rtx-5060-ti-16gb-gddr7-desktop', 'beachaudio@1.0.0'],
+    hssl: ['HSSL Technologies', 'https://hssl.us', 'watchlist:rtx-5060-ti-16gb-gddr7-desktop', 'hssl@1.0.0'],
+    staples: ['Staples', 'https://www.staples.com', 'watchlist:rtx-5060-8gb-gddr7-desktop', 'staples@1.0.0'],
+    'asus-eshop-us': ['ASUS eShop USA', 'https://eshop.asus.com', 'watchlist:rtx-5060-8gb-gddr7-desktop', 'asus-eshop-us@1.0.0'],
+  } as const;
+  for (const key of US_SOURCE_KEYS as Array<keyof typeof stores>) {
     const source = sourceDefinition(key);
     assert.deepEqual(
-      [
-        route.sellerName,
-        route.homepage,
-        route.origin,
-        route.assortment,
-        route.requestContextId,
-        route.adapterBuild,
-        [{ mpn: route.mpn, productId: route.productId, url: route.url }],
-      ],
-      [
-        source.storeName,
-        source.homepage,
-        originFor(key),
-        source.assortment,
-        requestContextFor(key).id,
-        adapterBuildFor(key),
-        source.items,
-      ],
+      [source.storeName, source.homepage, source.assortment, adapterBuildFor(key)],
+      stores[key],
     );
+    assert.equal(source.items.length, 1);
+    assert.deepEqual(source.items[0], {
+      mpn: requests[key].mpn,
+      productId: requests[key].productId,
+      url: requests[key].url,
+    });
   }
-  const kns = sourceDefinition('kns');
-  const ru = marketFor('ru-moscow');
-  assert.deepEqual(
-    [
-      KNS_URL,
-      KNS_ORIGIN,
-      KNS_REQUIRED.productId,
-      KNS_REQUIRED.mpn,
-      KNS_REQUIRED.requestContextId,
-      KNS_SCOPE.assortment,
-      KNS_SCOPE.region,
-      KNS_SCOPE.locale,
-      KNS_SCOPE.timezone,
-    ],
-    [
-      kns.items[0]?.url,
-      originFor('kns'),
-      kns.items[0]?.productId,
-      kns.items[0]?.mpn,
-      requestContextFor('kns').id,
-      kns.assortment,
-      ru.region,
-      ru.locale,
-      ru.tz,
-    ],
-  );
+
+  assert.deepEqual(REVIEWED_SCOPE, {
+    sourceKey: 'kns',
+    country: 'RU',
+    region: 'Москва',
+    locale: 'ru-RU',
+    channel: 'web',
+    assortment: 'watchlist:rtx-5060-ti-16gb',
+    boundaryVersion: 1,
+    timezone: 'Europe/Moscow',
+  });
+  assert.equal(reviewedRequestFor('beachaudio', 'ru-moscow'), null);
+  assert.equal(reviewedRequestFor('regard', 'ru-moscow'), null);
+  assert.equal(reviewedRequestFor('unknown-source', 'us-online'), null);
 });

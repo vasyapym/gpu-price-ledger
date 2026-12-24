@@ -18,8 +18,8 @@ import {
   reviewedRegionForDeployment,
   RU_R5_REVIEWED_PINS,
 } from '../src/domain/reviewed-config.ts';
-import { reviewedOriginForSourceKey } from '../src/domain/reviewed-origins.ts';
-import { KNS_REQUIRED, KNS_SCOPE, KNS_URL } from '../src/domain/kns-routes.ts';
+import { originFor } from '../src/sources/registry.ts';
+import { REVIEWED_REQUEST, REVIEWED_SCOPE } from '../src/sources/kns/request.ts';
 import { buildLiveRequestMap, createLiveAcquisition } from '../src/domain/native-acquisition.ts';
 import { validatePublicProductUrl } from '../src/domain/public-link.ts';
 import {
@@ -77,7 +77,7 @@ test('ru-moscow-r5 supplemental descriptor validates exact one-board literals an
       key: 'product:758716',
       productId: '758716',
       mpn: 'DUAL-RTX5060TI-O16G',
-      url: KNS_URL,
+      url: REVIEWED_REQUEST.url,
       origin: 'https://www.kns.ru',
       boardSlug: 'asus-dual-rtx5060ti-o16g',
       configSlug: 'rtx-5060-ti-16gb-gddr7-desktop',
@@ -128,7 +128,7 @@ test('ru-moscow-r5 supplemental descriptor validates exact one-board literals an
   assert.deepEqual(boundary.expectedRequests, [
     {
       key: 'product:758716',
-      url: KNS_URL,
+      url: REVIEWED_REQUEST.url,
       purpose: 'product',
       origin: 'https://www.kns.ru',
       productId: '758716',
@@ -223,7 +223,7 @@ test('ru-r5 fixture pair is an exact standalone selection from the original cata
           {
             mpn: 'DUAL-RTX5060TI-O16G',
             productId: '758716',
-            url: KNS_URL,
+            url: REVIEWED_REQUEST.url,
           },
         ],
       },
@@ -343,11 +343,11 @@ test('closed deployment selector defaults to original, admits matching supplemen
 });
 
 test('KNS origin ownership, public link, region validator and live request map are closed', async () => {
-  assert.equal(reviewedOriginForSourceKey('kns'), 'https://www.kns.ru');
-  assert.equal(validatePublicProductUrl(KNS_URL, 'kns'), KNS_URL);
-  assert.equal(validatePublicProductUrl(`${KNS_URL}?x=1`, 'kns'), null);
+  assert.equal(originFor('kns'), 'https://www.kns.ru');
+  assert.equal(validatePublicProductUrl(REVIEWED_REQUEST.url, 'kns'), REVIEWED_REQUEST.url);
+  assert.equal(validatePublicProductUrl(`${REVIEWED_REQUEST.url}?x=1`, 'kns'), null);
   assert.equal(validatePublicProductUrl('https://www.kns.ru/product/other/', 'kns'), null);
-  assert.equal(validatePublicProductUrl(KNS_URL, 'regard'), null);
+  assert.equal(validatePublicProductUrl(REVIEWED_REQUEST.url, 'regard'), null);
 
   assert.deepEqual(reviewedRegionForDeployment('ru-moscow-r5', 'Москва', {}, 'Москва'), {
     ok: true,
@@ -385,18 +385,18 @@ test('KNS origin ownership, public link, region validator and live request map a
   }) as typeof fetch;
   const acquisition = createLiveAcquisition(config, fakeFetch);
   const result = await acquisition.dispatch({
-    request: KNS_REQUIRED,
-    contextId: KNS_REQUIRED.requestContextId,
+    request: REVIEWED_REQUEST,
+    contextId: REVIEWED_REQUEST.requestContextId,
     ordinal: 1,
     timeoutMs: 20000,
     maxBytes: 4_194_304,
     signal: new AbortController().signal,
   });
   assert.equal(result.kind, 'response');
-  assert.equal(seen[0]?.url, KNS_URL);
+  assert.equal(seen[0]?.url, REVIEWED_REQUEST.url);
   assert.equal(seen[0]?.headers['Accept-Language'], 'ru-RU,ru;q=0.9');
   assert.equal(seen[0]?.headers.Cookie, undefined);
-  const forged = { ...KNS_REQUIRED, url: `${KNS_URL}?x=1` };
+  const forged = { ...REVIEWED_REQUEST, url: `${REVIEWED_REQUEST.url}?x=1` };
   await assert.rejects(() =>
     acquisition.dispatch({
       request: forged,

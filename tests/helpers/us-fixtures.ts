@@ -7,23 +7,23 @@ import type {
   Page,
   SourceScope,
 } from '../../src/domain/adapter.ts';
-import {
-  US_PRODUCT_ROUTES,
-  type UsProductRoute,
-  type UsSourceKey,
-} from '../../src/domain/us-routes.ts';
+import { reviewedRequestFor, sourceDefinition } from '../../src/sources/registry.ts';
 
-export const US_FIXTURE_FILES: Record<UsSourceKey, string> = {
+export const US_FIXTURE_FILES = {
   beachaudio: 'fixtures/sources/us/pages/beachaudio-product.html',
   hssl: 'fixtures/sources/us/pages/hssl-product.html',
   staples: 'fixtures/sources/us/pages/staples-product.html',
   'asus-eshop-us': 'fixtures/sources/us/pages/asus-eshop-us-product.html',
-};
+} as const;
+export type UsSourceKey = keyof typeof US_FIXTURE_FILES;
+export const US_SOURCE_KEYS = Object.keys(US_FIXTURE_FILES) as UsSourceKey[];
 
 export const US_CAPTURE_TIME = '2026-12-20T18:00:00.000Z';
 
-export function usRoute(sourceKey: UsSourceKey): UsProductRoute {
-  return US_PRODUCT_ROUTES[sourceKey];
+export function usRoute(sourceKey: UsSourceKey): DailyRequiredRequest {
+  const route = reviewedRequestFor(sourceKey, 'us-online');
+  assert.ok(route, `no reviewed request for ${sourceKey}`);
+  return route;
 }
 
 export async function loadUsFixture(sourceKey: UsSourceKey): Promise<string> {
@@ -41,7 +41,7 @@ export function usScope(
     region: null,
     locale: 'en-US',
     channel: 'web',
-    assortment: route.assortment,
+    assortment: sourceDefinition(sourceKey).assortment,
     boundaryVersion: 1,
     timezone: 'America/New_York',
     ...overrides,
@@ -52,20 +52,7 @@ export function usRequired(
   sourceKey: UsSourceKey,
   overrides: Partial<DailyRequiredRequest> = {},
 ): DailyRequiredRequest {
-  const route = usRoute(sourceKey);
-  return {
-    key: route.key,
-    url: route.url,
-    origin: route.origin,
-    productId: route.productId,
-    mpn: route.mpn,
-    boardSlug: route.boardSlug,
-    configSlug: route.configSlug,
-    sellerKey: route.sellerKey,
-    requestContextId: route.requestContextId,
-    purpose: 'product',
-    ...overrides,
-  };
+  return { ...usRoute(sourceKey), ...overrides };
 }
 
 export function usCapture(

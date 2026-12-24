@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Adapter, Page } from '../src/domain/adapter.ts';
 import { validatePublicProductUrl } from '../src/domain/public-link.ts';
-import { US_PRODUCT_ROUTES, usProductRoute, type UsSourceKey } from '../src/domain/us-routes.ts';
 import { BeachAudioAdapter } from '../src/sources/beachaudio/adapter.ts';
 import { HsslAdapter } from '../src/sources/hssl/adapter.ts';
 import { StaplesAdapter } from '../src/sources/staples/adapter.ts';
@@ -16,8 +15,12 @@ import {
   mutateJsonLd,
   replaceOnce,
   usCapture,
+  usRoute,
   usScope,
+  US_SOURCE_KEYS,
+  type UsSourceKey,
 } from './helpers/us-fixtures.ts';
+import { sourceDefinition } from '../src/sources/registry.ts';
 
 const decoders: Record<UsSourceKey, Adapter> = {
   beachaudio: new BeachAudioAdapter(),
@@ -41,12 +44,12 @@ test('four US sources resolve distinct approved sellers, IDs, routes, MPNs and t
     assert.equal(page.rows.length, 1);
     const row = page.rows[0]!;
     rows.set(sourceKey, row);
-    const route = US_PRODUCT_ROUTES[sourceKey];
+    const route = usRoute(sourceKey);
     assert.equal(row.itemKey, route.productId);
     assert.equal(typeof row.itemKey, 'string');
     assert.equal(row.listingKey, `product:${route.productId}`);
     assert.equal(row.sellerKey, sourceKey);
-    assert.equal(row.sellerName, route.sellerName);
+    assert.equal(row.sellerName, sourceDefinition(sourceKey).storeName);
     assert.equal(row.url, route.url);
     assert.equal(row.mpn, route.mpn);
     assert.equal(row.currency, 'USD');
@@ -74,8 +77,8 @@ test('four US sources resolve distinct approved sellers, IDs, routes, MPNs and t
 });
 
 test('Beach Audio and HSSL form the one same-lane MSI board pair with distinct seller identities and text-safe IDs', async () => {
-  const beachRoute = US_PRODUCT_ROUTES.beachaudio;
-  const hsslRoute = US_PRODUCT_ROUTES.hssl;
+  const beachRoute = usRoute('beachaudio');
+  const hsslRoute = usRoute('hssl');
   assert.equal(beachRoute.boardSlug, hsslRoute.boardSlug);
   assert.equal(beachRoute.configSlug, hsslRoute.configSlug);
   assert.equal(beachRoute.mpn, hsslRoute.mpn);
@@ -123,8 +126,8 @@ test('Beach Audio and HSSL form the one same-lane MSI board pair with distinct s
 });
 
 test('PNY and ASUS are different boards under one configuration, and Quill/Dual siblings get no credit', () => {
-  const staples = US_PRODUCT_ROUTES.staples;
-  const asus = US_PRODUCT_ROUTES['asus-eshop-us'];
+  const staples = usRoute('staples');
+  const asus = usRoute('asus-eshop-us');
   assert.equal(staples.configSlug, asus.configSlug);
   assert.equal(staples.configSlug, 'rtx-5060-8gb-gddr7-desktop');
   assert.notEqual(staples.boardSlug, asus.boardSlug);
@@ -134,12 +137,11 @@ test('PNY and ASUS are different boards under one configuration, and Quill/Dual 
   assert.ok(staples.boardSlug.startsWith('pny-'));
   assert.ok(asus.boardSlug.startsWith('asus-prime-'));
   // ASUS Dual 5060 Ti 8 GB sibling is not a reviewed route or public link.
-  assert.equal(validatePublicProductUrl(US_PRODUCT_ROUTES['asus-eshop-us'].url, 'asus-eshop-us'), asus.url);
+  assert.equal(validatePublicProductUrl(asus.url, 'asus-eshop-us'), asus.url);
   assert.equal(validatePublicProductUrl('https://eshop.asus.com/us/90yv0mp2-mvaa00-asus-dual-geforce-rtxtm-5060-ti-8gb-gddr7-oc-edition.html', 'asus-eshop-us'), null);
   // Quill is not an alias for Staples or a fifth reviewed source.
   assert.equal(validatePublicProductUrl('https://www.quill.com/pny-nvidia-geforce-rtx-5060-oc-dual-fan-pcie-50-8gb-gddr7-gaming-graphics-card-2280-mhz-core-black-vcg50608dfxpb1-o/cbs/55538823.html', 'staples'), null);
-  assert.equal(usProductRoute('quill'), null);
-  assert.equal(US_PRODUCT_ROUTES.beachaudio.sellerKey, 'beachaudio');
+  assert.equal(usRoute('beachaudio').sellerKey, 'beachaudio');
 });
 
 test('US-online evidence is source-scoped and fails hard when page context is missing, not inferred from country/null region', async () => {

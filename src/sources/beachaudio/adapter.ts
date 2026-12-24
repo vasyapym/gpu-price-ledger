@@ -7,7 +7,9 @@ import type {
   SourceScope,
 } from '../../domain/adapter.js';
 import { normalizeMpn } from '../../domain/identity.js';
-import { US_PRODUCT_ROUTES, type UsProductRoute } from '../../domain/us-routes.js';
+import { REVIEWED_REQUEST } from './request.js';
+
+const SELLER_NAME = 'Beach Audio';
 import {
   pageFromIssues,
   runUsDecode,
@@ -60,7 +62,6 @@ import {
 } from '../us/structured.js';
 import { evaluatePriceValidUntil } from '../us/validity.js';
 
-const ROUTE = US_PRODUCT_ROUTES.beachaudio;
 const EXPECTED_UPC = '824142445044';
 const EXPECTED_SPEC_MPN = 'G506T-16V2CBP';
 const DESCRIPTIVE_MPN = 'rtx5060ti16gventus2xocblackplus';
@@ -672,9 +673,9 @@ function extractBeachAudio(ctx: UsExtractionContext): Page {
   const observedJsonLdMpn = jsonLdMpnRaw ?? '';
   const row = {
     itemKey: route.productId,
-    listingKey: route.listingKey,
+    listingKey: route.key,
     sellerKey: route.sellerKey,
-    sellerName: route.sellerName,
+    sellerName: SELLER_NAME,
     url: route.url,
     title,
     brand: 'MSI',
@@ -707,7 +708,7 @@ function extractBeachAudio(ctx: UsExtractionContext): Page {
 }
 
 export class BeachAudioAdapter implements Adapter {
-  readonly key = ROUTE.sourceKey;
+  readonly key = 'beachaudio';
   readonly version: string;
 
   constructor(version = '1.0.0') {
@@ -715,12 +716,10 @@ export class BeachAudioAdapter implements Adapter {
   }
 
   decode(scope: SourceScope, capture: Capture): Page {
-    return runUsDecode(ROUTE, scope, capture, null, extractBeachAudio);
+    return runUsDecode(REVIEWED_REQUEST, scope, capture, null, extractBeachAudio);
   }
 
   decodeRequired(scope: SourceScope, capture: Capture, required: DailyRequiredRequest): Page {
-    return runUsDecode(ROUTE, scope, capture, required, extractBeachAudio);
+    return runUsDecode(REVIEWED_REQUEST, scope, capture, required, extractBeachAudio);
   }
 }
-
-export const BEACHAUDIO_ROUTE: UsProductRoute = ROUTE;

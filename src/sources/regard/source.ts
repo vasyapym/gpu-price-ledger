@@ -11,6 +11,10 @@ export const source = defineSource({
   policy: ADR_0003_POLICY,
   assortment: 'watchlist:rtx-3060-12gb|rtx-5060-ti-16gb|rtx-5070-ti-16gb',
   legacyRequestContextId: 'regard-moscow-v1',
+  publicLink: 'origin',
+  itemUrlProblem: ({ productId, url }) =>
+    new URL(url).pathname.startsWith(`/product/${productId}/`)
+      ? null : 'Regard URL product ID mismatch',
   items: [
     { mpn: 'NE63060U19K9-PG190L', productId: '795365', url: 'https://www.regard.ru/product/795365/videokarta-nvidia-geforce-rtx-3060-palit-infinity-2-oc-12gb-ne63060u19k9-pg190l' },
     { mpn: 'DUAL-RTX5060TI-O16G', productId: '493607', url: 'https://www.regard.ru/product/493607/videokarta-nvidia-geforce-rtx-5060-ti-asus-oc-16gb-dual-rtx5060ti-o16g' },

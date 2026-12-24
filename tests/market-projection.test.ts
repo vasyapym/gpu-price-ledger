@@ -4,7 +4,7 @@ import { sql } from 'kysely';
 import { loadCombinedMarketProjections } from '../src/public-page/combined-projection.ts';
 import { loadMarketProjection } from '../src/public-page/market-projection.ts';
 import { renderLivePublicSheet } from '../src/public-page/live-export.ts';
-import { US_PRODUCT_ROUTES } from '../src/domain/us-routes.ts';
+import { usRoute } from './helpers/us-fixtures.ts';
 import {
   createLiveMarketFixture,
   insertSlot,
@@ -110,7 +110,7 @@ test('US projection distinguishes sparse tracked pairs, comparison-first classes
           'USD',
           'excluded',
           null,
-          US_PRODUCT_ROUTES.beachaudio.url,
+          usRoute('beachaudio').url,
           day1Verified,
           '2026-01-12T02:00:00.000Z',
         ],
@@ -120,7 +120,7 @@ test('US projection distinguishes sparse tracked pairs, comparison-first classes
           'USD',
           'excluded',
           null,
-          US_PRODUCT_ROUTES.hssl.url,
+          usRoute('hssl').url,
           day1Verified,
           '2026-01-12T02:00:00.000Z',
         ],

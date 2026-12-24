@@ -35,14 +35,10 @@ import type { Adapter } from '../../src/domain/adapter.ts';
 import type { WireResult } from '../../src/domain/daily-acquisition.ts';
 import { runWithWriterSession, type WriterSession } from '../../src/domain/writer-session.ts';
 import { createFixtureDatabase } from '../../scripts/lib/embedded-db.ts';
-import { US_PRODUCT_ROUTES, type UsSourceKey } from '../../src/domain/us-routes.ts';
-import { loadUsFixture } from './us-fixtures.ts';
+import { loadUsFixture, usRoute, US_SOURCE_KEYS, type UsSourceKey } from './us-fixtures.ts';
 
 const sourceByProductId: Record<string, UsSourceKey> = Object.fromEntries(
-  (Object.keys(US_PRODUCT_ROUTES) as UsSourceKey[]).map((sourceKey) => [
-    US_PRODUCT_ROUTES[sourceKey].productId,
-    sourceKey,
-  ]),
+  US_SOURCE_KEYS.map((sourceKey) => [usRoute(sourceKey).productId, sourceKey]),
 ) as Record<string, UsSourceKey>;
 
 export async function usFixtureBytes(productId: string): Promise<Uint8Array> {

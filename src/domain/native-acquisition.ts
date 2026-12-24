@@ -345,18 +345,6 @@ export function createLiveAcquisition(
       for (const [name, value] of Object.entries(recipe.headers)) {
         headers[name] = value;
       }
-      if (binding.sourceKey === 'citilink') {
-        if (
-          binding.request.origin !== 'https://www.citilink.ru' ||
-          binding.request.requestContextId !== 'citilink-msk_cl-v1'
-        ) {
-          throw new Error('CONFIG_DRIFT: Citilink context/header mapping mismatch');
-        }
-      } else if (binding.sourceKey === 'regard') {
-        if (binding.request.origin !== 'https://www.regard.ru') {
-          throw new Error('CONFIG_DRIFT: Regard origin mismatch');
-        }
-      }
       return fetchBounded(
         binding.request.url,
         {

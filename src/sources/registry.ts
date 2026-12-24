@@ -1,4 +1,4 @@
-import type { Adapter } from '../domain/adapter.js';
+import type { Adapter, DailyRequiredRequest } from '../domain/adapter.js';
 import { DailyError } from '../domain/errors.js';
 import { marketFor, type MarketKey } from '../markets.js';
 import { derivedRequestContextId, type SourceDefinition } from './define.js';
@@ -31,11 +31,22 @@ for (const source of SOURCES) {
 }
 
 export function sourceDefinition(key: string): SourceDefinition {
-  const found = BY_KEY.get(key);
+  const found = findSource(key);
   if (found === undefined) {
     throw new DailyError('UNKNOWN_SOURCE', `unknown reviewed source: ${key}`);
   }
   return found;
+}
+
+export const findSource = (key: string): SourceDefinition | undefined => BY_KEY.get(key);
+
+export const sourceKeysFor = (market: MarketKey): readonly string[] =>
+  SOURCES.filter((source) => source.market === market).map((source) => source.key);
+
+/** The one reviewed request of a one-product source in this market, otherwise null. */
+export function reviewedRequestFor(key: string, market: MarketKey): DailyRequiredRequest | null {
+  const source = findSource(key);
+  return source?.market === market ? (source.reviewedRequest ?? null) : null;
 }
 
 export const originFor = (key: string): string => new URL(sourceDefinition(key).homepage).origin;

@@ -4,7 +4,7 @@ import { addDaysIso, localDateAt, parseIsoDateStrict } from './daily-calendar.js
 import { DailyError } from './errors.js';
 import type { Tx } from './executor.js';
 import { getLedgerIdentity, type LedgerProfile } from './profile-guard.js';
-import { reviewedOriginForSource as reviewedOriginForSourceShared } from './reviewed-origins.js';
+import { originFor } from '../sources/registry.js';
 import { ALL_REVIEWED_SOURCE_KEYS, type ReviewedBoundary, type ReviewedConfig, type ReviewedSourceKey } from './reviewed-config.js';
 import { ensureMarket, ensurePolicy, ensureScope, ensureSource } from './registry.js';
 import { seedCatalogTx } from './catalog.js';
@@ -805,7 +805,7 @@ export async function enableSource(
 }
 
 export function reviewedOriginForSource(sourceKey: string): string {
-  return reviewedOriginForSourceShared(sourceKey);
+  return originFor(sourceKey);
 }
 
 export async function clearOrigin(

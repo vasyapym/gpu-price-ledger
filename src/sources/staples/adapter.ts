@@ -7,7 +7,9 @@ import type {
   SourceScope,
 } from '../../domain/adapter.js';
 import { normalizeMpn } from '../../domain/identity.js';
-import { US_PRODUCT_ROUTES, type UsProductRoute } from '../../domain/us-routes.js';
+import { REVIEWED_REQUEST } from './request.js';
+
+const SELLER_NAME = 'Staples';
 import {
   pageFromIssues,
   runUsDecode,
@@ -41,7 +43,6 @@ import {
 } from '../us/structured.js';
 import { evaluatePriceValidUntil } from '../us/validity.js';
 
-const ROUTE = US_PRODUCT_ROUTES.staples;
 const EXPECTED_MPN_HYPHENATED = 'VCG50608DFXPB1-O';
 const EXPECTED_MPN_STRUCTURED = 'VCG50608DFXPB1O';
 const ALLOWED_MODEL_SPELLINGS = new Set([
@@ -777,9 +778,9 @@ function extractStaples(ctx: UsExtractionContext): Page {
   const displayedModel = finalParenthesizedSuffix(title) ?? '';
   const row = {
     itemKey: route.productId,
-    listingKey: route.listingKey,
+    listingKey: route.key,
     sellerKey: route.sellerKey,
-    sellerName: route.sellerName,
+    sellerName: SELLER_NAME,
     url: route.url,
     title,
     brand: 'PNY',
@@ -821,7 +822,7 @@ function parseStructuredInteger(value: unknown): number | null {
 }
 
 export class StaplesAdapter implements Adapter {
-  readonly key = ROUTE.sourceKey;
+  readonly key = 'staples';
   readonly version: string;
 
   constructor(version = '1.0.0') {
@@ -829,12 +830,10 @@ export class StaplesAdapter implements Adapter {
   }
 
   decode(scope: SourceScope, capture: Capture): Page {
-    return runUsDecode(ROUTE, scope, capture, null, extractStaples);
+    return runUsDecode(REVIEWED_REQUEST, scope, capture, null, extractStaples);
   }
 
   decodeRequired(scope: SourceScope, capture: Capture, required: DailyRequiredRequest): Page {
-    return runUsDecode(ROUTE, scope, capture, required, extractStaples);
+    return runUsDecode(REVIEWED_REQUEST, scope, capture, required, extractStaples);
   }
 }
-
-export const STAPLES_ROUTE: UsProductRoute = ROUTE;

@@ -7,7 +7,9 @@ import type {
   SourceScope,
 } from '../../domain/adapter.js';
 import { normalizeMpn } from '../../domain/identity.js';
-import { US_PRODUCT_ROUTES, type UsProductRoute } from '../../domain/us-routes.js';
+import { REVIEWED_REQUEST } from './request.js';
+
+const SELLER_NAME = 'HSSL Technologies';
 import {
   pageFromIssues,
   runUsDecode,
@@ -42,7 +44,6 @@ import {
   type UsAvailability,
 } from '../us/structured.js';
 
-const ROUTE = US_PRODUCT_ROUTES.hssl;
 const EXPECTED_SKU = 'HS-MSI-G506T-16V2CBP';
 const EXPECTED_MPN = 'G506T-16V2CBP';
 const EXPECTED_UPC = '824142445044';
@@ -477,9 +478,9 @@ function extractHssl(ctx: UsExtractionContext): Page {
 
   const row = {
     itemKey: route.productId,
-    listingKey: route.listingKey,
+    listingKey: route.key,
     sellerKey: route.sellerKey,
-    sellerName: route.sellerName,
+    sellerName: SELLER_NAME,
     url: route.url,
     title,
     brand: 'MSI',
@@ -512,7 +513,7 @@ function extractHssl(ctx: UsExtractionContext): Page {
 }
 
 export class HsslAdapter implements Adapter {
-  readonly key = ROUTE.sourceKey;
+  readonly key = 'hssl';
   readonly version: string;
 
   constructor(version = '1.0.0') {
@@ -520,12 +521,10 @@ export class HsslAdapter implements Adapter {
   }
 
   decode(scope: SourceScope, capture: Capture): Page {
-    return runUsDecode(ROUTE, scope, capture, null, extractHssl);
+    return runUsDecode(REVIEWED_REQUEST, scope, capture, null, extractHssl);
   }
 
   decodeRequired(scope: SourceScope, capture: Capture, required: DailyRequiredRequest): Page {
-    return runUsDecode(ROUTE, scope, capture, required, extractHssl);
+    return runUsDecode(REVIEWED_REQUEST, scope, capture, required, extractHssl);
   }
 }
-
-export const HSSL_ROUTE: UsProductRoute = ROUTE;

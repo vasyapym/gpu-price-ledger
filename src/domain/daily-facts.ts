@@ -2,7 +2,7 @@ import { sql } from 'kysely';
 import type { Executor } from './executor.js';
 import { ReadError } from './read-errors.js';
 import type { CalendarSlot } from './daily-calendar.js';
-import { reviewedOriginForSourceKey } from './reviewed-origins.js';
+import { findSource, originFor } from '../sources/registry.js';
 
 export interface Counters {
   reservations: number;
@@ -409,7 +409,7 @@ export async function loadDailyFacts(
   const originKeys = [
     ...new Set(
       input.slots
-        .map((slot) => reviewedOriginForSourceKey(slot.sourceKey))
+        .map((slot) => (findSource(slot.sourceKey) ? originFor(slot.sourceKey) : null))
         .filter((origin): origin is string => origin !== null),
     ),
   ];
@@ -988,7 +988,7 @@ export function summarizeSlot(
     display = { code: 'INCOMPLETE', label: 'Incomplete' };
   }
 
-  const reviewedOrigin = reviewedOriginForSourceKey(slot.sourceKey);
+  const reviewedOrigin = findSource(slot.sourceKey) ? originFor(slot.sourceKey) : null;
   let originStopDuringWindow: boolean | null = null;
   if (reviewedOrigin !== null) {
     const explicitBlocked = attempts.some((attempt) => attempt.reasonCode === 'ORIGIN_BLOCKED');

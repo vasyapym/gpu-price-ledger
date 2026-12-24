@@ -13,7 +13,7 @@ import type {
   Terms,
 } from '../../domain/adapter.js';
 import { normalizeMpn } from '../../domain/identity.js';
-import { KNS_REQUIRED, KNS_SCOPE } from '../../domain/kns-routes.js';
+import { REVIEWED_REQUEST, REVIEWED_SCOPE } from './request.js';
 import {
   HtmlDocumentError,
   decodeUtf8Html,
@@ -1193,17 +1193,17 @@ export class StrictKnsDailyAdapter implements Adapter {
   }
 
   decode(scope: SourceScope, capture: Capture): Page {
-    if (!sameScope(scope, KNS_SCOPE)) {
+    if (!sameScope(scope, REVIEWED_SCOPE)) {
       return this.fail('BOUNDARY_MISMATCH', 'scope differs from the frozen KNS reviewed scope', 'scope');
     }
-    return this.interpret(scope, capture, KNS_REQUIRED);
+    return this.interpret(scope, capture, REVIEWED_REQUEST);
   }
 
   decodeRequired(scope: SourceScope, capture: Capture, required: DailyRequiredRequest): Page {
-    if (!sameRequired(required, KNS_REQUIRED)) {
+    if (!sameRequired(required, REVIEWED_REQUEST)) {
       return this.fail('BOUNDARY_MISMATCH', 'required request differs from the frozen KNS reviewed request', 'required');
     }
-    if (!sameScope(scope, KNS_SCOPE)) {
+    if (!sameScope(scope, REVIEWED_SCOPE)) {
       return this.fail('BOUNDARY_MISMATCH', 'scope differs from the frozen KNS reviewed scope', 'scope');
     }
     return this.interpret(scope, capture, required);

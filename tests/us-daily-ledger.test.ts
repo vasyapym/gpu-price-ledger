@@ -35,7 +35,7 @@ import {
   type SafetyPolicy,
 } from '../src/domain/reviewed-config.ts';
 import { validatePublicProductUrl } from '../src/domain/public-link.ts';
-import { US_PRODUCT_ROUTES, type UsSourceKey } from '../src/domain/us-routes.ts';
+import { usRoute } from './helpers/us-fixtures.ts';
 import { createLiveAcquisition } from '../src/domain/native-acquisition.ts';
 import {
   ScriptedAcquisition,
@@ -199,7 +199,7 @@ test('disposable US ledger provisions, enrolls, acquires fixtures, holds first b
           'USD',
           'excluded',
           'in_stock',
-          US_PRODUCT_ROUTES.beachaudio.url,
+          usRoute('beachaudio').url,
         ],
         [
           'hssl:hssl',
@@ -210,7 +210,7 @@ test('disposable US ledger provisions, enrolls, acquires fixtures, holds first b
           'USD',
           'excluded',
           'in_stock',
-          US_PRODUCT_ROUTES.hssl.url,
+          usRoute('hssl').url,
         ],
       ],
     );
@@ -284,7 +284,7 @@ test('disposable US ledger provisions, enrolls, acquires fixtures, holds first b
     );
     assert.equal(
       provenance.find((row) => row.sourceKey === 'hssl')?.captureUrl,
-      US_PRODUCT_ROUTES.hssl.url,
+      usRoute('hssl').url,
     );
     assert.equal(
       provenance.find((row) => row.sourceKey === 'beachaudio')?.captureRequestKey,
@@ -315,8 +315,8 @@ test('disposable US ledger provisions, enrolls, acquires fixtures, holds first b
     assert.equal(hssl.itemKey, 'HS-MSI-G506T-16V2CBP');
     assert.equal(hssl.listingKey, 'product:HS-MSI-G506T-16V2CBP');
     assert.equal(hssl.captureRequestKey, 'product:HS-MSI-G506T-16V2CBP');
-    assert.equal(hssl.captureUrl, US_PRODUCT_ROUTES.hssl.url);
-    assert.equal(hssl.url, US_PRODUCT_ROUTES.hssl.url);
+    assert.equal(hssl.captureUrl, usRoute('hssl').url);
+    assert.equal(hssl.url, usRoute('hssl').url);
     assert.ok(hssl.rowKey.startsWith('product:HS-MSI-G506T-16V2CBP:product:HS-MSI-G506T-16V2CBP:'));
     assert.equal(String(hssl.priceMinor), '96788');
     assert.equal(hssl.currency, 'USD');

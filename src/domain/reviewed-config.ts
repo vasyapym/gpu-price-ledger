@@ -4,8 +4,6 @@ import path from 'node:path';
 import { catalogFixtureSchema, watchlistSchema, type CatalogFixture, type WatchlistSourceFixture } from '../contracts.js';
 import type { Adapter, RequestSpec, SourceScope } from './adapter.js';
 import { normalizeMpn } from './identity.js';
-import { KNS_ORIGIN, KNS_REQUIRED, KNS_URL } from './kns-routes.js';
-import { US_PRODUCT_ROUTES, US_SOURCE_KEYS, type UsProductRoute } from './us-routes.js';
 import { marketFor } from '../markets.js';
 import {
   adapterBuildFor,
@@ -14,7 +12,10 @@ import {
   deriveMap,
   originFor,
   requestContextFor,
+  reviewedRequestFor,
   sellerKeyFor,
+  sourceDefinition,
+  sourceKeysFor,
 } from '../sources/registry.js';
 
 /** RF descriptor source keys (kept as the legacy exported constant). */
@@ -75,8 +76,8 @@ export const KNS_SELLER_KEYS: Record<(typeof KNS_SOURCE_KEYS)[number], string> =
   sellerKeyFor,
 );
 
-export const US_SELLER_KEYS: Record<(typeof US_SOURCE_KEYS)[number], string> = deriveMap(
-  US_SOURCE_KEYS,
+export const US_SELLER_KEYS: Readonly<Record<string, string>> = deriveMap(
+  sourceKeysFor('us-online'),
   sellerKeyFor,
 );
 
@@ -180,10 +181,9 @@ export const KNS_REQUEST_CONTEXT: Record<
 export const US_REQUEST_CONTEXT_HEADERS: Readonly<Record<string, string>> =
   marketFor('us-online').requestHeaders;
 
-export const US_REQUEST_CONTEXT: Record<
-  (typeof US_SOURCE_KEYS)[number],
-  { id: string; sourceKey: string; headers: Record<string, string> }
-> = deriveMap(US_SOURCE_KEYS, requestContextFor);
+export const US_REQUEST_CONTEXT: Readonly<
+  Record<string, { id: string; sourceKey: string; headers: Record<string, string> }>
+> = deriveMap(sourceKeysFor('us-online'), requestContextFor);
 
 export const REVIEWED_ADAPTER_BUILDS: Record<(typeof REVIEWED_SOURCE_KEYS)[number], string> = deriveMap(
   REVIEWED_SOURCE_KEYS,
@@ -195,8 +195,8 @@ export const KNS_ADAPTER_BUILDS: Record<(typeof KNS_SOURCE_KEYS)[number], string
   adapterBuildFor,
 );
 
-export const US_ADAPTER_BUILDS: Record<(typeof US_SOURCE_KEYS)[number], string> = deriveMap(
-  US_SOURCE_KEYS,
+export const US_ADAPTER_BUILDS: Readonly<Record<string, string>> = deriveMap(
+  sourceKeysFor('us-online'),
   adapterBuildFor,
 );
 
@@ -509,10 +509,10 @@ function marketFields(
 
 function sourceFields(
   market: ReviewedMarketKey,
-  keys: readonly ReviewedSourceKey[],
+  keys: readonly string[],
 ): Pick<ReviewedDeploymentDescriptor, 'sourceKeys' | 'origins' | 'createAdapter' | 'validateRegionEvidence'> {
   return {
-    sourceKeys: keys,
+    sourceKeys: keys as readonly ReviewedSourceKey[],
     origins: deriveMap(keys, originFor),
     createAdapter: adapterFactory(keys),
     validateRegionEvidence: deploymentRegionRule(market, keys),
@@ -566,26 +566,13 @@ const RF_DESCRIPTOR: ReviewedDeploymentDescriptor = {
       if (origin !== homepageOrigin) {
         throw new Error(`CONFIG_DRIFT: product URL origin mismatch for ${sourceKey}`);
       }
-      const pathname = new URL(item.url).pathname;
-      if (sourceKey === 'regard') {
-        if (!pathname.startsWith(`/product/${item.productId}/`)) {
-          throw new Error('CONFIG_DRIFT: Regard URL product ID mismatch');
-        }
-      } else if (!pathname.startsWith('/product/') || !pathname.endsWith(`-${item.productId}/`)) {
-        throw new Error('CONFIG_DRIFT: Citilink URL product ID mismatch');
-      }
+      const problem = sourceDefinition(sourceKey).itemUrlProblem?.(item) ?? null;
+      if (problem !== null) throw new Error(`CONFIG_DRIFT: ${problem}`);
       items.push({ item, board });
     }
     return items;
   },
 };
-
-const US_ROUTES_BY_SOURCE = US_SOURCE_KEYS.map((sourceKey) => ({
-  sourceKey,
-  route: US_PRODUCT_ROUTES[sourceKey],
-}));
-
-const US_ROUTE_MAP = new Map<string, UsProductRoute>(US_ROUTES_BY_SOURCE.map((entry) => [entry.sourceKey, entry.route]));
 
 const US_DESCRIPTOR: ReviewedDeploymentDescriptor = {
   deploymentKey: 'us-online',
@@ -596,7 +583,7 @@ const US_DESCRIPTOR: ReviewedDeploymentDescriptor = {
   catalogVersion: US_CATALOG_VERSION,
   rulesVersion: US_RULES_VERSION,
   ...marketFields('us-online'),
-  ...sourceFields('us-online', US_SOURCE_KEYS),
+  ...sourceFields('us-online', sourceKeysFor('us-online')),
   sellerKeys: US_SELLER_KEYS,
   policyVersion: 1,
   boundaryVersion: 1,
@@ -687,7 +674,7 @@ const US_DESCRIPTOR: ReviewedDeploymentDescriptor = {
     }
   },
   mapSourceItems({ sourceKey, source, catalog, homepageOrigin, globalMpnBoards }) {
-    const route = US_ROUTE_MAP.get(sourceKey);
+    const route = reviewedRequestFor(sourceKey, 'us-online');
     if (!route) throw new Error(`CONFIG_DRIFT: unknown reviewed US source ${sourceKey}`);
     if (source.items.length !== 1) {
       throw new Error(`CONFIG_DRIFT: source ${sourceKey} must cover exactly its reviewed product route`);
@@ -781,38 +768,37 @@ const RU_R5_DESCRIPTOR: ReviewedDeploymentDescriptor = {
     }
   },
   mapSourceItems({ sourceKey, source, catalog, homepageOrigin, globalMpnBoards }) {
-    if (sourceKey !== 'kns') {
-      throw new Error(`CONFIG_DRIFT: unknown reviewed ru-moscow-r5 source ${sourceKey}`);
-    }
+    const route = reviewedRequestFor(sourceKey, 'ru-moscow');
+    if (!route) throw new Error(`CONFIG_DRIFT: unknown reviewed ru-moscow-r5 source ${sourceKey}`);
     if (source.items.length !== 1) {
-      throw new Error('CONFIG_DRIFT: source kns must cover exactly its reviewed product route');
+      throw new Error(`CONFIG_DRIFT: source ${sourceKey} must cover exactly its reviewed product route`);
     }
     const item = source.items[0]!;
-    if (item.productId !== KNS_REQUIRED.productId) {
-      throw new Error('CONFIG_DRIFT: source kns product ID differs from reviewed route');
+    if (item.productId !== route.productId) {
+      throw new Error(`CONFIG_DRIFT: source ${sourceKey} product ID differs from reviewed route`);
     }
-    if (normalizeMpn(item.mpn) !== normalizeMpn(KNS_REQUIRED.mpn)) {
-      throw new Error('CONFIG_DRIFT: source kns MPN differs from reviewed route');
+    if (normalizeMpn(item.mpn) !== normalizeMpn(route.mpn)) {
+      throw new Error(`CONFIG_DRIFT: source ${sourceKey} MPN differs from reviewed route`);
     }
-    if (item.url !== KNS_URL) {
-      throw new Error('CONFIG_DRIFT: source kns URL differs from exact reviewed product route');
+    if (item.url !== route.url) {
+      throw new Error(`CONFIG_DRIFT: source ${sourceKey} URL differs from exact reviewed product route`);
     }
     const origin = urlOrigin(item.url, `${sourceKey} ${item.productId}`);
-    if (origin !== homepageOrigin || origin !== KNS_ORIGIN) {
-      throw new Error('CONFIG_DRIFT: product URL origin mismatch for kns');
+    if (origin !== homepageOrigin || origin !== route.origin) {
+      throw new Error(`CONFIG_DRIFT: product URL origin mismatch for ${sourceKey}`);
     }
-    const board = catalog.boards.find((candidate) => candidate.slug === KNS_REQUIRED.boardSlug);
-    if (!board) throw new Error('CONFIG_DRIFT: board asus-dual-rtx5060ti-o16g missing from reviewed ru-r5 catalog');
-    if (board.configSlug !== KNS_REQUIRED.configSlug) {
-      throw new Error('CONFIG_DRIFT: configuration mapping mismatch for kns');
+    const board = catalog.boards.find((candidate) => candidate.slug === route.boardSlug);
+    if (!board) throw new Error(`CONFIG_DRIFT: board ${route.boardSlug} missing from reviewed ru-r5 catalog`);
+    if (board.configSlug !== route.configSlug) {
+      throw new Error(`CONFIG_DRIFT: configuration mapping mismatch for ${sourceKey}`);
     }
     const mpnId = board.identifiers.find((id) => id.kind === 'mpn' && id.namespace === 'global');
     if (!mpnId || normalizeMpn(mpnId.value) !== normalizeMpn(item.mpn)) {
-      throw new Error('CONFIG_DRIFT: MPN mapping mismatch for kns');
+      throw new Error(`CONFIG_DRIFT: MPN mapping mismatch for ${sourceKey}`);
     }
     const mappedBoard = globalMpnBoards.get(normalizeMpn(item.mpn));
     if (!mappedBoard || mappedBoard.slug !== board.slug) {
-      throw new Error('CONFIG_DRIFT: MPN mapping mismatch for kns');
+      throw new Error(`CONFIG_DRIFT: MPN mapping mismatch for ${sourceKey}`);
     }
     return [{ item, board }];
   },

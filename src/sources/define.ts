@@ -1,4 +1,4 @@
-import type { Adapter } from '../domain/adapter.js';
+import type { Adapter, DailyRequiredRequest } from '../domain/adapter.js';
 import type { MarketKey } from '../markets.js';
 import type { RegionRule } from './region.js';
 
@@ -33,6 +33,12 @@ export interface SourceDefinition {
   readonly assortment: string;
   readonly requestHeaders?: Readonly<Record<string, string>>;
   readonly legacyRequestContextId?: string;
+  /** Set when the source admits exactly one reviewed product. */
+  readonly reviewedRequest?: DailyRequiredRequest;
+  /** Public links must equal an item URL unless the source accepts its whole origin. */
+  readonly publicLink?: 'origin';
+  /** For sources without reviewedRequest: why this URL does not fit its product ID, or null. */
+  readonly itemUrlProblem?: (item: Pick<SourceItem, 'productId' | 'url'>) => string | null;
   readonly items: readonly SourceItem[];
   readonly adapter: AdapterRecipe;
   readonly verifyRegion: RegionRule;
@@ -74,8 +80,47 @@ export function defineSource(d: SourceDefinition): SourceDefinition {
       throw new Error(`SOURCE_DEFINITION: ${d.key} item ${item.productId} URL origin differs from homepage`);
     }
   }
+  const r = d.reviewedRequest;
+  if (r !== undefined) {
+    const item = d.items[0]!;
+    if (
+      d.items.length !== 1 ||
+      item.url !== r.url ||
+      item.productId !== r.productId ||
+      item.mpn !== r.mpn ||
+      r.sellerKey !== d.key ||
+      r.requestContextId !== (d.legacyRequestContextId ?? derivedRequestContextId(d))
+    ) {
+      throw new Error(`SOURCE_DEFINITION: ${d.key} reviewedRequest differs from the source`);
+    }
+  } else if (d.itemUrlProblem === undefined) {
+    throw new Error(`SOURCE_DEFINITION: ${d.key} needs reviewedRequest or itemUrlProblem`);
+  }
   if (d.legacyRequestContextId !== undefined && d.legacyRequestContextId === derivedRequestContextId(d)) {
     throw new Error(`SOURCE_DEFINITION: ${d.key} legacyRequestContextId equals the derived id`);
   }
   return Object.freeze(d);
+}
+
+export function productRequest(
+  source: Pick<SourceDefinition, 'key' | 'market'>,
+  item: SourceItem,
+  board: { readonly boardSlug: string; readonly configSlug: string },
+): DailyRequiredRequest {
+  return Object.freeze({
+    key: `product:${item.productId}`,
+    url: item.url,
+    origin: urlOrigin(item.url, `${source.key} request URL`),
+    productId: item.productId,
+    mpn: item.mpn,
+    boardSlug: board.boardSlug,
+    configSlug: board.configSlug,
+    sellerKey: source.key,
+    requestContextId: derivedRequestContextId(source),
+    purpose: 'product' as const,
+  });
+}
+
+export function itemOf(r: DailyRequiredRequest): SourceItem {
+  return { mpn: r.mpn, productId: r.productId, url: r.url };
 }

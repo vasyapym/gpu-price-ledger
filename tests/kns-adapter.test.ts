@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { StrictKnsDailyAdapter } from '../src/sources/kns/daily-adapter.ts';
-import { KNS_REQUIRED, KNS_SCOPE, KNS_URL } from '../src/domain/kns-routes.ts';
+import { REVIEWED_REQUEST, REVIEWED_SCOPE } from '../src/sources/kns/request.ts';
 import type { Capture, DailyRequiredRequest, Page, SourceScope } from '../src/domain/adapter.ts';
 
 const adapter = new StrictKnsDailyAdapter('1.0.0');
@@ -17,9 +17,9 @@ async function fixtureText(): Promise<string> {
 
 function captureFor(bytes: Buffer, overrides: Partial<Capture> = {}): Capture {
   return {
-    requestKey: KNS_REQUIRED.key,
-    url: KNS_URL,
-    finalUrl: KNS_URL,
+    requestKey: REVIEWED_REQUEST.key,
+    url: REVIEWED_REQUEST.url,
+    finalUrl: REVIEWED_REQUEST.url,
     status: 200,
     bytes,
     fetchedAt: '2026-12-21T09:02:13.000Z',
@@ -29,7 +29,7 @@ function captureFor(bytes: Buffer, overrides: Partial<Capture> = {}): Capture {
 }
 
 function decodeHtml(html: string, overrides: Partial<Capture> = {}): Page {
-  return adapter.decodeRequired(KNS_SCOPE, captureFor(Buffer.from(html, 'utf8'), overrides), KNS_REQUIRED);
+  return adapter.decodeRequired(REVIEWED_SCOPE, captureFor(Buffer.from(html, 'utf8'), overrides), REVIEWED_REQUEST);
 }
 
 function once(html: string, from: string, to: string): string {
@@ -85,7 +85,7 @@ test('KNS positive witness returns exact semantic candidate and terminal one-row
         listingKey: '758716',
         sellerKey: 'kns',
         sellerName: 'KNS',
-        url: KNS_URL,
+        url: REVIEWED_REQUEST.url,
         title: 'Видеокарта ASUS nVidia GeForce RTX 5060 Ti 16Gb DUAL-RTX5060TI-O16G',
         brand: 'ASUS',
         mpn: 'DUAL-RTX5060TI-O16G',
@@ -145,9 +145,9 @@ test('KNS strict scope, required request, capture identity and status authority'
     'purpose',
   ];
   for (const field of requiredFields) {
-    const required = { ...KNS_REQUIRED, [field]: `${KNS_REQUIRED[field]}-changed` } as DailyRequiredRequest;
+    const required = { ...REVIEWED_REQUEST, [field]: `${REVIEWED_REQUEST[field]}-changed` } as DailyRequiredRequest;
     expectFailure(
-      adapter.decodeRequired(KNS_SCOPE, captureFor(bytes), required),
+      adapter.decodeRequired(REVIEWED_SCOPE, captureFor(bytes), required),
       'BOUNDARY_MISMATCH',
     );
   }
@@ -163,21 +163,21 @@ test('KNS strict scope, required request, capture identity and status authority'
   ];
   for (const field of scopeFields) {
     const scope = {
-      ...KNS_SCOPE,
-      [field]: field === 'boundaryVersion' ? 2 : `${String(KNS_SCOPE[field])}-changed`,
+      ...REVIEWED_SCOPE,
+      [field]: field === 'boundaryVersion' ? 2 : `${String(REVIEWED_SCOPE[field])}-changed`,
     } as SourceScope;
     expectFailure(
-      adapter.decodeRequired(scope, captureFor(bytes), KNS_REQUIRED),
+      adapter.decodeRequired(scope, captureFor(bytes), REVIEWED_REQUEST),
       'BOUNDARY_MISMATCH',
     );
     expectFailure(adapter.decode(scope, captureFor(bytes)), 'BOUNDARY_MISMATCH');
   }
   expectFailure(decodeHtml(base, { requestKey: 'product:000000' }), 'PRODUCT_MISMATCH');
-  expectFailure(decodeHtml(base, { url: `${KNS_URL}?x=1` }), 'PRODUCT_MISMATCH');
+  expectFailure(decodeHtml(base, { url: `${REVIEWED_REQUEST.url}?x=1` }), 'PRODUCT_MISMATCH');
   expectFailure(decodeHtml(base, { finalUrl: 'https://www.kns.ru/' }), 'PRODUCT_MISMATCH');
   expectFailure(decodeHtml(base, { status: 404 }), 'HTTP_STATUS');
   expectFailure(decodeHtml(base, { bytes: new Uint8Array([0xff, 0xfe]) }), 'UNSUPPORTED_CHARSET');
-  const plainDecode = adapter.decode(KNS_SCOPE, captureFor(bytes));
+  const plainDecode = adapter.decode(REVIEWED_SCOPE, captureFor(bytes));
   assert.deepEqual(plainDecode.issues, []);
   assert.equal(plainDecode.rows.length, 1);
 });

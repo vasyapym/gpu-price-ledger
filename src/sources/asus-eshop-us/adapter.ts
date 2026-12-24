@@ -7,7 +7,9 @@ import type {
   SourceScope,
 } from '../../domain/adapter.js';
 import { normalizeMpn } from '../../domain/identity.js';
-import { US_PRODUCT_ROUTES, type UsProductRoute } from '../../domain/us-routes.js';
+import { REVIEWED_REQUEST } from './request.js';
+
+const SELLER_NAME = 'ASUS eShop USA';
 import {
   pageFromIssues,
   runUsDecode,
@@ -43,7 +45,6 @@ import {
 } from '../us/structured.js';
 import { evaluatePriceValidUntil } from '../us/validity.js';
 
-const ROUTE = US_PRODUCT_ROUTES['asus-eshop-us'];
 const EXPECTED_SALES_MODEL = 'PRIME-RTX5060-O8G';
 const EXPECTED_PART_NUMBER = '90YV0N10-MVAA00';
 const ALLOWED_JSONLD_MPNS = new Set([
@@ -122,7 +123,7 @@ interface ProviderFacts {
 function parseProviderItem(
   item: JsonRecord,
   currency: string,
-  route: UsProductRoute,
+  route: DailyRequiredRequest,
   issues: Issue[],
 ): ProviderFacts {
   const isAvailable = typeof item['is_available'] === 'boolean' ? item['is_available'] : null;
@@ -852,9 +853,9 @@ function extractAsus(ctx: UsExtractionContext): Page {
   }
   const row = {
     itemKey: route.productId,
-    listingKey: route.listingKey,
+    listingKey: route.key,
     sellerKey: route.sellerKey,
-    sellerName: route.sellerName,
+    sellerName: SELLER_NAME,
     url: route.url,
     title,
     brand: 'ASUS',
@@ -893,7 +894,7 @@ function textContentSafe(element: DomElement): string {
 }
 
 export class AsusEshopUsAdapter implements Adapter {
-  readonly key = ROUTE.sourceKey;
+  readonly key = 'asus-eshop-us';
   readonly version: string;
 
   constructor(version = '1.0.0') {
@@ -901,12 +902,10 @@ export class AsusEshopUsAdapter implements Adapter {
   }
 
   decode(scope: SourceScope, capture: Capture): Page {
-    return runUsDecode(ROUTE, scope, capture, null, extractAsus);
+    return runUsDecode(REVIEWED_REQUEST, scope, capture, null, extractAsus);
   }
 
   decodeRequired(scope: SourceScope, capture: Capture, required: DailyRequiredRequest): Page {
-    return runUsDecode(ROUTE, scope, capture, required, extractAsus);
+    return runUsDecode(REVIEWED_REQUEST, scope, capture, required, extractAsus);
   }
 }
-
-export const ASUS_ESHOP_US_ROUTE: UsProductRoute = ROUTE;

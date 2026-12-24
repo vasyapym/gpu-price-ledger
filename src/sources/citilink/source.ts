@@ -12,6 +12,12 @@ export const source = defineSource({
   assortment: 'watchlist:rtx-3060-12gb|rtx-5060-ti-16gb|rtx-5070-ti-16gb',
   requestHeaders: { 'Cookie': '_space=msk_cl' },
   legacyRequestContextId: 'citilink-msk_cl-v1',
+  publicLink: 'origin',
+  itemUrlProblem: ({ productId, url }) => {
+    const { pathname } = new URL(url);
+    return pathname.startsWith('/product/') && pathname.endsWith(`-${productId}/`)
+      ? null : 'Citilink URL product ID mismatch';
+  },
   items: [
     { mpn: 'NE63060U19K9-PG190L', productId: '2192810', url: 'https://www.citilink.ru/product/videokarta-palit-pci-e-4-0-pa-rtx3060-infinity-2-oc-nv-rtx3060-12gb-19-2192810/' },
     { mpn: 'DUAL-RTX5060TI-O16G', productId: '2100619', url: 'https://www.citilink.ru/product/videokarta-asus-pci-e-4-0-dual-rtx5060ti-o16g-nv-rtx-5060-ti-16gb-128bi-2100619/' },

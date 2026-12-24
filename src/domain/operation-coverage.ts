@@ -23,7 +23,7 @@ import {
   reasonFromCode,
   type Reason,
 } from './coverage-reasons.js';
-import { reviewedOriginForSourceKey } from './reviewed-origins.js';
+import { findSource, originFor } from '../sources/registry.js';
 import {
   loadShoppingProjection,
   type ClassifiedObservation,
@@ -551,7 +551,7 @@ function originStopForSource(
   safety: ReadonlyMap<string, OriginSafetyRow>,
 ): { originStopNow: boolean | null; originStopReason: Reason | null } {
   if (profile.kind === 'fixture') return { originStopNow: null, originStopReason: null };
-  const origin = reviewedOriginForSourceKey(sourceKey);
+  const origin = findSource(sourceKey) ? originFor(sourceKey) : null;
   if (origin === null) return { originStopNow: null, originStopReason: null };
   const row = safety.get(origin);
   if (!row || !row.blocked) return { originStopNow: false, originStopReason: null };
