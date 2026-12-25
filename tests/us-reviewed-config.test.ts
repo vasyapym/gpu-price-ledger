@@ -21,6 +21,7 @@ import {
   US_REQUEST_CONTEXT,
   US_SELLER_KEYS,
 } from '../src/domain/reviewed-config.ts';
+import { loadMarketConfig } from '../src/domain/market-config.ts';
 import { US_SOURCE_KEYS, usRoute, type UsSourceKey } from './helpers/us-fixtures.ts';
 import { createLiveAcquisition } from '../src/domain/native-acquisition.ts';
 import { sourceDefinition } from '../src/sources/registry.ts';
@@ -430,7 +431,7 @@ test('US descriptor rejects swapped routes, missing or extra products, duplicate
 });
 
 test('US live acquisition transmits exact reviewed routes and en-US headers cookieless', async () => {
-  const config = await loadReviewedConfig({ marketKey: 'us-online' });
+  const config = await loadMarketConfig('us-online');
   const seen: Array<{ url: string; init: RequestInit }> = [];
   const fakeFetch = (async (url: string | URL | Request, init?: RequestInit) => {
     seen.push({ url: String(url), init: init ?? {} });

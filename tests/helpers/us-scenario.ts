@@ -21,11 +21,9 @@ import {
   type OperationReport,
 } from '../../src/domain/operation-coverage.ts';
 import { createReadContext } from '../../src/domain/read-context.ts';
-import {
-  loadReviewedConfig,
-  type ReviewedConfig,
-  type SafetyPolicy,
-} from '../../src/domain/reviewed-config.ts';
+import type { SafetyPolicy } from '../../src/domain/reviewed-config.ts';
+import type { MarketConfig } from '../../src/domain/market-config.ts';
+import { loadMarketConfig } from '../../src/domain/market-config.ts';
 import {
   ScriptedAcquisition,
   SimulationClock,
@@ -65,7 +63,7 @@ export interface UsSimulationScenario {
   target: Awaited<ReturnType<typeof createFixtureDatabase>>;
   db: Db;
   evidenceDir: string;
-  config: ReviewedConfig;
+  config: MarketConfig;
   clock: SimulationClock;
   ctx: DailyContext;
   runSim<T>(
@@ -104,10 +102,10 @@ export async function createUsSimulationScenario(options: {
   const evidenceDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-us-scenario-'));
   try {
     await migrateToLatest(db, path.resolve('db/migrations'));
-    const config = await loadReviewedConfig({
-      marketKey: 'us-online',
-      ...(options.safetyPolicy ? { safetyPolicy: options.safetyPolicy } : {}),
-    });
+    const config = await loadMarketConfig(
+      'us-online',
+      options.safetyPolicy ? { safetyPolicy: options.safetyPolicy } : {},
+    );
     const clock = new SimulationClock(options.start ?? '2026-12-20T15:00:00.000Z');
     const ctx: DailyContext = {
       profile: 'simulation',

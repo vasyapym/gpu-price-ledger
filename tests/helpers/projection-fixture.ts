@@ -6,19 +6,19 @@ import type { Condition, Stock, Terms, Tax } from '../../src/domain/adapter.ts';
 import { provisionReviewedLedger } from '../../src/domain/daily-ledger.ts';
 import { SimulationClock } from '../../src/domain/daily-simulation.ts';
 import { ensureListing, ensureSeller, ensureSourceSeller } from '../../src/domain/registry.ts';
-import {
-  loadReviewedConfig,
-  type ReviewedConfig,
-  type ReviewedMarketKey,
-  type ReviewedSourceKey,
+import type { MarketConfig } from '../../src/domain/market-config.ts';
+import type {
+  ReviewedMarketKey,
+  ReviewedSourceKey,
 } from '../../src/domain/reviewed-config.ts';
+import { loadTestMarketConfig } from './market-config.ts';
 import { runWithWriterSession } from '../../src/domain/writer-session.ts';
 import { createFixtureDatabase, type DatabaseTarget } from '../../scripts/lib/embedded-db.ts';
 
 export interface ProjectionMarketFixture {
   target: DatabaseTarget;
   db: Db;
-  config: ReviewedConfig;
+  config: MarketConfig;
   marketKey: ReviewedMarketKey;
   cleanup(): Promise<void>;
 }
@@ -30,7 +30,7 @@ export async function createLiveMarketFixture(
   const db = createDb(target.url);
   try {
     await migrateToLatest(db, path.resolve('db/migrations'));
-    const config = await loadReviewedConfig({ marketKey });
+    const config = await loadTestMarketConfig(marketKey, marketKey === 'ru-moscow' ? ['regard', 'citilink'] : undefined);
     const clock = new SimulationClock('2026-12-20T15:00:00.000Z');
     const opened = await runWithWriterSession(
       target.url,

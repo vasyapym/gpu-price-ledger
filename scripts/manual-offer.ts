@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { parseMoney } from '../src/domain/money.js';
 import { normalizeMpn } from '../src/domain/identity.js';
-import { loadReviewedConfig, resolveReviewedMarketKey, type ReviewedConfig, type ReviewedMarketKey } from '../src/domain/reviewed-config.js';
+import { resolveReviewedMarketKey, type ReviewedMarketKey } from '../src/domain/reviewed-config.js';
+import { loadMarketConfig, type MarketConfig } from '../src/domain/market-config.js';
 import {
   MANUAL_OFFERS_VERSION,
   MANUAL_OFFERS_REL_PATH,
@@ -56,10 +57,10 @@ async function writeDocument(filePath: string, doc: unknown): Promise<void> {
   await writeFile(filePath, `${JSON.stringify(doc, null, 2)}\n`, 'utf8');
 }
 
-async function loadAllConfigs(root: string): Promise<Record<ReviewedMarketKey, ReviewedConfig>> {
+async function loadAllConfigs(_root: string): Promise<Record<ReviewedMarketKey, MarketConfig>> {
   const [ru, us] = await Promise.all([
-    loadReviewedConfig({ marketKey: 'ru-moscow', rootDir: root }),
-    loadReviewedConfig({ marketKey: 'us-online', rootDir: root }),
+    loadMarketConfig('ru-moscow'),
+    loadMarketConfig('us-online'),
   ]);
   return { 'ru-moscow': ru, 'us-online': us };
 }

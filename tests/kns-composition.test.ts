@@ -9,7 +9,8 @@ import { closeDb, createDb } from '../src/db.ts';
 import { migrateToLatest } from '../src/db/migrate.ts';
 import { provisionReviewedLedger } from '../src/domain/daily-ledger.ts';
 import { SimulationClock } from '../src/domain/daily-simulation.ts';
-import { loadReviewedConfig, type ReviewedDeploymentKey } from '../src/domain/reviewed-config.ts';
+import type { ReviewedDeploymentKey } from '../src/domain/reviewed-config.ts';
+import { loadMarketConfig } from '../src/domain/market-config.ts';
 import { runWithWriterSession } from '../src/domain/writer-session.ts';
 import {
   composeMarketProjection,
@@ -48,7 +49,7 @@ async function createLiveDeploymentFixture(
   try {
     await migrateToLatest(db, path.resolve('db/migrations'));
     const marketKey = deploymentKey === 'ru-moscow-r5' ? 'ru-moscow' : deploymentKey;
-    const config = await loadReviewedConfig({ marketKey, deploymentKey });
+    const config = await loadMarketConfig(marketKey);
     const clock = new SimulationClock('2026-12-20T15:00:00.000Z');
     const opened = await runWithWriterSession(
       target.url,
@@ -266,7 +267,8 @@ test('common market cut composes one ASUS board from two contributors: tax lanes
     if (selectedSupplement.status === 'ready') {
       assert.deepEqual(selectedSupplement.markets, comparable.markets);
     }
-    // Selected original against supplement database must fail ledger identity validation.
+    // Both Moscow databases carry the same v2 market identity, so swapping the selected
+    // contributor preserves the composed edition.
     const swapped = await loadCombinedMarketProjections({
       databaseUrl: supplement.target.url,
       marketKey: 'ru-moscow',
@@ -274,12 +276,9 @@ test('common market cut composes one ASUS board from two contributors: tax lanes
       ruSupplementDatabaseUrl: original.target.url,
       activeContributors: ACTIVE_WITH_SUPPLEMENT,
     });
-    assert.equal(swapped.status, 'failed');
-    if (swapped.status === 'failed') {
-      assert.equal(swapped.code, 'MARKET_PROJECTION_FAILED');
-      const failedMoscow = swapped.markets.find((market) => market.marketKey === 'ru-moscow');
-      assert.equal(failedMoscow?.status, 'failed');
-      if (failedMoscow?.status === 'failed') assert.equal(failedMoscow.code, 'LEDGER_PROFILE_MISMATCH');
+    assert.equal(swapped.status, 'ready');
+    if (swapped.status === 'ready') {
+      assert.deepEqual(swapped.markets, comparable.markets);
     }
   } finally {
     await original.cleanup();
@@ -586,7 +585,7 @@ test('supplemental publication delivery is deferred, public contributor set stay
     assert.equal(originalOnly.status, 'ready');
     if (originalOnly.status === 'ready') {
       const asus = originalOnly.markets[1].boards.find((board) => board.board.slug === 'asus-dual-rtx5060ti-o16g')!;
-      assert.deepEqual(asus.sources.map((source) => source.sourceKey), ['regard', 'citilink']);
+      assert.deepEqual(asus.sources.map((source) => source.sourceKey), ['regard', 'citilink', 'kns']);
       assert.deepEqual(asus.lanes[0]?.offers.map((offer) => offer.price.minor), ['6500000']);
     }
 
@@ -612,6 +611,7 @@ test('supplemental publication delivery is deferred, public contributor set stay
       assert.deepEqual(asus.sources.map((source) => [source.sourceKey, source.state]), [
         ['regard', 'tracked-without-eligible-offer'],
         ['citilink', 'eligible'],
+        ['kns', 'tracked-without-eligible-offer'],
       ]);
       assert.deepEqual(asus.lanes[0]?.offers.map((offer) => offer.price.minor), ['6600000']);
     }

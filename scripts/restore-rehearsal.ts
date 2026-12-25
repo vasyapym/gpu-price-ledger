@@ -13,6 +13,7 @@ import { initializeLiveEvidenceRoot, verifyLiveEvidenceRoot } from '../src/domai
 import { provisionReviewedLedger } from '../src/domain/daily-ledger.js';
 import { responseBytes } from '../src/domain/daily-simulation.js';
 import { loadReviewedConfigSnapshot } from './lib/logical-backup.js';
+import { loadMarketConfig } from '../src/domain/market-config.js';
 import { createFixtureDatabase, type DatabaseTarget } from './lib/embedded-db.js';
 import {
   connectionToUrl,
@@ -363,11 +364,11 @@ async function runSimulationLeg(
       targetUrl: target.url,
       db: restoredDb,
       evidenceDir: simTargetEvidenceDir,
-      config: scenario.reviewed.config,
+      config: scenario.config,
       clock: restoredClock,
     });
     const targetSnapshot = await captureSemanticSnapshot(restoredDb, {
-      config: scenario.reviewed.config,
+      config: scenario.config,
       asOf: RECOVERY_EVALUATED_AT,
       range: RECOVERY_INTERVAL,
     });
@@ -404,7 +405,7 @@ async function runSimulationLeg(
       });
     }
     const afterMigrateSnapshot = await captureSemanticSnapshot(restoredDb, {
-      config: scenario.reviewed.config,
+      config: scenario.config,
       asOf: RECOVERY_EVALUATED_AT,
       range: RECOVERY_INTERVAL,
     });
@@ -444,7 +445,7 @@ async function runSimulationLeg(
     let corruptCode = '';
     try {
       const beforeNeg = await captureSemanticSnapshot(restoredDb, {
-        config: scenario.reviewed.config,
+        config: scenario.config,
         asOf: RECOVERY_EVALUATED_AT,
         range: RECOVERY_INTERVAL,
       });
@@ -470,7 +471,7 @@ async function runSimulationLeg(
         });
       }
       const afterMissing = await captureSemanticSnapshot(restoredDb, {
-        config: scenario.reviewed.config,
+        config: scenario.config,
         asOf: RECOVERY_EVALUATED_AT,
         range: RECOVERY_INTERVAL,
       });
@@ -508,7 +509,7 @@ async function runSimulationLeg(
         });
       }
       const afterCorrupt = await captureSemanticSnapshot(restoredDb, {
-        config: scenario.reviewed.config,
+        config: scenario.config,
         asOf: RECOVERY_EVALUATED_AT,
         range: RECOVERY_INTERVAL,
       });
@@ -768,6 +769,7 @@ async function runLiveLeg(ctx: RehearsalContext): Promise<Record<string, unknown
   let targetStopped = false;
   try {
     const reviewed = await loadReviewedConfigSnapshot();
+    const config = await loadMarketConfig('ru-moscow');
     sourceDb = createDb(source.url);
     await migrateToLatest(sourceDb, path.resolve('db/migrations'));
     const opened = await import('../src/domain/writer-session.js').then(({ runWithWriterSession }) =>
@@ -775,7 +777,7 @@ async function runLiveLeg(ctx: RehearsalContext): Promise<Record<string, unknown
         const dailyCtx: DailyContext = {
           profile: 'live',
           clock: createSessionClock(session),
-          config: reviewed.config,
+          config,
           evidenceDir: sourceRoot,
         };
         const provisioned = await provisionReviewedLedger(session, dailyCtx, {
@@ -857,7 +859,7 @@ async function runLiveLeg(ctx: RehearsalContext): Promise<Record<string, unknown
           const dailyCtx: DailyContext = {
             profile: 'live',
             clock: createSessionClock(session),
-            config: reviewed.config,
+            config,
             evidenceDir: targetRoot,
           };
           const verified = await verifyLiveEvidenceRoot(session, dailyCtx, {
@@ -912,7 +914,7 @@ async function runLiveLeg(ctx: RehearsalContext): Promise<Record<string, unknown
             const dailyCtx: DailyContext = {
               profile: 'live',
               clock: createSessionClock(session),
-              config: reviewed.config,
+              config,
               evidenceDir: wrongRoot,
             };
             await verifyLiveEvidenceRoot(session, dailyCtx, { probe: false, requireReferencedBody: false });

@@ -73,6 +73,7 @@ import { createSimulationScenario } from './helpers/scenario.ts';
 import { fixturePageBytes } from './helpers/scenario.ts';
 import { responseBytes, SimulationClock } from '../src/domain/daily-simulation.ts';
 import { loadReviewedConfigSnapshot } from '../scripts/lib/logical-backup.ts';
+import type { MarketConfig } from '../src/domain/market-config.ts';
 
 function runRehearsalCli(args: string[]): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
@@ -99,7 +100,7 @@ function runRehearsalCli(args: string[]): Promise<{ exitCode: number | null; std
 
 async function insertStaleRunningAttempt(
   db: ReturnType<typeof createDb>,
-  config: Awaited<ReturnType<typeof loadReviewedConfigSnapshot>>['config'],
+  config: MarketConfig,
 ): Promise<{ runId: string; origin: string }> {
   const enrollment = await sql<{
     enrollment_id: string;

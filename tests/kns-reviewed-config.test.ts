@@ -20,6 +20,10 @@ import {
   reviewedRegionForDeployment,
   RU_R5_REVIEWED_PINS,
 } from '../src/domain/reviewed-config.ts';
+import { loadMarketConfig, marketIdentity } from '../src/domain/market-config.ts';
+import { marketFor } from '../src/markets.ts';
+import { DailyError } from '../src/domain/errors.ts';
+import { loadTestMarketConfig } from './helpers/market-config.ts';
 import { originFor } from '../src/sources/registry.ts';
 import { REVIEWED_REQUEST, REVIEWED_SCOPE } from '../src/sources/kns/request.ts';
 import { buildLiveRequestMap, createLiveAcquisition } from '../src/domain/native-acquisition.ts';
@@ -374,7 +378,7 @@ test('KNS origin ownership, public link, region validator and live request map a
     code: 'REGION_MISMATCH',
   });
 
-  const config = await loadReviewedConfig({ marketKey: 'ru-moscow', deploymentKey: 'ru-moscow-r5' });
+  const config = await loadTestMarketConfig('ru-moscow', ['kns']);
   const requestMap = buildLiveRequestMap(config);
   assert.deepEqual([...requestMap.keys()], ['product:758716']);
   assert.equal(requestMap.get('product:758716')?.request.requestContextId, 'kns-ru-moscow-v1');
@@ -411,9 +415,8 @@ test('KNS origin ownership, public link, region validator and live request map a
   );
 });
 
-test('supplement deployment guard and provisioning are isolated from the original Moscow ledger', async () => {
-  const supplement = await loadReviewedConfig({ marketKey: 'ru-moscow', deploymentKey: 'ru-moscow-r5' });
-  const original = await loadReviewedConfig();
+test('v2 market guard refuses r5 deployment and accepts a Moscow ledger holding kns', async () => {
+  const config = await loadMarketConfig('ru-moscow');
   const target = await createFixtureDatabase();
   const db = createDb(target.url);
   try {
@@ -425,27 +428,24 @@ test('supplement deployment guard and provisioning are isolated from the origina
       (session) =>
         provisionReviewedLedger(
           session,
-          { profile: 'live', clock, config: supplement },
-          { actor: 'test', reason: 'supplement guard fixture' },
+          { profile: 'live', clock, config },
+          { actor: 'test', reason: 'v2 Moscow guard fixture' },
         ),
     );
     assert.equal(opened.busy, false);
     const identity = await getLedgerIdentity(db);
-    assert.equal(identity.provisionDigest, RU_R5_REVIEWED_PINS.provisionDigest);
-    assert.notEqual(identity.provisionDigest, original.provisionDigest);
-    const supplementGuard = createInitialDatabaseProfileGuard({
-      marketKey: 'ru-moscow',
-      deploymentKey: 'ru-moscow-r5',
-    });
-    await supplementGuard.assertOperationalDatabase(db);
-    await createInitialDatabaseProfileGuard(supplement).assertOperationalDatabase(db);
-    await assert.rejects(
-      () => createInitialDatabaseProfileGuard(original).assertOperationalDatabase(db),
-      /provision digest|reviewed sources|market/,
+    assert.equal(identity.provisionDigest, marketIdentity(marketFor('ru-moscow'), config.safetyPolicy));
+    const sourceKeys = await db.selectFrom('source').select('key').orderBy('key').execute();
+    assert.deepEqual(sourceKeys.map((row) => row.key), ['citilink', 'kns', 'regard']);
+    await createInitialDatabaseProfileGuard(config).assertOperationalDatabase(db);
+    await createInitialDatabaseProfileGuard({ marketKey: 'ru-moscow' }).assertOperationalDatabase(db);
+    assert.throws(
+      () => createInitialDatabaseProfileGuard({ marketKey: 'ru-moscow', deploymentKey: 'ru-moscow-r5' }),
+      (error: unknown) => error instanceof DailyError && error.code === 'V1_DEPLOYMENT',
     );
-    await assert.rejects(
-      () => createInitialDatabaseProfileGuard({ marketKey: 'ru-moscow' }).assertOperationalDatabase(db),
-      /provision digest|reviewed sources|market/,
+    assert.throws(
+      () => createInitialDatabaseProfileGuard({ deploymentKey: 'ru-moscow-r5' }),
+      (error: unknown) => error instanceof DailyError && error.code === 'V1_DEPLOYMENT',
     );
   } finally {
     await closeDb(db);

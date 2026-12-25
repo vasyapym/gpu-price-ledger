@@ -6,6 +6,7 @@ import type { Tx } from './executor.js';
 import { stageInterpretationTx, type StageCaptureInput } from './interpretation.js';
 import { getLedgerIdentity } from './profile-guard.js';
 import { publishTx } from './publication.js';
+import { releaseStopTx } from './source-release.js';
 import {
   canonicalJson,
   digestValue,
@@ -552,7 +553,7 @@ async function buildInspection(
     activeBuild: currentBoundary.adapterBuild,
     activeRules: currentBoundary.rulesVersion,
     activeCatalogVersion: currentBoundary.catalogVersion,
-    catalogDigest: ctx.config.catalogDigest,
+    catalogDigest: currentBoundary.catalogDigest,
     boundaryDigest: target.boundaryDigest,
     comparisonDigest: currentBoundary.comparisonDigest,
     policyId: target.policyId,
@@ -592,7 +593,7 @@ async function buildInspection(
     manifestDigest,
     boundaryDigest: target.boundaryDigest,
     comparisonDigest: currentBoundary.comparisonDigest,
-    catalogDigest: ctx.config.catalogDigest,
+    catalogDigest: currentBoundary.catalogDigest,
     policyId: target.policyId,
     policyDigest,
     enabled: target.sourceEnabled,
@@ -680,6 +681,13 @@ export async function reviewInterpretation(
     }
     const sourceKey = target.sourceKey as ReviewedSourceKey;
     const currentBoundary = ctx.config.boundary(sourceKey).boundary;
+    if (input.action === 'approve') {
+      const enrollmentBoundary = target.boundary as ReviewedBoundary | null;
+      const stop = await releaseStopTx(trx, reviewedSource, enrollmentBoundary?.release);
+      if (stop) {
+        throw new DailyError(stop, `source ${sourceKey} release is stopped: ${stop}`);
+      }
+    }
 
     if (input.action === 'approve' || input.action === 'reject') {
       const existingRows = await trx
@@ -1037,8 +1045,8 @@ export async function reviewInterpretation(
       daily: true,
       marketCountry: scopeSpec.country,
       marketRegion: scopeSpec.region,
-      marketKey: ctx.config.market.key,
-      deploymentKey: ctx.config.deploymentKey,
+      marketKey: ctx.config.marketKey,
+      listingRows: reviewedSource.listingRows,
       marketCurrency: ctx.config.currency,
       scopeSpec,
       captures: stageCaptures,

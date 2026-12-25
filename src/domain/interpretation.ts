@@ -11,11 +11,10 @@ import { ensureListing, ensureSeller, ensureSourceSeller } from './registry.js';
 import type { Tx } from './executor.js';
 import {
   digestValue,
-  reviewedCurrencyForDeployment,
   reviewedCurrencyForMarket,
-  reviewedRegionForDeployment,
   reviewedRegionForEvidence,
 } from './reviewed-config.js';
+import { findSource } from '../sources/registry.js';
 import { evaluateDailyGateTx, type DailyGateResult } from './watchlist-gate.js';
 import type { ReviewedRequiredRequest } from './reviewed-config.js';
 
@@ -48,7 +47,7 @@ export interface StageInterpretationInput {
   marketCountry: string;
   marketRegion: string | null;
   marketKey?: string | undefined;
-  deploymentKey?: string | undefined;
+  listingRows?: boolean | undefined;
   marketCurrency?: string | undefined;
   scopeSpec: SourceScope;
   captures: StageCaptureInput[];
@@ -122,10 +121,18 @@ export async function stageInterpretationTx(
   input: StageInterpretationInput,
 ): Promise<StageInterpretationResult> {
   const marketKey = input.marketKey ?? 'ru-moscow';
-  const deploymentKey = input.deploymentKey ?? marketKey;
-  const supplementalKns = deploymentKey === 'ru-moscow-r5';
+  const listingRows = input.listingRows === true;
   const expectedCurrency =
-    input.marketCurrency ?? reviewedCurrencyForDeployment(deploymentKey) ?? reviewedCurrencyForMarket(marketKey) ?? 'RUB';
+    input.marketCurrency ?? reviewedCurrencyForMarket(marketKey) ?? 'RUB';
+  const verifyRegion = (
+    regionEvidence: string,
+    attrs: Record<string, string>,
+    scopeRegion: string | null,
+  ) => {
+    const source = findSource(input.sourceKey);
+    if (source) return source.verifyRegion(regionEvidence, attrs, scopeRegion);
+    return reviewedRegionForEvidence(marketKey, regionEvidence, attrs, scopeRegion);
+  };
   const inserted = await trx
     .insertInto('interpretation')
     .values({
@@ -286,13 +293,13 @@ export async function stageInterpretationTx(
       let identity: ResolvedIdentity | null = null;
       let existingBindingId: string | null = null;
       const explicitlyIneligible =
-        supplementalKns &&
+        listingRows &&
         (candidate.condition !== 'new' ||
           candidate.terms !== 'regular' ||
           candidate.stock === 'out' ||
           candidate.stock === 'preorder');
 
-      if (supplementalKns) {
+      if (listingRows) {
         if (!candidate.price || !candidate.currency) {
           if (!explicitlyIneligible) reasons.push('PRICE_MISSING');
           else if (candidate.price !== null && candidate.currency === null) reasons.push('PRICE_INVALID');
@@ -332,7 +339,7 @@ export async function stageInterpretationTx(
         } else {
           if (candidate.itemKey !== req.productId) reasons.push('PRODUCT_MISMATCH');
           if (
-            supplementalKns
+            listingRows
               ? candidate.listingKey !== req.key && candidate.listingKey !== req.productId
               : candidate.listingKey !== `product:${req.productId}`
           ) {
@@ -340,21 +347,20 @@ export async function stageInterpretationTx(
           }
           if (candidate.sellerKey !== req.sellerKey) reasons.push('PRODUCT_MISMATCH');
           if (candidate.url !== req.url) reasons.push('PRODUCT_MISMATCH');
-          const region = reviewedRegionForDeployment(
-            deploymentKey,
+          const region = verifyRegion(
             candidate.regionEvidence,
             candidate.attrs,
             input.scopeSpec.region,
           );
           if (!region.ok) reasons.push(region.code);
           if (
-            supplementalKns
+            listingRows
               ? candidate.currency !== null && candidate.currency !== expectedCurrency
               : candidate.currency !== expectedCurrency
           ) {
             reasons.push('PRICE_INVALID');
           }
-          if (!supplementalKns && (candidate.condition !== 'new' || candidate.terms !== 'regular')) {
+          if (!listingRows && (candidate.condition !== 'new' || candidate.terms !== 'regular')) {
             reasons.push('PRODUCT_MISMATCH');
           }
           if (candidate.stock === 'unknown') reasons.push('AVAILABILITY_UNKNOWN');
@@ -376,8 +382,7 @@ export async function stageInterpretationTx(
           }
         }
       } else {
-        const region = reviewedRegionForDeployment(
-          deploymentKey,
+        const region = verifyRegion(
           candidate.regionEvidence,
           candidate.attrs,
           input.scopeSpec.region,
@@ -568,7 +573,7 @@ export async function stageInterpretationTx(
     let bindingId = plan.existingBindingId;
     let observation: Record<string, unknown> | undefined;
     const rowExplicitlyIneligible =
-      supplementalKns &&
+      listingRows &&
       plan.candidate !== null &&
       (plan.candidate.condition !== 'new' ||
         plan.candidate.terms !== 'regular' ||
@@ -579,7 +584,7 @@ export async function stageInterpretationTx(
       plan.decision === 'accepted' &&
       plan.identity &&
       plan.candidate &&
-      (supplementalKns
+      (listingRows
         ? (plan.priceMinor !== null && plan.candidate.currency !== null) || rowExplicitlyIneligible
         : plan.priceMinor !== null && plan.candidate.currency !== null)
     ) {

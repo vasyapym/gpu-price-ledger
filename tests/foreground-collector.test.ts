@@ -14,7 +14,7 @@ import { collectDailyCurrentDay } from '../src/domain/daily-collect.ts';
 import { DailyError } from '../src/domain/errors.ts';
 import { enrollSources, provisionReviewedLedger } from '../src/domain/daily-ledger.ts';
 import { initializeLiveEvidenceRoot } from '../src/domain/live-evidence.ts';
-import { loadReviewedConfig } from '../src/domain/reviewed-config.ts';
+import { loadMarketConfig } from '../src/domain/market-config.ts';
 import { ScriptedAcquisition, SimulationClock } from '../src/domain/daily-simulation.ts';
 import {
   runWithWriterSession,
@@ -542,7 +542,7 @@ test('foreground collect CLI separates stderr phases from stdout result and fail
   const evidenceRoot = path.join(parent, 'evidence');
   try {
     await migrateToLatest(db, path.resolve('db/migrations'));
-    const config = await loadReviewedConfig();
+    const config = await loadMarketConfig('ru-moscow');
     const clock = new SimulationClock('2026-12-19T06:30:00.000Z');
     const provisionCtx: DailyContext = { profile: 'live', clock, config };
     const opened = await runWithWriterSession(

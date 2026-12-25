@@ -24,7 +24,9 @@ import {
 import { getOffers } from '../../src/domain/query.ts';
 import { createReadContext } from '../../src/domain/read-context.ts';
 import { getLedgerIdentity } from '../../src/domain/profile-guard.ts';
-import { canonicalJson, type ReviewedConfig } from '../../src/domain/reviewed-config.ts';
+import { canonicalJson } from '../../src/domain/reviewed-config.ts';
+import type { MarketConfig } from '../../src/domain/market-config.ts';
+import { loadTestMarketConfig } from './market-config.ts';
 import {
   ScriptedAcquisition,
   SimulationClock,
@@ -175,7 +177,7 @@ export interface SimulationServices {
   targetUrl: string;
   db: Db;
   evidenceDir: string;
-  config: ReviewedConfig;
+  config: MarketConfig;
   clock: SimulationClock;
   ctx: DailyContext;
   runSim<T>(
@@ -203,7 +205,7 @@ export function createSimulationServices(input: {
   targetUrl: string;
   db: Db;
   evidenceDir: string;
-  config: ReviewedConfig;
+  config: MarketConfig;
   clock: SimulationClock;
   simulationAdapters?: Partial<Record<'regard' | 'citilink', Adapter>>;
 }): SimulationServices {
@@ -358,12 +360,13 @@ export async function createRecoveryScenario(): Promise<{
   try {
     await migrateToLatest(db, path.resolve('db/migrations'));
     const reviewed = await loadReviewedConfigSnapshot();
+    const config = await loadTestMarketConfig('ru-moscow', ['regard', 'citilink']);
     const clock = new SimulationClock('2031-03-02T06:10:00.000Z');
     const services = createSimulationServices({
       targetUrl: target.url,
       db,
       evidenceDir,
-      config: reviewed.config,
+      config,
       clock,
     });
     const opened = await runWithWriterSession(
@@ -782,7 +785,7 @@ async function readEvidenceReferences(db: Db): Promise<SemanticSnapshot['evidenc
 export async function captureSemanticSnapshot(
   db: Db,
   input: {
-    config: ReviewedConfig;
+    config: MarketConfig;
     asOf: Date | string;
     range: DateRange;
     marketKey?: string;

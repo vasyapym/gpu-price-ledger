@@ -5,9 +5,10 @@ import { DailyError } from './errors.js';
 import type { Tx } from './executor.js';
 import { LEDGER_SCHEMA_CONTRACT, getLedgerIdentity, type LedgerProfile } from './profile-guard.js';
 import { originFor } from '../sources/registry.js';
-import { ALL_REVIEWED_SOURCE_KEYS, type ReviewedBoundary, type ReviewedConfig, type ReviewedSourceKey } from './reviewed-config.js';
-import { ensureMarket, ensurePolicy, ensureScope, ensureSource } from './registry.js';
-import { seedCatalogTx } from './catalog.js';
+import { ALL_REVIEWED_SOURCE_KEYS, type ReviewedBoundary, type ReviewedSourceKey } from './reviewed-config.js';
+import { ensureMarket } from './registry.js';
+import type { MarketConfig } from './market-config.js';
+import { admitSourceTx } from './source-release.js';
 import { withStandaloneTransaction, type WriterSession } from './writer-session.js';
 
 export function requireNonBlank(value: string | undefined, field: string): string {
@@ -40,16 +41,17 @@ async function assertContextProfile(trx: Tx, ctx: DailyContext): Promise<void> {
 
 async function verifyProvisionedState(
   trx: Tx,
-  config: ReviewedConfig,
-): Promise<{ sourceIds: Record<ReviewedSourceKey, string>; scopeIds: Record<ReviewedSourceKey, string> }> {
-  const sourceKeys = Object.keys(config.sources).sort();
+  config: MarketConfig,
+): Promise<{ sourceIds: Record<string, string>; scopeIds: Record<string, string> }> {
   const sources = await trx
     .selectFrom('source')
     .select(['id', 'key', 'store_name', 'homepage', 'enabled'])
     .orderBy('key')
     .execute();
-  if (sources.map((row) => row.key).join(',') !== sourceKeys.join(',')) {
-    throw new DailyError('CONFIG_DRIFT', 'provisioned source set differs from reviewed config');
+  for (const row of sources) {
+    if (!Object.hasOwn(config.sources, row.key)) {
+      throw new DailyError('CONFIG_DRIFT', 'provisioned source set differs from reviewed config');
+    }
   }
   const market = await trx
     .selectFrom('market')
@@ -66,72 +68,24 @@ async function verifyProvisionedState(
     throw new DailyError('CONFIG_DRIFT', 'provisioned market differs from reviewed config');
   }
 
-  const sourceIds = {} as Record<ReviewedSourceKey, string>;
-  const scopeIds = {} as Record<ReviewedSourceKey, string>;
-  for (const key of Object.keys(config.sources) as ReviewedSourceKey[]) {
-    const expected = config.sources[key]!;
-    const source = sources.find((row) => row.key === key);
-    if (!source || source.store_name !== expected.storeName || source.homepage !== expected.homepage) {
-      throw new DailyError('CONFIG_DRIFT', `provisioned source metadata differs for ${key}`);
-    }
-    sourceIds[key] = source.id;
-    const policy = await trx
-      .selectFrom('source_policy')
-      .select(['id', 'rights', 'trust_class'])
-      .where('source_id', '=', source.id)
-      .where('version', '=', expected.policyVersion)
-      .executeTakeFirst();
-    if (!policy || policy.rights !== expected.rights || policy.trust_class !== expected.trustClass) {
-      throw new DailyError('CONFIG_DRIFT', `provisioned policy differs for ${key}`);
-    }
+  const sourceIds: Record<string, string> = {};
+  const scopeIds: Record<string, string> = {};
+  for (const row of sources) {
+    const expected = config.sources[row.key]!;
     const scope = await trx
       .selectFrom('scope')
-      .select(['id', 'locale', 'channel', 'assortment', 'boundary_version'])
-      .where('source_id', '=', source.id)
+      .select(['id'])
+      .where('source_id', '=', row.id)
       .where('market_id', '=', market.id)
       .where('locale', '=', expected.locale)
       .where('channel', '=', expected.channel)
       .where('assortment', '=', expected.assortment)
-      .where('boundary_version', '=', expected.boundaryVersion)
+      .where('boundary_version', '=', expected.release)
       .orderBy('id', 'desc')
       .executeTakeFirst();
-    if (!scope) throw new DailyError('CONFIG_DRIFT', `provisioned scope missing for ${key}`);
-    scopeIds[key] = scope.id;
-  }
-
-  for (const family of config.catalogProjection.families) {
-    const row = await trx.selectFrom('gpu_family').select(['vendor', 'model']).where('slug', '=', family.slug).executeTakeFirst();
-    if (!row || row.vendor !== family.vendor || row.model !== family.model) {
-      throw new DailyError('CONFIG_DRIFT', `provisioned catalog family differs for ${family.slug}`);
-    }
-  }
-  for (const board of config.catalogProjection.boards) {
-    const row = await trx
-      .selectFrom('board')
-      .innerJoin('gpu_config', 'gpu_config.id', 'board.config_id')
-      .select(['board.brand', 'board.variant', 'board.revision', 'gpu_config.slug as configSlug'])
-      .where('board.slug', '=', board.slug)
-      .executeTakeFirst();
-    if (
-      !row ||
-      row.brand !== board.brand ||
-      row.variant !== board.variant ||
-      row.revision !== board.revision ||
-      row.configSlug !== board.configSlug
-    ) {
-      throw new DailyError('CONFIG_DRIFT', `provisioned catalog board differs for ${board.slug}`);
-    }
-    for (const identifier of board.identifiers) {
-      const found = await trx
-        .selectFrom('identifier')
-        .innerJoin('board', 'board.id', 'identifier.board_id')
-        .select('identifier.id')
-        .where('identifier.kind', '=', identifier.kind)
-        .where('identifier.namespace', '=', identifier.namespace)
-        .where('identifier.value', '=', identifier.value)
-        .where('board.slug', '=', board.slug)
-        .executeTakeFirst();
-      if (!found) throw new DailyError('CONFIG_DRIFT', `provisioned identifier missing for ${board.slug}`);
+    if (scope) {
+      sourceIds[row.key] = row.id;
+      scopeIds[row.key] = scope.id;
     }
   }
   return { sourceIds, scopeIds };
@@ -142,9 +96,9 @@ export interface ProvisionResult {
   profile: 'live' | 'simulation';
   ledgerId: string;
   decisionId: string | null;
-  sourceIds: Record<ReviewedSourceKey, string>;
-  scopeIds: Record<ReviewedSourceKey, string>;
-  enabled: Record<ReviewedSourceKey, boolean>;
+  sourceIds: Record<string, string>;
+  scopeIds: Record<string, string>;
+  enabled: Record<string, boolean>;
   disabledSources: string[];
 }
 
@@ -176,11 +130,11 @@ export async function provisionReviewedLedger(
         .select(['key', 'enabled'])
         .orderBy('key')
         .execute();
-      const enabled = {} as Record<ReviewedSourceKey, boolean>;
-      for (const key of Object.keys(config.sources) as ReviewedSourceKey[]) {
+      const enabled: Record<string, boolean> = {};
+      for (const key of Object.keys(config.sources)) {
         enabled[key] = sources.find((row) => row.key === key)?.enabled === true;
       }
-      const disabledSources = Object.keys(config.sources).filter((key) => !enabled[key as ReviewedSourceKey]);
+      const disabledSources = Object.keys(config.sources).filter((key) => !enabled[key]);
       return {
         status: 'already_provisioned',
         profile: targetProfile,
@@ -209,36 +163,44 @@ export async function provisionReviewedLedger(
     const ledgerId = classified.rows[0]?.ledger_id;
     if (!ledgerId) throw new DailyError('INTERNAL_ERROR', 'ledger classification did not return identity');
 
-    await seedCatalogTx(trx, config.catalog);
-    const marketId = await ensureMarket(trx, config.market);
-    const sourceIds = {} as Record<ReviewedSourceKey, string>;
-    const scopeIds = {} as Record<ReviewedSourceKey, string>;
-    const enabled = {} as Record<ReviewedSourceKey, boolean>;
-    for (const key of Object.keys(config.sources) as ReviewedSourceKey[]) {
+    await ensureMarket(trx, config.market);
+    const sourceIds: Record<string, string> = {};
+    const scopeIds: Record<string, string> = {};
+    const enabled: Record<string, boolean> = {};
+    const admittedKeys: string[] = [];
+    for (const key of Object.keys(config.sources)) {
       const sourceConfig = config.sources[key]!;
-      const sourceId = await ensureSource(trx, {
-        key: sourceConfig.sourceKey,
-        storeName: sourceConfig.storeName,
-        homepage: sourceConfig.homepage,
-        enabled: sourceConfig.enabled,
-      });
-      sourceIds[key] = sourceId;
+      if (sourceConfig.status !== 'active') {
+        enabled[key] = false;
+        continue;
+      }
+      const admitted = await admitSourceTx(trx, config, key, now);
+      sourceIds[key] = admitted.sourceId;
+      scopeIds[key] = admitted.scopeId;
       enabled[key] = sourceConfig.enabled;
-      await ensurePolicy(trx, sourceId, {
-        version: sourceConfig.policyVersion,
-        rights: sourceConfig.rights,
-        trustClass: sourceConfig.trustClass,
-        reviewedAt: now,
-      });
-      const scopeId = await ensureScope(trx, sourceId, marketId, {
-        locale: sourceConfig.locale,
-        channel: sourceConfig.channel,
-        assortment: sourceConfig.assortment,
-        boundaryVersion: sourceConfig.boundaryVersion,
-        activeFrom: now,
-        activeUntil: null,
-      });
-      scopeIds[key] = scopeId;
+      admittedKeys.push(key);
+    }
+
+    const releases: Record<
+      string,
+      {
+        release: number;
+        contractDigest: string;
+        boundaryDigest: string;
+        comparisonDigest: string;
+        contextDigest: string;
+      }
+    > = {};
+    for (const key of admittedKeys) {
+      const sourceConfig = config.sources[key]!;
+      const boundary = config.boundary(key);
+      releases[key] = {
+        release: sourceConfig.release,
+        contractDigest: sourceConfig.contractDigest,
+        boundaryDigest: boundary.boundaryDigest,
+        comparisonDigest: boundary.boundary.comparisonDigest,
+        contextDigest: boundary.boundary.contextDigest,
+      };
     }
 
     const decision = await trx
@@ -258,15 +220,8 @@ export async function provisionReviewedLedger(
         detail: {
           profile: targetProfile,
           marketKey: config.market.key,
-          sourceKeys: Object.keys(config.sources),
           provisionDigest: config.provisionDigest,
-          semanticConfigDigest: config.semanticConfigDigest,
-          boundaries: Object.fromEntries(
-            (Object.keys(config.sources) as ReviewedSourceKey[]).map((key) => [
-              key,
-              { boundaryDigest: config.boundary(key).boundaryDigest, comparisonDigest: config.boundary(key).boundary.comparisonDigest, contextDigest: config.boundary(key).boundary.contextDigest },
-            ]),
-          ),
+          releases,
         },
       })
       .returning('id')
@@ -281,13 +236,13 @@ export async function provisionReviewedLedger(
       sourceIds: state.sourceIds,
       scopeIds: state.scopeIds,
       enabled,
-      disabledSources: Object.keys(config.sources).filter((key) => !enabled[key as ReviewedSourceKey]),
+      disabledSources: Object.keys(config.sources).filter((key) => !enabled[key]),
     };
   });
 }
 
 export interface EnrollmentItemResult {
-  sourceKey: ReviewedSourceKey;
+  sourceKey: string;
   status: 'enrolled' | 'already_enrolled';
   enrollmentId: string;
   scopeId: string;
@@ -296,6 +251,9 @@ export interface EnrollmentItemResult {
   startsOn: string;
   endsBefore: string | null;
   decisionId: string | null;
+  release: number;
+  contractDigest: string;
+  admitted: boolean;
 }
 
 export async function enrollSources(
@@ -322,9 +280,7 @@ export async function enrollSources(
     throw new DailyError('INVALID_USAGE', '--opens-at must be HH:MM in 00:00-23:59');
   }
   const opensLocal = `${rawOpensLocal}:00`;
-  const keys: ReviewedSourceKey[] = input.sourceKey
-    ? [input.sourceKey as ReviewedSourceKey]
-    : (Object.keys(ctx.config.sources) as ReviewedSourceKey[]);
+  const keys: string[] = input.sourceKey ? [input.sourceKey] : Object.keys(ctx.config.sources);
   for (const key of keys) {
     if (!ctx.config.sources[key]) throw new DailyError('INVALID_USAGE', `unknown source key: ${key}`);
   }
@@ -343,36 +299,38 @@ export async function enrollSources(
 
     for (const key of keys) {
       const sourceConfig = ctx.config.sources[key]!;
-      const source = await trx
-        .selectFrom('source')
-        .select('id')
-        .where('key', '=', sourceConfig.sourceKey)
-        .executeTakeFirst();
-      if (!source) throw new DailyError('CONFIG_DRIFT', `source ${key} is not provisioned`);
-      const scope = await trx
-        .selectFrom('scope')
-        .select(['id', 'source_id', 'locale', 'channel', 'assortment', 'boundary_version'])
-        .where('source_id', '=', source.id)
-        .where('market_id', '=', market.id)
-        .where('locale', '=', sourceConfig.locale)
-        .where('channel', '=', sourceConfig.channel)
-        .where('assortment', '=', sourceConfig.assortment)
-        .where('boundary_version', '=', sourceConfig.boundaryVersion)
-        .orderBy('id', 'desc')
-        .forUpdate()
-        .executeTakeFirst();
-      if (!scope) throw new DailyError('CONFIG_DRIFT', `reviewed scope is not provisioned for ${key}`);
-      const policy = await trx
-        .selectFrom('source_policy')
-        .select('id')
-        .where('source_id', '=', source.id)
-        .where('version', '=', sourceConfig.policyVersion)
-        .executeTakeFirst();
-      if (!policy) throw new DailyError('CONFIG_DRIFT', `reviewed policy is not provisioned for ${key}`);
+      const { admitted, sourceId, policyId, scopeId } = await admitSourceTx(trx, ctx.config, key, now);
 
       const today = await localDateAt(trx, ctx.config.market.tz, now);
       if (start < today) {
         throw new DailyError('RETROACTIVE_ENROLLMENT', `enrollment start ${start} is before current local date ${today}`);
+      }
+      const stale = await sql<{ id: string }>`
+        select e.id::text as id
+        from daily_enrollment e
+        join scope s on s.id = e.scope_id
+        where s.source_id = ${sourceId}::bigint
+          and s.market_id = ${market.id}::bigint
+          and s.boundary_version < ${sourceConfig.release}
+          and (e.ends_before is null or e.ends_before > ${start}::date)
+      `.execute(trx);
+      if (stale.rows.length > 0) {
+        if (ctx.profile === 'live' && start <= today) {
+          throw new DailyError(
+            'RELEASE_SWITCH_NOT_PROSPECTIVE',
+            `release switch for ${key} must start after current local date ${today}`,
+          );
+        }
+        await sql`
+          update daily_enrollment e
+          set ends_before = ${start}::date
+          from scope s
+          where s.id = e.scope_id
+            and s.source_id = ${sourceId}::bigint
+            and s.market_id = ${market.id}::bigint
+            and s.boundary_version < ${sourceConfig.release}
+            and (e.ends_before is null or e.ends_before > ${start}::date)
+        `.execute(trx);
       }
       const { boundary, boundaryDigest } = ctx.config.boundary(key);
       const existingSameStart = await trx
@@ -386,14 +344,14 @@ export async function enrollSources(
           sql<string>`to_char(opens_local, 'HH24:MI:SS')`.as('opens_local'),
           sql<string | null>`case when ends_before is null then null else to_char(ends_before, 'YYYY-MM-DD') end`.as('ends_before'),
         ])
-        .where('scope_id', '=', scope.id)
+        .where('scope_id', '=', scopeId)
         .where('starts_on', '=', start)
         .executeTakeFirst();
       if (existingSameStart) {
         if (
           existingSameStart.ends_before === endBefore &&
           existingSameStart.boundary_digest === boundaryDigest &&
-          existingSameStart.policy_id === policy.id &&
+          existingSameStart.policy_id === policyId &&
           existingSameStart.timezone === ctx.config.market.tz &&
           existingSameStart.opens_local === opensLocal
         ) {
@@ -401,12 +359,15 @@ export async function enrollSources(
             sourceKey: key,
             status: 'already_enrolled',
             enrollmentId: existingSameStart.id,
-            scopeId: scope.id,
-            policyId: policy.id,
+            scopeId,
+            policyId,
             boundaryDigest,
             startsOn: start,
             endsBefore: endBefore,
             decisionId: null,
+            release: sourceConfig.release,
+            contractDigest: sourceConfig.contractDigest,
+            admitted,
           });
           continue;
         }
@@ -432,8 +393,8 @@ export async function enrollSources(
       const inserted = await trx
         .insertInto('daily_enrollment')
         .values({
-          scope_id: scope.id,
-          policy_id: policy.id,
+          scope_id: scopeId,
+          policy_id: policyId,
           starts_on: start,
           ends_before: endBefore,
           timezone: ctx.config.market.tz,
@@ -455,7 +416,7 @@ export async function enrollSources(
           actor,
           reason,
           decided_at: now,
-          source_id: source.id,
+          source_id: sourceId,
           enrollment_id: inserted.id,
           prior_interpretation_id: null,
           new_interpretation_id: null,
@@ -469,6 +430,9 @@ export async function enrollSources(
             comparisonDigest: boundary.comparisonDigest,
             timezone: ctx.config.market.tz,
             opensLocal,
+            release: sourceConfig.release,
+            contractDigest: sourceConfig.contractDigest,
+            admitted,
           },
         })
         .returning('id')
@@ -477,12 +441,15 @@ export async function enrollSources(
         sourceKey: key,
         status: 'enrolled',
         enrollmentId: inserted.id,
-        scopeId: scope.id,
-        policyId: policy.id,
+        scopeId,
+        policyId,
         boundaryDigest,
         startsOn: start,
         endsBefore: endBefore,
         decisionId: decision.id,
+        release: sourceConfig.release,
+        contractDigest: sourceConfig.contractDigest,
+        admitted,
       });
     }
     return {

@@ -1,5 +1,7 @@
 import type { Tx } from './executor.js';
 import { DailyError } from './errors.js';
+import { assertPublishableReleaseTx } from './source-release.js';
+import type { ReviewedBoundary } from './reviewed-config.js';
 
 export type PublicationMode =
   | { kind: 'initial' }
@@ -88,6 +90,14 @@ export async function publishTx(
     .where('i.id', '=', input.interpretationId)
     .executeTakeFirst();
   if (!loaded) throw new DailyError('INTEGRITY_ERROR', `interpretation not found: ${input.interpretationId}`);
+  if (loaded.enrollment_id !== null) {
+    const enrollment = await trx
+      .selectFrom('daily_enrollment')
+      .select(['boundary'])
+      .where('id', '=', loaded.enrollment_id)
+      .executeTakeFirst();
+    await assertPublishableReleaseTx(trx, source.key, enrollment?.boundary as ReviewedBoundary | null | undefined);
+  }
   if (loaded.state !== 'accepted') {
     throw new DailyError('NOT_PUBLISHABLE', `interpretation ${loaded.id} is ${loaded.state}; not publishable`);
   }

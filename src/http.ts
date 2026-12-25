@@ -31,7 +31,8 @@ import {
 import { ReadError, type ReadErrorCode } from './domain/read-errors.js';
 import { DailyError } from './domain/errors.js';
 import { escapeHtml } from './domain/html.js';
-import { reviewedDescriptorForMarket, type ReviewedConfig } from './domain/reviewed-config.js';
+import { reviewedDescriptorForMarket } from './domain/reviewed-config.js';
+import type { MarketConfig } from './domain/market-config.js';
 
 export type ReadContextResolver = () => ReadContext;
 
@@ -54,7 +55,7 @@ export interface HttpAppOptions {
   /** Bound deployment descriptor object. */
   deployment?: { marketKey: string };
   /** Selected deployment config, when composed at startup. */
-  config?: ReviewedConfig;
+  config?: MarketConfig;
 }
 
 interface HttpRequestLike {

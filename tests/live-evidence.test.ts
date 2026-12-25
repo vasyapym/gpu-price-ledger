@@ -14,7 +14,7 @@ import {
   verifyLiveEvidenceRoot,
 } from '../src/domain/live-evidence.ts';
 import { storageReport } from '../src/domain/live-operations.ts';
-import { loadReviewedConfig } from '../src/domain/reviewed-config.ts';
+import { loadMarketConfig } from '../src/domain/market-config.ts';
 import { SimulationClock } from '../src/domain/daily-simulation.ts';
 import { runWithWriterSession, type WriterSession } from '../src/domain/writer-session.ts';
 import { createFixtureDatabase } from '../scripts/lib/embedded-db.ts';
@@ -22,7 +22,7 @@ import { createFixtureDatabase } from '../scripts/lib/embedded-db.ts';
 interface LiveSetup {
   target: Awaited<ReturnType<typeof createFixtureDatabase>>;
   db: ReturnType<typeof createDb>;
-  config: Awaited<ReturnType<typeof loadReviewedConfig>>;
+  config: Awaited<ReturnType<typeof loadMarketConfig>>;
   clock: SimulationClock;
   parentDir: string;
   cleanup: () => Promise<void>;
@@ -35,7 +35,7 @@ async function setupLive(): Promise<LiveSetup> {
   const parentDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-live-evidence-test-'));
   try {
     await migrateToLatest(db, path.resolve('db/migrations'));
-    const config = await loadReviewedConfig();
+    const config = await loadMarketConfig('ru-moscow');
     const clock = new SimulationClock('2026-12-19T06:30:00.000Z');
     const baseCtx: DailyContext = { profile: 'live', clock, config };
     const opened = await runWithWriterSession(

@@ -1,5 +1,7 @@
 import { performance } from 'node:perf_hooks';
-import { canonicalJson, type ReviewedConfig, type ReviewedSourceKey } from './reviewed-config.js';
+import { canonicalJson } from './reviewed-config.js';
+import type { MarketConfig } from './market-config.js';
+import { liveLanguageHeader } from '../markets.js';
 import type { Acquisition, DispatchInput, WireResult } from './daily-acquisition.js';
 
 export interface FetchBoundedLimits {
@@ -273,7 +275,7 @@ export async function fetchBounded(
 const LIVE_USER_AGENT = 'gpu-price-ledger/0.2 (public product watchlist; daily research collector)';
 
 export interface LiveRequestBinding {
-  sourceKey: ReviewedSourceKey;
+  sourceKey: string;
   request: {
     key: string;
     url: string;
@@ -288,9 +290,9 @@ export interface LiveRequestBinding {
   };
 }
 
-export function buildLiveRequestMap(config: ReviewedConfig): Map<string, LiveRequestBinding> {
+export function buildLiveRequestMap(config: MarketConfig): Map<string, LiveRequestBinding> {
   const map = new Map<string, LiveRequestBinding>();
-  for (const sourceKey of Object.keys(config.sources) as ReviewedSourceKey[]) {
+  for (const sourceKey of Object.keys(config.sources)) {
     const { boundary } = config.boundary(sourceKey);
     for (const request of boundary.expectedRequests) {
       if (map.has(request.key)) {
@@ -307,7 +309,7 @@ export function buildLiveRequestMap(config: ReviewedConfig): Map<string, LiveReq
  * Loopback mechanics tests may call fetchBounded directly; the CLI never exposes a fetch override.
  */
 export function createLiveAcquisition(
-  config: ReviewedConfig,
+  config: MarketConfig,
   fetchImpl: typeof fetch = globalThis.fetch,
 ): Acquisition {
   if (process.env.NODE_USE_ENV_PROXY && process.env.NODE_USE_ENV_PROXY !== '0') {
@@ -324,12 +326,11 @@ export function createLiveAcquisition(
       ) {
         throw new Error('REVIEWED_REQUEST_MISMATCH: request does not match the independent canonical map');
       }
-      const descriptor = config.descriptor;
-      const recipe = descriptor.requestContexts[binding.sourceKey];
       const sourceConfig = config.sources[binding.sourceKey];
-      if (!recipe || !sourceConfig) {
+      if (!sourceConfig) {
         throw new Error('CONFIG_DRIFT: live request source is not in the selected deployment');
       }
+      const recipe = { id: sourceConfig.requestContextId, headers: sourceConfig.requestHeaders };
       if (
         binding.request.requestContextId !== recipe.id ||
         binding.request.origin !== new URL(sourceConfig.homepage).origin
@@ -339,7 +340,7 @@ export function createLiveAcquisition(
       const headers: Record<string, string> = {
         'User-Agent': LIVE_USER_AGENT,
         Accept: 'text/html',
-        'Accept-Language': descriptor.liveLanguageHeader,
+        'Accept-Language': liveLanguageHeader({ locale: config.locale }),
         'Accept-Encoding': 'identity',
       };
       for (const [name, value] of Object.entries(recipe.headers)) {

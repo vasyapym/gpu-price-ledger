@@ -1,6 +1,5 @@
 import type { NormalizedSourceConfig } from '../domain/reviewed-config.js';
 import { DailyError } from '../domain/errors.js';
-import type { Adapter } from '../domain/adapter.js';
 import { marketFor, type Market, type MarketKey } from '../markets.js';
 import type { CatalogFixture } from '../contracts.js';
 import { drift, releasesOf, type SourceRelease } from './contract.js';
@@ -111,5 +110,3 @@ export function reviewedSource(key: string): ReviewedSource {
   if (!found) throw new DailyError('UNKNOWN_SOURCE', `unknown reviewed source: ${key}`);
   return found;
 }
-
-export type { Adapter };

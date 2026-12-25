@@ -10,7 +10,7 @@ import { closeDb, createDb } from '../src/db.ts';
 import { migrateToLatest } from '../src/db/migrate.ts';
 import { createSessionClock } from '../src/domain/daily-clock.ts';
 import { provisionReviewedLedger } from '../src/domain/daily-ledger.ts';
-import { loadReviewedConfig } from '../src/domain/reviewed-config.ts';
+import { loadMarketConfig } from '../src/domain/market-config.ts';
 import { runWithWriterSession } from '../src/domain/writer-session.ts';
 import { seedCatalog } from '../src/domain/catalog.ts';
 import { ingestSyntheticFeed } from '../src/domain/ingest.ts';
@@ -348,7 +348,7 @@ test('operational profile guard rejects uninitialized and synthetic fixture data
     await assert.rejects(() => createHttpApp(db, { profileGuard: guard }), /unclassified/i);
 
     // Explicit provisioning classifies a disposable database as live without seeding fixtures.
-    const config = await loadReviewedConfig();
+    const config = await loadMarketConfig('ru-moscow');
     const provisioned = await runWithWriterSession(
       fixtureDb.url,
       { requireSchema: true, verifyClock: true },

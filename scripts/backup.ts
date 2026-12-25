@@ -4,6 +4,7 @@ import { DailyError } from '../src/domain/errors.js';
 import { ClockSkewError, SessionError, runWithWriterSession } from '../src/domain/writer-session.js';
 import { createOperationalDatabase } from './lib/embedded-db.js';
 import { resolveReviewedDeploymentSelector } from '../src/domain/reviewed-config.js';
+import { loadMarketConfig } from '../src/domain/market-config.js';
 import { inspectPgTool, parseOperationalConnection, connectionToUrl, RecoveryError } from './lib/pg-tools.js';
 import {
   assertBackupRoots,
@@ -70,6 +71,7 @@ async function main(): Promise<void> {
     marketKey: selection.marketKey,
     deploymentKey: selection.deploymentKey,
   });
+  const marketConfig = await loadMarketConfig(selection.marketKey);
   const pgDumpInspection = await inspectPgTool('pg_dump', { binDir });
   if (!pgDumpInspection.ok || !pgDumpInspection.info) {
     emit({
@@ -90,7 +92,7 @@ async function main(): Promise<void> {
       const ctx: DailyContext = {
         profile: 'live',
         clock: createSessionClock(session),
-        config: reviewed.config,
+        config: marketConfig,
         evidenceDir: evidenceRoot,
       };
       return checkpoint(session, ctx, {

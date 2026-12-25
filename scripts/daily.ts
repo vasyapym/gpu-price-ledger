@@ -42,14 +42,14 @@ import {
 } from '../src/domain/operation-coverage.js';
 import {
   LIVE_WORKER_IMPLEMENTED,
-  loadReviewedConfig,
   resolveReviewedDeploymentSelector,
-  type ReviewedConfig,
   type ReviewedDeploymentKey,
   type ReviewedDeploymentSelection,
   type ReviewedMarketKey,
   type ReviewedSourceKey,
 } from '../src/domain/reviewed-config.js';
+import { loadMarketConfig, type MarketConfig } from '../src/domain/market-config.js';
+import { admitSourceTx } from '../src/domain/source-release.js';
 import {
   ClockSkewError,
   SessionError,
@@ -77,6 +77,12 @@ function selectedOperationalDeployment(): ReviewedDeploymentSelection {
     } catch (error) {
       fail('CONFIG_DRIFT', error instanceof Error ? error.message : 'invalid reviewed deployment selector');
     }
+    if (selectedDeployment.deploymentKey !== selectedDeployment.marketKey) {
+      fail(
+        'V1_DEPLOYMENT',
+        'ru-moscow-r5 is a v1 deployment; KNS is in ru-moscow; use the ledger-v1 tag',
+      );
+    }
   }
   return selectedDeployment;
 }
@@ -89,12 +95,15 @@ function selectedOperationalDeploymentKey(): ReviewedDeploymentKey {
   return selectedOperationalDeployment().deploymentKey;
 }
 
-async function loadOperationalConfig(): Promise<ReviewedConfig> {
+async function loadOperationalConfig(): Promise<MarketConfig> {
   const selection = selectedOperationalDeployment();
-  return loadReviewedConfig({
-    marketKey: selection.marketKey,
-    deploymentKey: selection.deploymentKey,
-  });
+  if (selection.deploymentKey !== selection.marketKey) {
+    fail(
+      'V1_DEPLOYMENT',
+      'ru-moscow-r5 is a v1 deployment; KNS is in ru-moscow; use the ledger-v1 tag',
+    );
+  }
+  return loadMarketConfig(selection.marketKey);
 }
 
 function parseOptions(
@@ -150,7 +159,7 @@ function requireEvidenceDir(): string {
   return path.resolve(dir.trim());
 }
 
-function sourceKeyOption(value: string | undefined, config: ReviewedConfig): ReviewedSourceKey | null {
+function sourceKeyOption(value: string | undefined, config: MarketConfig): ReviewedSourceKey | null {
   if (value === undefined) return null;
   if (!config.sources[value]) fail('INVALID_USAGE', `unknown source key: ${value}`);
   return value as ReviewedSourceKey;
@@ -170,7 +179,7 @@ async function readOperationalDb<T>(fn: (db: ReturnType<typeof createDb>) => Pro
 
 async function requireLiveProfile(
   db: ReturnType<typeof createDb>,
-  config?: ReviewedConfig,
+  config?: MarketConfig,
 ): Promise<{ ledgerId: string }> {
   const identity = await getLedgerIdentity(db);
   if (identity.profile !== 'live') {
@@ -191,7 +200,7 @@ async function dbEvaluationInstant(db: ReturnType<typeof createDb>): Promise<Dat
 
 async function operatorSourceSummary(
   db: ReturnType<typeof createDb>,
-  config: ReviewedConfig,
+  config: MarketConfig,
 ) {
   const rows: Array<Record<string, unknown>> = [];
   for (const key of Object.keys(config.sources) as ReviewedSourceKey[]) {
@@ -284,7 +293,7 @@ function formatWaitDuration(ms: number): string {
   return remainingMinutes > 0 ? `${hours}h ${remainingMinutes}m` : `${hours}h`;
 }
 
-function createForegroundReporter(config: ReviewedConfig): ForegroundReporter {
+function createForegroundReporter(config: MarketConfig): ForegroundReporter {
   const write = (line: string): void => {
     process.stderr.write(`${line}\n`);
   };
@@ -327,7 +336,7 @@ function createForegroundReporter(config: ReviewedConfig): ForegroundReporter {
 
 function withContext(
   session: WriterSession,
-  config: ReviewedConfig,
+  config: MarketConfig,
   evidenceDir?: string,
   reporter?: ForegroundReporter,
 ): DailyContext {
@@ -348,8 +357,8 @@ function withContext(
 async function commandProvision(options: Record<string, string>) {
   const actor = requireNonBlank(options.actor, '--actor');
   const reason = requireNonBlank(options.reason, '--reason');
-  const url = requireDatabaseUrl();
   const config = await loadOperationalConfig();
+  const url = requireDatabaseUrl();
   const opened = await runWithWriterSession(
     url,
     { requireSchema: true, verifyClock: true },
@@ -363,8 +372,8 @@ async function commandProvision(options: Record<string, string>) {
 }
 
 async function commandValidate() {
-  const url = requireDatabaseUrl();
   const config = await loadOperationalConfig();
+  const url = requireDatabaseUrl();
   const result = await readOperationalDb(async (db) => {
     const identity = await getLedgerIdentity(db);
     if (identity.profile !== 'live') fail('WRONG_PROFILE', `ledger profile is '${identity.profile}', expected 'live'`);
@@ -421,8 +430,6 @@ async function commandValidate() {
       ok: true,
       evaluatedAt: evaluatedAt.toISOString(),
       provisionDigest: identity.provisionDigest,
-      catalogDigest: config.catalogDigest,
-      semanticConfigDigest: config.semanticConfigDigest,
       enrollmentCount: enrollments.length,
       evidenceRootChecked,
       liveWorkerImplemented: LIVE_WORKER_IMPLEMENTED,
@@ -433,6 +440,34 @@ async function commandValidate() {
     exitCode: 0,
     body: { ...result, command: 'validate', profile: 'live' },
   };
+}
+
+async function commandAdmit(options: Record<string, string>) {
+  const config = await loadOperationalConfig();
+  const sourceKey = sourceKeyOption(options.source, config);
+  const keys = sourceKey ? [sourceKey] : Object.keys(config.sources);
+  return runSessionCommand(
+    options,
+    config,
+    { expectedProfile: 'live' },
+    (session) =>
+      session.transaction(async (trx) => {
+        const items: Array<Record<string, unknown>> = [];
+        for (const key of keys) {
+          const admitted = await admitSourceTx(trx, config, key);
+          items.push({ sourceKey: key, ...admitted });
+        }
+        return {
+          status: items.some((item) => item.admitted === true) ? 'admitted' : 'already_admitted',
+          ledgerId: session.ledgerId,
+          items,
+        };
+      }),
+    (value) => ({
+      exitCode: 0,
+      body: { ...value, command: 'admit', ledgerId: value.ledgerId, profile: 'live' },
+    }),
+  );
 }
 
 async function commandPlan(options: Record<string, string>) {
@@ -584,7 +619,7 @@ async function commandStatus(options: Record<string, string>): Promise<{
 
 async function runSessionCommand<T>(
   options: Record<string, string>,
-  config: ReviewedConfig,
+  config: MarketConfig,
   setup: { verifyClock?: boolean; expectedProfile?: 'live'; evidenceDir?: string },
   body: (session: WriterSession, ctx: DailyContext) => Promise<T>,
   mapResult: (value: T) => { exitCode: number; body: Record<string, unknown> },
@@ -952,6 +987,10 @@ async function main(): Promise<{ exitCode: number; body: Record<string, unknown>
     case 'validate': {
       parseOptions(rest, []);
       return commandValidate();
+    }
+    case 'admit': {
+      const options = parseOptions(rest, ['source'], []);
+      return commandAdmit(options);
     }
     case 'plan': {
       const options = parseOptions(

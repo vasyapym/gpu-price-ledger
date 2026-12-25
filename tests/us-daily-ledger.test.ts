@@ -28,14 +28,11 @@ import { getCoverage, getOffers, getOffersWithProvenance } from '../src/domain/q
 import { createReadContext } from '../src/domain/read-context.ts';
 import {
   createReviewedAdapter,
-  loadReviewedConfig,
-  readDeploymentCatalog,
-  reviewedDescriptorForMarket,
   REVIEWED_SAFETY_POLICY,
-  US_REVIEWED_PINS,
-  type ReviewedConfig,
   type SafetyPolicy,
 } from '../src/domain/reviewed-config.ts';
+import { loadMarketConfig, marketIdentity } from '../src/domain/market-config.ts';
+import { marketFor } from '../src/markets.ts';
 import { validatePublicProductUrl } from '../src/domain/public-link.ts';
 import { usRoute } from './helpers/us-fixtures.ts';
 import { createLiveAcquisition } from '../src/domain/native-acquisition.ts';
@@ -50,6 +47,7 @@ import { createHttpApp } from '../src/http.ts';
 import { createFixtureDatabase } from '../scripts/lib/embedded-db.ts';
 import { createSimulationScenario } from './helpers/scenario.ts';
 import { createUsSimulationScenario, usFixtureBytes } from './helpers/us-scenario.ts';
+import { loadTestMarketConfig } from './helpers/market-config.ts';
 
 function mutateAdapter(base: Adapter, mutate: (row: Candidate) => Candidate): Adapter {
   const mapPage = (page: ReturnType<Adapter['decode']>) => ({
@@ -103,7 +101,7 @@ test('disposable US ledger provisions, enrolls, acquires fixtures, holds first b
     const identity = await getLedgerIdentity(scenario.db);
     assert.equal(identity.profile, 'simulation');
     assert.equal(identity.provisionDigest, scenario.config.provisionDigest);
-    assert.equal(identity.provisionDigest, US_REVIEWED_PINS.provisionDigest);
+    assert.equal(identity.provisionDigest, marketIdentity(marketFor('us-online'), REVIEWED_SAFETY_POLICY));
 
     const market = await scenario.db
       .selectFrom('market')
@@ -678,8 +676,8 @@ test('operational selector, live profile guard, bound HTTP reads and evidence pr
   let app: INestApplication | null = null;
   try {
     await migrateToLatest(db, path.resolve('db/migrations'));
-    const usConfig = await loadReviewedConfig({ marketKey: 'us-online' });
-    const rfConfig = await loadReviewedConfig();
+    const usConfig = await loadMarketConfig('us-online');
+    const rfConfig = await loadTestMarketConfig('ru-moscow', ['regard', 'citilink']);
     const clock = new SimulationClock('2026-12-20T15:00:00.000Z');
     const opened = await runWithWriterSession(
       target.url,
@@ -919,7 +917,7 @@ test('US shopping/coverage read paths exclude observations in a non-reviewed cur
   const evidenceDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-us-synthetic-'));
   try {
     await migrateFixtureDatabase(db, path.resolve('db/migrations'));
-    const catalogRaw = await readDeploymentCatalog(reviewedDescriptorForMarket('us-online'));
+    const catalogRaw = (await loadMarketConfig('us-online')).catalog;
     await seedCatalog(db, catalogRaw);
     const rawFeed = {
       synthetic: true,

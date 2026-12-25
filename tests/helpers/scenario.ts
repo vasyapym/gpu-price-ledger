@@ -25,10 +25,8 @@ import {
   type OperationReport,
 } from '../../src/domain/operation-coverage.ts';
 import { createReadContext } from '../../src/domain/read-context.ts';
-import {
-  loadReviewedConfig,
-  type ReviewedConfig,
-} from '../../src/domain/reviewed-config.ts';
+import type { MarketConfig } from '../../src/domain/market-config.ts';
+import { loadTestMarketConfig } from './market-config.ts';
 import {
   ScriptedAcquisition,
   SimulationClock,
@@ -80,7 +78,7 @@ export interface SimulationScenario {
   target: Awaited<ReturnType<typeof createFixtureDatabase>>;
   db: Db;
   evidenceDir: string;
-  config: ReviewedConfig;
+  config: MarketConfig;
   clock: SimulationClock;
   ctx: DailyContext;
   runSim<T>(
@@ -109,7 +107,7 @@ export async function createSimulationScenario(options: {
   const evidenceDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-coverage-scenario-'));
   try {
     await migrateToLatest(db, path.resolve('db/migrations'));
-    const config = await loadReviewedConfig();
+    const config = await loadTestMarketConfig('ru-moscow', ['regard', 'citilink']);
     const clock = new SimulationClock(options.start ?? '2031-03-01T05:00:00.000Z');
     const ctx: DailyContext = {
       profile: 'simulation',

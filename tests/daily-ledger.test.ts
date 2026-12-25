@@ -42,9 +42,10 @@ import {
   readDeploymentCatalog,
   reviewedDescriptorForMarket,
   REVIEWED_SAFETY_POLICY,
-  type ReviewedConfig,
   type SafetyPolicy,
 } from '../src/domain/reviewed-config.ts';
+import type { MarketConfig } from '../src/domain/market-config.ts';
+import { loadTestMarketConfig } from './helpers/market-config.ts';
 import {
   ScriptedAcquisition,
   SimulationClock,
@@ -62,7 +63,7 @@ interface SimSetup {
   target: Awaited<ReturnType<typeof createFixtureDatabase>>;
   db: ReturnType<typeof createDb>;
   evidenceDir: string;
-  config: ReviewedConfig;
+  config: MarketConfig;
   clock: SimulationClock;
   ctx: DailyContext;
   cleanup: () => Promise<void>;
@@ -100,7 +101,9 @@ async function setupSim(options: {
   const evidenceDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-daily-test-'));
   try {
     await migrateToLatest(db, path.resolve('db/migrations'));
-    const config = await loadReviewedConfig(
+    const config = await loadTestMarketConfig(
+      'ru-moscow',
+      ['regard', 'citilink'],
       options.safetyPolicy ? { safetyPolicy: options.safetyPolicy } : {},
     );
     const clock = new SimulationClock(options.start ?? '2026-12-19T06:30:00.000Z');
@@ -275,7 +278,7 @@ test('provisioning is atomic/idempotent, disabled state is legitimate, fixtures 
     const guard = createInitialDatabaseProfileGuard();
     await assert.rejects(() => guard.assertOperationalDatabase(db), /unclassified/);
 
-    const config = await loadReviewedConfig();
+    const config = await loadTestMarketConfig('ru-moscow', ['regard', 'citilink']);
     const clock = new SimulationClock('2026-12-19T06:30:00.000Z');
     const ctx: DailyContext = { profile: 'live', clock, config };
     const provisioned = await runWithWriterSession(

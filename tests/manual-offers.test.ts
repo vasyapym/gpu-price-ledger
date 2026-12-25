@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadReviewedConfig } from '../src/domain/reviewed-config.ts';
+import { loadMarketConfig } from '../src/domain/market-config.ts';
 import {
   manualOffersSnapshot,
   validateManualOfferRecord,
@@ -12,7 +12,7 @@ const ASUS = 'asus-dual-rtx5060ti-o16g';
 const ASUS_CONFIG = 'rtx-5060-ti-16gb-gddr7-desktop';
 
 test('manual offers compose into the common market cut and create a genuine comparison', async () => {
-  const config = await loadReviewedConfig({ marketKey: 'ru-moscow' });
+  const config = await loadMarketConfig('ru-moscow');
   const record: ManualOfferRecord = validateManualOfferRecord(
     {
       id: `ru-moscow:${ASUS}:manual:compday`,
@@ -77,7 +77,7 @@ test('manual offers compose into the common market cut and create a genuine comp
 });
 
 test('manual offer validation rejects wrong catalog, currency and non-https links', async () => {
-  const config = await loadReviewedConfig({ marketKey: 'ru-moscow' });
+  const config = await loadMarketConfig('ru-moscow');
   const base = {
     id: 'x',
     market: 'ru-moscow',
@@ -102,7 +102,7 @@ test('manual offer validation rejects wrong catalog, currency and non-https link
 });
 
 test('a stale manual offer does not win a later market cut', async () => {
-  const config = await loadReviewedConfig({ marketKey: 'ru-moscow' });
+  const config = await loadMarketConfig('ru-moscow');
   const record = validateManualOfferRecord(
     {
       id: `ru-moscow:${ASUS}:manual:compday`,

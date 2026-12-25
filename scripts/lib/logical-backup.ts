@@ -32,6 +32,7 @@ import {
   type ReviewedConfig,
   type ReviewedSourceKey,
 } from '../../src/domain/reviewed-config.js';
+import type { MarketConfig } from '../../src/domain/market-config.js';
 import { SessionError, type WriterSession } from '../../src/domain/writer-session.js';
 import {
   buildPgEnvironment,
@@ -42,6 +43,8 @@ import {
   withTemporaryPgPass,
   type ParsedPostgresConnection,
 } from './pg-tools.js';
+
+export type LedgerBackupConfig = ReviewedConfig | MarketConfig;
 
 export type BackupProfile = 'live' | 'simulation';
 export type BodyStatus = 'backed_up' | 'expired' | 'excluded' | 'missing' | 'corrupt';
@@ -169,7 +172,7 @@ export interface ReconciledCheckpointPreparation {
 
 type Executor = Db | Transaction<Database>;
 
-async function assertReviewedDatabaseProjection(db: Executor, config: ReviewedConfig): Promise<void> {
+async function assertReviewedDatabaseProjection(db: Executor, config: LedgerBackupConfig): Promise<void> {
   const market = await db
     .selectFrom('market')
     .select(['id', 'key', 'country', 'region', 'display_name', 'tz'])
@@ -345,7 +348,7 @@ interface BlobRow {
 }
 
 function reviewedPolicyMatches(
-  config: ReviewedConfig,
+  config: LedgerBackupConfig,
   sourceKey: string,
   policy: { version: number; rights: string; trust_class: string } | null,
 ): { ok: boolean; reason: string | null } {
@@ -371,7 +374,7 @@ const UNRESOLVED_AUTHORIZATION_REASONS = new Set([
 ]);
 
 function referencePermission(input: {
-  config: ReviewedConfig;
+  config: LedgerBackupConfig;
   evaluationTime: Date;
   sourceKey: string;
   policy: { version: number; rights: string; trust_class: string } | null;
@@ -1173,7 +1176,7 @@ export async function readSchemaMigrations(
 
 export async function readPolicyScheduleProjection(
   db: Executor,
-  config: ReviewedConfig,
+  config: LedgerBackupConfig,
 ): Promise<Record<string, unknown>> {
   const market = await db
     .selectFrom('market')
@@ -1255,19 +1258,20 @@ export async function readPolicyScheduleProjection(
       updated_at
     from origin_safety order by origin
   `.execute(db);
+  const legacy = 'semanticConfigDigest' in config ? config : null;
   return {
     reviewedConfig: {
-      watchlistVersion: config.watchlistVersion,
-      catalogDigest: config.catalogDigest,
-      semanticConfigDigest: config.semanticConfigDigest,
+      watchlistVersion: legacy ? legacy.watchlistVersion : null,
+      catalogDigest: legacy ? legacy.catalogDigest : null,
+      semanticConfigDigest: legacy ? legacy.semanticConfigDigest : null,
       provisionDigest: config.provisionDigest,
-      pins: config.pins,
+      pins: legacy ? legacy.pins : null,
       boundaryDigests: Object.fromEntries(
         config.sourceKeys.map((sourceKey) => [sourceKey, config.boundary(sourceKey).boundaryDigest]),
       ),
       adapterBuilds: config.adapterBuilds,
       rulesVersion: config.rulesVersion,
-      catalogVersion: config.catalogVersion,
+      catalogVersion: legacy ? legacy.catalogVersion : null,
       safetyPolicy: config.safetyPolicy,
     },
     market: market.map((row) => ({
@@ -1475,9 +1479,8 @@ export async function checkpoint(
   const profile: BackupProfile = ctx.profile;
   const reviewed = options.reviewed;
   if (
-    ctx.config.provisionDigest !== reviewed.config.provisionDigest ||
-    ctx.config.semanticConfigDigest !== reviewed.config.semanticConfigDigest ||
-    ctx.config.catalogDigest !== reviewed.config.catalogDigest
+    ctx.config.marketKey !== reviewed.config.marketKey ||
+    JSON.stringify(ctx.config.safetyPolicy) !== JSON.stringify(reviewed.config.safetyPolicy)
   ) {
     throw new DailyError('CONFIG_DRIFT', 'checkpoint reviewed config differs from active context');
   }

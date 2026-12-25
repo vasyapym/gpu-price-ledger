@@ -12,13 +12,13 @@ import { getLedgerIdentity } from './profile-guard.js';
 import { publishTx } from './publication.js';
 import {
   buildManifest,
-  createReviewedAdapter,
   REVIEWED_SAFETY_CALENDAR_TIMEZONE,
   type ReviewedBoundary,
   type ReviewedRequiredRequest,
   type ReviewedSourceKey,
   type SafetyPolicy,
 } from './reviewed-config.js';
+import { releaseStopTx } from './source-release.js';
 import { SessionError, type WriterSession } from './writer-session.js';
 
 export interface AttemptResult {
@@ -1016,7 +1016,7 @@ async function finishQuarantinedAttempt(
       marketCountry: input.boundary.scope.country,
       marketRegion: input.boundary.scope.region,
       marketKey: input.boundary.marketKey,
-      deploymentKey: ctx.config.deploymentKey,
+      listingRows: ctx.config.sources[input.slot.sourceKey]?.listingRows === true,
       marketCurrency: ctx.config.currency,
       scopeSpec: { ...input.boundary.scope, timezone: input.slot.timezone },
       captures: input.boundary.expectedRequests
@@ -1066,7 +1066,13 @@ async function finishQuarantinedAttempt(
 
 async function findApprovedBaseline(
   trx: Tx,
-  input: { sourceId: string; origin: 'live_http' | 'simulation'; slotKey: Date; comparisonDigest: string },
+  input: {
+    sourceId: string;
+    origin: 'live_http' | 'simulation';
+    slotKey: Date;
+    comparisonDigest: string;
+    contractDigest: string | null;
+  },
 ): Promise<{ eligible: boolean; interpretationId: string | null }> {
   const result = await sql<{ interpretation_id: string }>`
     select i.id::text as interpretation_id
@@ -1081,6 +1087,7 @@ async function findApprovedBaseline(
       and r.scheduled_for < ${input.slotKey.toISOString()}::timestamptz
       and i.state = 'accepted'
       and e.boundary->>'comparisonDigest' = ${input.comparisonDigest}
+      and e.boundary->>'contractDigest' = ${input.contractDigest}
     order by r.scheduled_for desc, d.id desc
     limit 1
   `.execute(trx);
@@ -1820,6 +1827,7 @@ async function executeDailyRun(
             origin,
             slotKey: slot.slotKey,
             comparisonDigest: boundary.comparisonDigest,
+            contractDigest: boundary.contractDigest ?? null,
           });
           const adapter = resolveDailyAdapter(ctx, boundary.adapterBuild, slot.sourceKey as ReviewedSourceKey);
           const staged = await stageInterpretationTx(trx, {
@@ -1839,7 +1847,7 @@ async function executeDailyRun(
             marketCountry: boundary.scope.country,
             marketRegion: boundary.scope.region,
             marketKey: boundary.marketKey,
-            deploymentKey: ctx.config.deploymentKey,
+            listingRows: ctx.config.sources[slot.sourceKey]?.listingRows === true,
             marketCurrency: ctx.config.currency,
             scopeSpec: { ...boundary.scope, timezone: slot.timezone },
             captures: byExpected,
@@ -2009,7 +2017,7 @@ async function findActivePublication(
       'r.id as runId',
       'r.attempt',
       'r.enrollment_id as enrollmentId',
-      'r.local_date as localDate',
+      sql<string | null>`case when r.local_date is null then null else to_char(r.local_date, 'YYYY-MM-DD') end`.as('localDate'),
       'r.acquisition_origin as origin',
       'r.scope_id as runScopeId',
     ])
@@ -2069,6 +2077,12 @@ async function collectSlot(
       publicationId: active.publicationId,
     };
   }
+  const stop = await releaseStopTx(
+    session.db,
+    ctx.config.sources[slot.sourceKey]!,
+    slot.boundaryVersion,
+  );
+  if (stop) return skippedResult(slot, stop);
   if (!slot.enabled) return skippedResult(slot, 'POLICY_DISABLED');
   const configBoundary = ctx.config.boundary(slot.sourceKey as ReviewedSourceKey);
   if (configBoundary.boundaryDigest !== slot.boundaryDigest) return skippedResult(slot, 'CONFIG_DRIFT');

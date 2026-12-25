@@ -6,11 +6,9 @@ import { getLedgerIdentity } from '../domain/profile-guard.js';
 import { validatePublicProductUrl } from '../domain/public-link.js';
 import { DEFAULT_FRESHNESS_HOURS } from '../domain/query.js';
 import { withReadSnapshot } from '../domain/read-snapshot.js';
+import { loadMarketConfig, type MarketConfig } from '../domain/market-config.js';
 import {
-  loadReviewedConfig,
   resolveReviewedMarketKey,
-  reviewedRegionForEvidence,
-  type ReviewedConfig,
   type ReviewedMarketKey,
 } from '../domain/reviewed-config.js';
 
@@ -233,7 +231,7 @@ function minorString(value: string | null, allowZero: boolean): string | null {
   return value;
 }
 
-function configBoard(config: ReviewedConfig, boardSlug: string, configSlug: string): BoardIdentity | null {
+function configBoard(config: MarketConfig, boardSlug: string, configSlug: string): BoardIdentity | null {
   const board = config.catalog.boards.find(
     (item) => item.slug === boardSlug && item.configSlug === configSlug,
   );
@@ -263,7 +261,7 @@ function configBoard(config: ReviewedConfig, boardSlug: string, configSlug: stri
   };
 }
 
-function publicBoardOrder(config: ReviewedConfig): readonly BoardIdentity[] {
+function publicBoardOrder(config: MarketConfig): readonly BoardIdentity[] {
   const result: BoardIdentity[] = [];
   for (const board of config.catalog.boards) {
     const identity = configBoard(config, board.slug, board.configSlug);
@@ -274,8 +272,8 @@ function publicBoardOrder(config: ReviewedConfig): readonly BoardIdentity[] {
 
 function validatePublication(
   row: PublicationCandidateRow,
-  config: ReviewedConfig,
-  boundaryCache: Map<string, { boundaryDigest: string }>,
+  config: MarketConfig,
+  boundaryCache: Map<string, ReturnType<MarketConfig['boundary']>>,
 ): { publicationId: string; scheduledMs: number; publishedMs: number; sourceKey: string } | null {
   const sourceKey = row.source_key;
   if (!Object.hasOwn(config.sources, sourceKey)) return null;
@@ -330,9 +328,9 @@ function validatePublication(
   }
   if (
     row.enrollment_boundary_digest !== boundary.boundaryDigest ||
-    row.enrollment_adapter_build !== config.descriptor.adapterBuilds[sourceKey] ||
+    row.enrollment_adapter_build !== source.adapterBuild ||
     row.enrollment_rules_version !== config.rulesVersion ||
-    row.enrollment_catalog_version !== config.catalogVersion ||
+    row.enrollment_catalog_version !== boundary.boundary.catalogVersion ||
     row.enrollment_timezone !== config.market.tz
   ) {
     return null;
@@ -388,7 +386,7 @@ export interface ContributorOffer {
 
 export interface ContributorSnapshot {
   status: 'snapshot';
-  config: ReviewedConfig;
+  config: MarketConfig;
   deploymentKey: string;
   marketKey: ReviewedMarketKey;
   scheduledMs: number;
@@ -398,10 +396,10 @@ export interface ContributorSnapshot {
 
 export type ContributorSnapshotOutcome =
   | ContributorSnapshot
-  | { status: 'no-publication'; config: ReviewedConfig; marketKey: ReviewedMarketKey }
+  | { status: 'no-publication'; config: MarketConfig; marketKey: ReviewedMarketKey }
   | {
       status: 'failed';
-      config: ReviewedConfig;
+      config: MarketConfig;
       marketKey: ReviewedMarketKey;
       code: PublicProjectionFailureCode;
     };
@@ -413,10 +411,10 @@ export type ContributorSnapshotOutcome =
  */
 export async function readContributorSnapshotInSnapshot(
   tx: Executor,
-  config: ReviewedConfig,
+  config: MarketConfig,
 ): Promise<
   | ContributorSnapshot
-  | { status: 'no-publication'; config: ReviewedConfig; marketKey: ReviewedMarketKey }
+  | { status: 'no-publication'; config: MarketConfig; marketKey: ReviewedMarketKey }
 > {
   const identity = await getLedgerIdentity(tx);
   if (
@@ -508,7 +506,7 @@ export async function readContributorSnapshotInSnapshot(
     `.execute(tx)
   ).rows;
 
-  const boundaryCache = new Map<string, { boundaryDigest: string }>();
+  const boundaryCache = new Map<string, ReturnType<MarketConfig['boundary']>>();
   const candidates = publicationRows
     .map((row) => ({ row, selected: validatePublication(row, config, boundaryCache) }))
     .filter(
@@ -610,7 +608,7 @@ export async function readContributorSnapshotInSnapshot(
     if (!candidate) continue;
     if (candidate.itemKey !== trackedItem.productId) continue;
     if (
-      config.deploymentKey === 'ru-moscow-r5'
+      source.listingRows
         ? candidate.listingKey !== trackedItem.key && candidate.listingKey !== trackedItem.productId
         : candidate.listingKey !== trackedItem.key
     ) {
@@ -629,7 +627,7 @@ export async function readContributorSnapshotInSnapshot(
     for (const [key, value] of Object.entries(rawAttrs)) {
       if (typeof value === 'string') attrs[key] = value;
     }
-    if (!config.descriptor.validateRegionEvidence(regionEvidence, attrs, row.market_region).ok) {
+    if (!source.verifyRegion(regionEvidence, attrs, row.market_region).ok) {
       continue;
     }
 
@@ -683,7 +681,7 @@ export async function readContributorSnapshotInSnapshot(
  */
 export function composeMarketProjection(
   snapshots: readonly ContributorSnapshot[],
-  baseConfig: ReviewedConfig,
+  baseConfig: MarketConfig,
 ): MarketProjectionOutcome {
   if (snapshots.length === 0) {
     return { status: 'no-publication', marketKey: baseConfig.marketKey };
@@ -829,7 +827,7 @@ export function composeMarketProjection(
 /** Read one market projection (single contributor compatibility) inside a coherent snapshot. */
 export async function readMarketProjectionInSnapshot(
   tx: Executor,
-  config: ReviewedConfig,
+  config: MarketConfig,
 ): Promise<MarketProjectionOutcome> {
   const snapshot = await readContributorSnapshotInSnapshot(tx, config);
   if (snapshot.status === 'no-publication') {
@@ -841,7 +839,7 @@ export async function readMarketProjectionInSnapshot(
 /** Load one contributor snapshot inside one short repeatable-read snapshot. */
 export async function loadContributorSnapshot(
   db: Db,
-  config: ReviewedConfig,
+  config: MarketConfig,
 ): Promise<ContributorSnapshotOutcome> {
   try {
     return await withReadSnapshot(db, (tx) => readContributorSnapshotInSnapshot(tx, config));
@@ -859,7 +857,7 @@ export async function loadContributorSnapshot(
 /** Load one market projection inside one short repeatable-read snapshot. */
 export async function loadMarketProjection(
   db: Db,
-  config: ReviewedConfig,
+  config: MarketConfig,
 ): Promise<MarketProjectionOutcome> {
   try {
     return await withReadSnapshot(db, (tx) => readMarketProjectionInSnapshot(tx, config));
@@ -879,10 +877,8 @@ export async function loadMarketProjectionFromUrl(
   options: { marketKey?: string; rootDir?: string } = {},
 ): Promise<MarketProjectionOutcome> {
   const marketKey = resolveReviewedMarketKey(options.marketKey);
-  const config = await loadReviewedConfig({
-    marketKey,
-    ...(options.rootDir !== undefined ? { rootDir: options.rootDir } : {}),
-  });
+  void options.rootDir;
+  const config = await loadMarketConfig(marketKey);
   const db = createDb(databaseUrl, { connectionTimeoutMillis: 20000, queryTimeoutMillis: 30000 });
   try {
     return await loadMarketProjection(db, config);

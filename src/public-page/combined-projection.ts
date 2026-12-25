@@ -4,15 +4,14 @@ import {
   ACTIVE_MARKET_CONTRIBUTORS,
   REVIEWED_MARKET_KEYS,
   isReviewedDeploymentKey,
-  loadReviewedConfig,
   ORIGINAL_DEPLOYMENT_BY_MARKET,
   resolveReviewedDeploymentSelector,
   resolveReviewedMarketKey,
   reviewedDescriptorForDeployment,
-  type ReviewedConfig,
   type ReviewedDeploymentKey,
   type ReviewedMarketKey,
 } from '../domain/reviewed-config.js';
+import { loadMarketConfig, type MarketConfig } from '../domain/market-config.js';
 import {
   composeMarketProjection,
   loadContributorSnapshot,
@@ -340,13 +339,11 @@ export async function loadCombinedMarketProjections(input: {
     };
   }
   const plan = planResult.plan;
-  const rootOption = input.rootDir !== undefined ? { rootDir: input.rootDir } : {};
-
-  const configs = new Map<ReviewedDeploymentKey, ReviewedConfig>();
-  const loadConfig = async (deploymentKey: ReviewedDeploymentKey, marketKey: ReviewedMarketKey): Promise<ReviewedConfig> => {
+  const configs = new Map<ReviewedDeploymentKey, MarketConfig>();
+  const loadConfig = async (deploymentKey: ReviewedDeploymentKey, marketKey: ReviewedMarketKey): Promise<MarketConfig> => {
     const cached = configs.get(deploymentKey);
     if (cached) return cached;
-    const config = await loadReviewedConfig({ marketKey, deploymentKey, ...rootOption });
+    const config = await loadMarketConfig(marketKey);
     configs.set(deploymentKey, config);
     return config;
   };

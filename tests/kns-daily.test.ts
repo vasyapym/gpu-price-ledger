@@ -10,7 +10,8 @@ import { collectDailyCurrentDay } from '../src/domain/daily-collect.ts';
 import { enrollSources, provisionReviewedLedger } from '../src/domain/daily-ledger.ts';
 import { inspectInterpretation, reviewInterpretation } from '../src/domain/daily-review.ts';
 import type { DailyContext } from '../src/domain/daily-clock.ts';
-import { loadReviewedConfig, type ReviewedConfig } from '../src/domain/reviewed-config.ts';
+import type { MarketConfig } from '../src/domain/market-config.ts';
+import { loadMarketConfig } from '../src/domain/market-config.ts';
 import { StrictKnsDailyAdapter } from '../src/sources/kns/daily-adapter.ts';
 import { ScriptedAcquisition, SimulationClock, responseBytes } from '../src/domain/daily-simulation.ts';
 import { getOffers } from '../src/domain/query.ts';
@@ -20,7 +21,7 @@ import { createFixtureDatabase } from '../scripts/lib/embedded-db.ts';
 
 interface KnsScenario {
   db: Db;
-  config: ReviewedConfig;
+  config: MarketConfig;
   collect(html: string): Promise<Awaited<ReturnType<typeof collectDailyCurrentDay>>>;
   inspect(interpretationId: string): Promise<Awaited<ReturnType<typeof inspectInterpretation>>>;
   approve(interpretationId: string): Promise<Awaited<ReturnType<typeof reviewInterpretation>>>;
@@ -33,10 +34,7 @@ async function createKnsScenario(): Promise<KnsScenario> {
   const evidenceDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-kns-scenario-'));
   try {
     await migrateToLatest(db, path.resolve('db/migrations'));
-    const config = await loadReviewedConfig({
-      marketKey: 'ru-moscow',
-      deploymentKey: 'ru-moscow-r5',
-    });
+    const config = await loadMarketConfig('ru-moscow');
     const clock = new SimulationClock('2026-12-21T09:05:00.000Z');
     const ctx: DailyContext = {
       profile: 'simulation',
@@ -71,6 +69,7 @@ async function createKnsScenario(): Promise<KnsScenario> {
         enrollSources(session, ctx, {
           start: '2026-12-21',
           endBefore: null,
+          sourceKey: 'kns',
           actor: 'test',
           reason: 'enroll KNS simulation scope',
         }),
@@ -203,7 +202,7 @@ test('KNS positive traverses strict interpretation, review and qualification wit
         ],
       ],
     );
-    assert.equal(scenario.config.deploymentKey, 'ru-moscow-r5');
+    assert.equal(scenario.config.deploymentKey, 'ru-moscow');
   } finally {
     await scenario.cleanup();
   }

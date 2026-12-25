@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createLiveAcquisition, fetchBounded } from '../src/domain/native-acquisition.ts';
-import { loadReviewedConfig } from '../src/domain/reviewed-config.ts';
+import { loadMarketConfig } from '../src/domain/market-config.ts';
 import { StrictCitilinkDailyAdapter } from '../src/sources/citilink/daily-adapter.ts';
 import { StrictRegardDailyAdapter } from '../src/sources/regard/daily-adapter.ts';
 import type { Capture, SourceScope } from '../src/domain/adapter.ts';
@@ -126,7 +126,7 @@ test('native bounded fetch: streamed success, overflow cap, redirect refusal, co
 });
 
 test('production live acquisition maps six reviewed requests, exact headers and rejects unreviewed input', async () => {
-  const config = await loadReviewedConfig();
+  const config = await loadMarketConfig('ru-moscow');
   const seen: Array<{ url: string; init: RequestInit }> = [];
   const fakeFetch = (async (url: string | URL | Request, init?: RequestInit) => {
     seen.push({ url: String(url), init: init ?? {} });
@@ -182,7 +182,7 @@ test('production live acquisition maps six reviewed requests, exact headers and 
 });
 
 test('strict daily adapters: Regard compact fixture without town state stays fail-closed; Citilink requires exact selected city', async () => {
-  const config = await loadReviewedConfig();
+  const config = await loadMarketConfig('ru-moscow');
   const regardReq = config.boundary('regard').boundary.expectedRequests.find((r) => r.productId === '493607')!;
   const citilinkReq = config
     .boundary('citilink')
@@ -228,7 +228,7 @@ test('strict daily adapters: Regard compact fixture without town state stays fai
 });
 
 test('Regard live price-region rule: Moscow town state verifies; missing or mismatched state stays quarantined', async () => {
-  const config = await loadReviewedConfig();
+  const config = await loadMarketConfig('ru-moscow');
   const regardReq = config.boundary('regard').boundary.expectedRequests.find((r) => r.productId === '493607')!;
   const base = (
     await readFile(path.resolve('fixtures/sources/regard/pages/2026-12-19/product-493607.html'))
