@@ -37,7 +37,7 @@ function createReviewedAdapter(build: string): Adapter {
   return source.adapter.make(source.adapter.version);
 }
 import { validatePublicProductUrl } from '../src/domain/public-link.ts';
-import { usRoute } from './helpers/us-fixtures.ts';
+import { LEDGER_TEST_KEYS, usRoute } from './helpers/us-fixtures.ts';
 import { createLiveAcquisition } from '../src/domain/native-acquisition.ts';
 import {
   ScriptedAcquisition,
@@ -679,7 +679,7 @@ test('operational selector, live profile guard, bound HTTP reads and evidence pr
   let app: INestApplication | null = null;
   try {
     await migrateToLatest(db, path.resolve('db/migrations'));
-    const usConfig = await loadMarketConfig('us-online');
+    const usConfig = await loadTestMarketConfig('us-online', LEDGER_TEST_KEYS);
     const rfConfig = await loadTestMarketConfig('ru-moscow', ['regard', 'citilink']);
     const clock = new SimulationClock('2026-12-20T15:00:00.000Z');
     const opened = await runWithWriterSession(
