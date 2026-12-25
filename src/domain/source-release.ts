@@ -83,17 +83,16 @@ export async function admitSourceTx(
   });
   const existing = await trx
     .selectFrom('source')
-    .select(['id', 'store_name', 'homepage', 'enabled'])
+    .select(['id', 'store_name', 'homepage'])
     .where('id', '=', sourceId)
     .executeTakeFirstOrThrow();
   if (
     existing.store_name !== source.storeName ||
-    existing.homepage !== source.homepage ||
-    existing.enabled !== source.enabled
+    existing.homepage !== source.homepage
   ) {
     await trx
       .updateTable('source')
-      .set({ store_name: source.storeName, homepage: source.homepage, enabled: source.enabled })
+      .set({ store_name: source.storeName, homepage: source.homepage })
       .where('id', '=', sourceId)
       .execute();
   }
