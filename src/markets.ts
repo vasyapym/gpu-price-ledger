@@ -10,6 +10,8 @@ export interface Market {
   readonly locale: string;
   readonly channel: string;
   readonly requestHeaders: Readonly<Record<string, string>>;
+  readonly databaseEnv: string;
+  readonly evidenceRootEnv: string;
 }
 
 /** Sheet order: us-online first. */
@@ -24,6 +26,8 @@ export const MARKETS: readonly Market[] = Object.freeze([
     locale: 'en-US',
     channel: 'web',
     requestHeaders: { 'Accept-Language': 'en-US,en;q=0.9' },
+    databaseEnv: 'GPU_LEDGER_US_DATABASE_URL',
+    evidenceRootEnv: 'GPU_LEDGER_US_EVIDENCE_DIR',
   },
   {
     key: 'ru-moscow',
@@ -35,8 +39,35 @@ export const MARKETS: readonly Market[] = Object.freeze([
     locale: 'ru-RU',
     channel: 'web',
     requestHeaders: {},
+    databaseEnv: 'GPU_LEDGER_RU_DATABASE_URL',
+    evidenceRootEnv: 'GPU_LEDGER_RU_EVIDENCE_DIR',
   },
 ]);
+
+export type MarketDatabaseUrls = Readonly<
+  Partial<Record<MarketKey, string | null | undefined>>
+>;
+
+/** Single-market DB URL: per-market env wins; falls back to DATABASE_URL (e.g. restore-rehearsal). */
+export function marketDatabaseUrl(
+  marketKey: MarketKey,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string | undefined {
+  const perMarket = env[marketFor(marketKey).databaseEnv]?.trim();
+  if (perMarket) return perMarket;
+  const fallback = env.DATABASE_URL?.trim();
+  return fallback || undefined;
+}
+
+/** Combined two-market DB URLs: strict per-market env only; never falls back to DATABASE_URL. */
+export function marketDatabaseUrlsFromEnv(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Record<MarketKey, string | undefined> {
+  return {
+    'us-online': env[marketFor('us-online').databaseEnv]?.trim() || undefined,
+    'ru-moscow': env[marketFor('ru-moscow').databaseEnv]?.trim() || undefined,
+  };
+}
 
 export const MARKET_KEYS: readonly MarketKey[] = MARKETS.map((market) => market.key);
 

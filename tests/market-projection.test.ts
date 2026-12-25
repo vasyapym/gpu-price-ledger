@@ -591,7 +591,7 @@ test('projection rejects mismatched currency, seller, board, route, region, mani
   }
 });
 
-test('combined projection maps selectors to the same canonical market order and fails closed on counterpart problems', async () => {
+test('combined projection uses canonical market order independent of selector and fails closed on URL or read problems', async () => {
   const rf = await createLiveMarketFixture('ru-moscow');
   const us = await createLiveMarketFixture('us-online');
   try {
@@ -612,10 +612,11 @@ test('combined projection maps selectors to the same canonical market order and 
       offers: [{ boardSlug: 'msi-rtx-5060-ti-16gb-ventus-2x-oc-black-plus', priceMinor: '96202' }],
     });
 
+    const urls = { 'us-online': us.target.url, 'ru-moscow': rf.target.url };
+
     const fromRf = await loadCombinedMarketProjections({
-      databaseUrl: rf.target.url,
-      marketKey: 'ru-moscow',
-      otherDatabaseUrl: us.target.url,
+      databaseUrls: urls,
+      selectedMarketKey: 'ru-moscow',
     });
     assert.equal(fromRf.status, 'ready');
     if (fromRf.status !== 'ready') return;
@@ -629,9 +630,8 @@ test('combined projection maps selectors to the same canonical market order and 
     assert.equal(fromRf.selectedMarketKey, 'ru-moscow');
 
     const fromUs = await loadCombinedMarketProjections({
-      databaseUrl: us.target.url,
-      marketKey: 'us-online',
-      otherDatabaseUrl: rf.target.url,
+      databaseUrls: urls,
+      selectedMarketKey: 'us-online',
     });
     assert.equal(fromUs.status, 'ready');
     if (fromUs.status !== 'ready') return;
@@ -642,49 +642,62 @@ test('combined projection maps selectors to the same canonical market order and 
     );
     assert.deepEqual(fromUs.markets, fromRf.markets);
 
+    const defaulted = await loadCombinedMarketProjections({ databaseUrls: urls });
+    assert.equal(defaulted.status, 'ready');
+    if (defaulted.status !== 'ready') return;
+    assert.equal(defaulted.selectedMarketKey, 'ru-moscow');
+    assert.deepEqual(defaulted.markets, fromRf.markets);
+
     assert.deepEqual(
       await loadCombinedMarketProjections({
-        databaseUrl: rf.target.url,
-        marketKey: 'ru-moscow',
-        otherDatabaseUrl: undefined,
+        databaseUrls: { 'us-online': us.target.url, 'ru-moscow': undefined },
+        selectedMarketKey: 'ru-moscow',
       }),
       {
         status: 'failed',
         selectedMarketKey: 'ru-moscow',
-        code: 'COUNTERPART_DATABASE_URL_REQUIRED',
+        code: 'DATABASE_URL_REQUIRED',
+        message: 'GPU_LEDGER_RU_DATABASE_URL is required for the combined public sheet',
         markets: [],
       },
     );
     assert.deepEqual(
       await loadCombinedMarketProjections({
-        databaseUrl: rf.target.url,
-        marketKey: 'ru-moscow',
-        otherDatabaseUrl: 'not-a-url',
+        databaseUrls: { 'us-online': us.target.url, 'ru-moscow': 'not-a-url' },
+        selectedMarketKey: 'ru-moscow',
       }),
       {
         status: 'failed',
         selectedMarketKey: 'ru-moscow',
-        code: 'COUNTERPART_DATABASE_URL_INVALID',
+        code: 'DATABASE_URL_INVALID',
+        message: 'GPU_LEDGER_RU_DATABASE_URL is not a valid PostgreSQL URL',
         markets: [],
       },
     );
-    assert.equal(
-      (await loadCombinedMarketProjections({
-        databaseUrl: rf.target.url,
-        marketKey: 'ru-moscow',
-        otherDatabaseUrl: rf.target.url,
-      })).status,
-      'failed',
+    assert.deepEqual(
+      await loadCombinedMarketProjections({
+        databaseUrls: { 'us-online': rf.target.url, 'ru-moscow': rf.target.url },
+        selectedMarketKey: 'ru-moscow',
+      }),
+      {
+        status: 'failed',
+        selectedMarketKey: 'ru-moscow',
+        code: 'DUPLICATE_DATABASE_URL',
+        message: 'GPU_LEDGER_US_DATABASE_URL and GPU_LEDGER_RU_DATABASE_URL must name distinct market databases',
+        markets: [],
+      },
     );
 
     const swapped = await loadCombinedMarketProjections({
-      databaseUrl: rf.target.url,
-      marketKey: 'us-online',
-      otherDatabaseUrl: us.target.url,
+      databaseUrls: { 'us-online': rf.target.url, 'ru-moscow': us.target.url },
+      selectedMarketKey: 'us-online',
     });
     assert.equal(swapped.status, 'failed');
     if (swapped.status === 'failed') {
       assert.equal(swapped.code, 'MARKET_PROJECTION_FAILED');
+      assert.equal(swapped.selectedMarketKey, 'us-online');
+      assert.match(swapped.message, /us-online: LEDGER_PROFILE_MISMATCH/);
+      assert.match(swapped.message, /ru-moscow: LEDGER_PROFILE_MISMATCH/);
       assert.deepEqual(
         swapped.markets.map((market) => [market.marketKey, market.status]),
         [
@@ -698,13 +711,17 @@ test('combined projection maps selectors to the same canonical market order and 
     }
 
     const readFailure = await loadCombinedMarketProjections({
-      databaseUrl: rf.target.url,
-      marketKey: 'ru-moscow',
-      otherDatabaseUrl: 'postgres://postgres:postgres@127.0.0.1:1/postgres',
+      databaseUrls: {
+        'us-online': 'postgres://postgres:postgres@127.0.0.1:1/postgres',
+        'ru-moscow': rf.target.url,
+      },
+      selectedMarketKey: 'ru-moscow',
     });
     assert.equal(readFailure.status, 'failed');
     if (readFailure.status === 'failed') {
       assert.equal(readFailure.code, 'MARKET_PROJECTION_FAILED');
+      assert.match(readFailure.message, /us-online: READ_FAILED/);
+      assert.doesNotMatch(readFailure.message, /postgres:\/\/|postgres:postgres/);
       const usOutcome = readFailure.markets.find((market) => market.marketKey === 'us-online');
       assert.equal(usOutcome?.status, 'failed');
       if (usOutcome?.status === 'failed') assert.equal(usOutcome.code, 'READ_FAILED');
@@ -714,9 +731,8 @@ test('combined projection maps selectors to the same canonical market order and 
       await trx.deleteFrom('publication').execute();
     });
     const notReady = await loadCombinedMarketProjections({
-      databaseUrl: rf.target.url,
-      marketKey: 'ru-moscow',
-      otherDatabaseUrl: us.target.url,
+      databaseUrls: urls,
+      selectedMarketKey: 'ru-moscow',
     });
     assert.equal(notReady.status, 'not-ready');
     if (notReady.status === 'not-ready') {

@@ -444,7 +444,7 @@ test('publishTx refuses when the admitted release row is missing', async () => {
   }
 });
 
-test('profile guard accepts a database source subset, refuses an unknown source and refuses ru-moscow-r5', async () => {
+test('profile guard accepts a database source subset and refuses an unknown source', async () => {
   const full = await loadMarketConfig('us-online');
   const fx = await createFixture('us-online', '2026-12-20T15:00:00.000Z', full);
   try {
@@ -490,15 +490,6 @@ test('profile guard accepts a database source subset, refuses an unknown source 
   } finally {
     await subsetFx.cleanup();
   }
-
-  assert.throws(
-    () => createInitialDatabaseProfileGuard({ marketKey: 'ru-moscow', deploymentKey: 'ru-moscow-r5' }),
-    (error: unknown) => error instanceof DailyError && error.code === 'V1_DEPLOYMENT',
-  );
-  assert.throws(
-    () => createInitialDatabaseProfileGuard({ deploymentKey: 'ru-moscow-r5' }),
-    (error: unknown) => error instanceof DailyError && error.code === 'V1_DEPLOYMENT',
-  );
 });
 
 test('collecting twice on a published slot reports already_published', async () => {

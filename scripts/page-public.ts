@@ -1,31 +1,13 @@
 import { mkdir, writeFile } from 'node:fs/promises';
-import {
-  isPublicContributingDeployment,
-  resolveReviewedDeploymentSelector,
-} from '../src/domain/reviewed-config.js';
+import { marketDatabaseUrlsFromEnv } from '../src/markets.js';
 import { PublicSheetDeliveryError, renderCombinedSheet } from '../src/public-page/combined-sheet.js';
 import { productionPublicSheetMode } from '../src/public-page/production-sheet.js';
 
 if (process.argv.length !== 2) throw new Error('page:public takes no arguments');
 const mode = productionPublicSheetMode();
-const selection = resolveReviewedDeploymentSelector({
-  market: process.env.GPU_LEDGER_MARKET,
-  deployment: process.env.GPU_LEDGER_DEPLOYMENT,
-});
-if (!isPublicContributingDeployment(selection.deploymentKey)) {
-  console.log(
-    `page:public: publication delivery deferred (deployment ${selection.deploymentKey} is not a reviewed public contributor)`,
-  );
-  process.exit(0);
-}
 try {
   const { document, asOf, offers } = await renderCombinedSheet({
-    selectedMarketKey: selection.marketKey,
-    selectedDeploymentKey: selection.deploymentKey,
-    databaseUrl: process.env.DATABASE_URL,
-    otherDatabaseUrl: process.env.GPU_LEDGER_OTHER_DATABASE_URL,
-    primaryDatabaseUrl: process.env.GPU_LEDGER_PRIMARY_DATABASE_URL,
-    ruSupplementDatabaseUrl: process.env.GPU_LEDGER_RU_SUPPLEMENT_DATABASE_URL,
+    databaseUrls: marketDatabaseUrlsFromEnv(process.env),
     includeManualOffers: mode.includeManualOffers === true,
     render: mode.render,
   });

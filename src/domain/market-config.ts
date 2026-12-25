@@ -36,7 +36,6 @@ export function resolveMarketKey(value: string | undefined | null): MarketKey {
 export interface MarketConfig {
   readonly format: 2;
   readonly marketKey: MarketKey;
-  readonly deploymentKey: MarketKey;
   readonly market: { key: string; country: string; region: string | null; displayName: string; tz: string };
   readonly currency: string;
   readonly locale: string;
@@ -156,7 +155,6 @@ export function buildMarketConfig(
   return Object.freeze({
     format: 2 as const,
     marketKey: market.key,
-    deploymentKey: market.key,
     market: marketFields,
     currency: market.currency,
     locale: market.locale,

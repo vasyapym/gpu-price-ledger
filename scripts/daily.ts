@@ -41,12 +41,12 @@ import {
   renderOperationBrief,
 } from '../src/domain/operation-coverage.js';
 import {
-  resolveReviewedDeploymentSelector,
-  type ReviewedDeploymentKey,
-  type ReviewedDeploymentSelection,
-} from '../src/domain/reviewed-config.js';
-import { LIVE_WORKER_IMPLEMENTED, loadMarketConfig, type MarketConfig } from '../src/domain/market-config.js';
-import type { MarketKey } from '../src/markets.js';
+  LIVE_WORKER_IMPLEMENTED,
+  loadMarketConfig,
+  resolveMarketKey,
+  type MarketConfig,
+} from '../src/domain/market-config.js';
+import { marketDatabaseUrl, marketFor, type MarketKey } from '../src/markets.js';
 import { admitSourceTx } from '../src/domain/source-release.js';
 import {
   ClockSkewError,
@@ -62,46 +62,22 @@ function fail(code: string, message: string): never {
   throw new DailyError(code, message);
 }
 
-let selectedDeployment: ReviewedDeploymentSelection | null = null;
+let selectedMarket: MarketKey | null = null;
 
-/** Composition-root deployment selection: GPU_LEDGER_MARKET + closed GPU_LEDGER_DEPLOYMENT. */
-function selectedOperationalDeployment(): ReviewedDeploymentSelection {
-  if (selectedDeployment === null) {
+/** Composition-root market selection: GPU_LEDGER_MARKET with the Moscow default. */
+function selectedOperationalMarketKey(): MarketKey {
+  if (selectedMarket === null) {
     try {
-      selectedDeployment = resolveReviewedDeploymentSelector({
-        market: process.env.GPU_LEDGER_MARKET,
-        deployment: process.env.GPU_LEDGER_DEPLOYMENT,
-      });
+      selectedMarket = resolveMarketKey(process.env.GPU_LEDGER_MARKET);
     } catch (error) {
-      fail('CONFIG_DRIFT', error instanceof Error ? error.message : 'invalid reviewed deployment selector');
-    }
-    if (selectedDeployment.deploymentKey !== selectedDeployment.marketKey) {
-      fail(
-        'V1_DEPLOYMENT',
-        'ru-moscow-r5 is a v1 deployment; KNS is in ru-moscow; use the ledger-v1 tag',
-      );
+      fail('CONFIG_DRIFT', error instanceof Error ? error.message : 'invalid reviewed market selector');
     }
   }
-  return selectedDeployment;
-}
-
-function selectedOperationalMarketKey(): MarketKey {
-  return selectedOperationalDeployment().marketKey;
-}
-
-function selectedOperationalDeploymentKey(): ReviewedDeploymentKey {
-  return selectedOperationalDeployment().deploymentKey;
+  return selectedMarket;
 }
 
 async function loadOperationalConfig(): Promise<MarketConfig> {
-  const selection = selectedOperationalDeployment();
-  if (selection.deploymentKey !== selection.marketKey) {
-    fail(
-      'V1_DEPLOYMENT',
-      'ru-moscow-r5 is a v1 deployment; KNS is in ru-moscow; use the ledger-v1 tag',
-    );
-  }
-  return loadMarketConfig(selection.marketKey);
+  return loadMarketConfig(selectedOperationalMarketKey());
 }
 
 function parseOptions(
@@ -138,9 +114,10 @@ function parseOptions(
 }
 
 function requireDatabaseUrl(): string {
-  const url = process.env.DATABASE_URL;
+  const market = marketFor(selectedOperationalMarketKey());
+  const url = marketDatabaseUrl(market.key);
   if (typeof url !== 'string' || url.trim().length === 0) {
-    fail('ENV_REQUIRED', 'DATABASE_URL is required for operational commands');
+    fail('ENV_REQUIRED', `${market.databaseEnv} (or DATABASE_URL) is required for operational commands`);
   }
   try {
     return createOperationalDatabase(url).url;
@@ -976,7 +953,7 @@ async function main(): Promise<{ exitCode: number; body: Record<string, unknown>
   const command = process.argv[2];
   const rest = process.argv.slice(3);
   if (!command) fail('INVALID_USAGE', 'usage: daily <command> [options]');
-  selectedOperationalDeployment();
+  selectedOperationalMarketKey();
   switch (command) {
     case 'provision': {
       const options = parseOptions(rest, ['actor', 'reason'], ['actor', 'reason']);
@@ -1155,17 +1132,16 @@ try {
   if (result.text !== undefined) console.log(result.text);
   else console.log(JSON.stringify(result.body, null, 2));
   process.exitCode = result.exitCode;
-  if (
-    producedActivePublication(result.body) &&
-    typeof process.env.DATABASE_URL === 'string' &&
-    process.env.DATABASE_URL.trim() !== ''
-  ) {
-    // Delivery failure is reported separately; the committed publication result and exit code stay intact.
-    await syncPublishedPortfolioSheetAfterPublication({
-      databaseUrl: process.env.DATABASE_URL.trim(),
-      marketKey: selectedOperationalMarketKey(),
-      deploymentKey: selectedOperationalDeploymentKey(),
-    });
+  if (producedActivePublication(result.body)) {
+    const marketKey = selectedOperationalMarketKey();
+    const url = marketDatabaseUrl(marketKey);
+    if (typeof url === 'string' && url.trim() !== '') {
+      // Delivery failure is reported separately; the committed publication result and exit code stay intact.
+      await syncPublishedPortfolioSheetAfterPublication({
+        databaseUrls: { [marketKey]: url },
+        selectedMarketKey: marketKey,
+      });
+    }
   }
 } catch (error) {
   if (error instanceof SessionError) {

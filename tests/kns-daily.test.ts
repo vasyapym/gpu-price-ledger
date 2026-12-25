@@ -202,7 +202,7 @@ test('KNS positive traverses strict interpretation, review and qualification wit
         ],
       ],
     );
-    assert.equal(scenario.config.deploymentKey, 'ru-moscow');
+    assert.equal(scenario.config.marketKey, 'ru-moscow');
   } finally {
     await scenario.cleanup();
   }

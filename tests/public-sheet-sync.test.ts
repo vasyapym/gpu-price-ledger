@@ -80,7 +80,7 @@ function combinedMode(render: CombinedPriceSheetRenderer): PublicSheetMode {
   return { render };
 }
 
-test('combined sync keeps canonical ordering in both selector directions, preserves no-op, saves zero-offer edition and fails closed on counterpart problems', async () => {
+test('combined sync keeps canonical ordering in both selector directions, preserves no-op, saves zero-offer edition and fails closed on URL or read problems', async () => {
   const rf = await createLiveMarketFixture('ru-moscow');
   const us = await createLiveMarketFixture('us-online');
   const portfolio = await createTempPortfolio('<!doctype html><html><body>old portfolio</body></html>');
@@ -104,14 +104,15 @@ test('combined sync keeps canonical ordering in both selector directions, preser
 
     assert.equal(productionPublicSheetMode().render, renderCombinedPriceSheet);
 
-    const envFromRf = {
+    const env = {
       GPU_LEDGER_PORTFOLIO_SHEET: portfolio.sheetPath,
-      GPU_LEDGER_MARKET: 'ru-moscow',
-      GPU_LEDGER_OTHER_DATABASE_URL: us.target.url,
+      GPU_LEDGER_US_DATABASE_URL: us.target.url,
+      GPU_LEDGER_RU_DATABASE_URL: rf.target.url,
     };
-    const first = await syncPublishedPortfolioSheet(rf.target.url, {
-      env: envFromRf,
+    const first = await syncPublishedPortfolioSheet({
+      env,
       mode: combinedMode(stubCombinedRenderer('v1')),
+      selectedMarketKey: 'ru-moscow',
     });
     assert.equal(first, 'updated');
     assert.equal(await portfolio.commitCount(), 2);
@@ -128,14 +129,10 @@ test('combined sync keeps canonical ordering in both selector directions, preser
     // Reverse selector direction renders the same canonical document; only the imprint changes.
     const mtimeBefore = (await stat(portfolio.sheetPath, { bigint: true })).mtimeNs;
     await new Promise((resolve) => setTimeout(resolve, 15));
-    const envFromUs = {
-      GPU_LEDGER_PORTFOLIO_SHEET: portfolio.sheetPath,
-      GPU_LEDGER_MARKET: 'us-online',
-      GPU_LEDGER_OTHER_DATABASE_URL: rf.target.url,
-    };
-    const second = await syncPublishedPortfolioSheet(us.target.url, {
-      env: envFromUs,
+    const second = await syncPublishedPortfolioSheet({
+      env,
       mode: combinedMode(stubCombinedRenderer('v1')),
+      selectedMarketKey: 'us-online',
     });
     assert.equal(second, 'unchanged');
     assert.equal(await portfolio.commitCount(), 2);
@@ -148,42 +145,55 @@ test('combined sync keeps canonical ordering in both selector directions, preser
 
     const missingEnv = {
       GPU_LEDGER_PORTFOLIO_SHEET: portfolio.sheetPath,
-      GPU_LEDGER_MARKET: 'ru-moscow',
+      GPU_LEDGER_RU_DATABASE_URL: rf.target.url,
     };
     await assert.rejects(
       () =>
-        syncPublishedPortfolioSheet(rf.target.url, {
+        syncPublishedPortfolioSheet({
           env: missingEnv,
           mode: combinedMode(stubCombinedRenderer('v1')),
         }),
       (error: unknown) =>
         error instanceof PublicSheetDeliveryError &&
-        error.code === 'COUNTERPART_DATABASE_URL_REQUIRED' &&
-        /GPU_LEDGER_OTHER_DATABASE_URL/.test(error.message),
+        error.code === 'DATABASE_URL_REQUIRED' &&
+        /GPU_LEDGER_US_DATABASE_URL/.test(error.message),
     );
     assert.equal(await readFile(portfolio.sheetPath, 'utf8'), updated);
     assert.equal(await portfolio.commitCount(), 2);
 
     await assert.rejects(
       () =>
-        syncPublishedPortfolioSheet(rf.target.url, {
-          env: { ...missingEnv, GPU_LEDGER_OTHER_DATABASE_URL: 'not-a-url' },
+        syncPublishedPortfolioSheet({
+          env: { ...missingEnv, GPU_LEDGER_US_DATABASE_URL: 'not-a-url' },
           mode: combinedMode(stubCombinedRenderer('v1')),
         }),
       (error: unknown) =>
         error instanceof PublicSheetDeliveryError &&
-        error.code === 'COUNTERPART_DATABASE_URL_INVALID',
+        error.code === 'DATABASE_URL_INVALID',
     );
     assert.equal(await readFile(portfolio.sheetPath, 'utf8'), updated);
     assert.equal(await portfolio.commitCount(), 2);
 
-    // A counterpart read failure preserves the last correct portfolio file.
     await assert.rejects(
       () =>
-        syncPublishedPortfolioSheet(rf.target.url, {
+        syncPublishedPortfolioSheet({
+          env: { ...missingEnv, GPU_LEDGER_US_DATABASE_URL: rf.target.url },
+          mode: combinedMode(stubCombinedRenderer('v1')),
+        }),
+      (error: unknown) =>
+        error instanceof PublicSheetDeliveryError &&
+        error.code === 'DUPLICATE_DATABASE_URL',
+    );
+    assert.equal(await readFile(portfolio.sheetPath, 'utf8'), updated);
+    assert.equal(await portfolio.commitCount(), 2);
+
+    // A market read failure preserves the last correct portfolio file.
+    await assert.rejects(
+      () =>
+        syncPublishedPortfolioSheet({
           env: {
             ...missingEnv,
-            GPU_LEDGER_OTHER_DATABASE_URL: 'postgres://postgres:postgres@127.0.0.1:1/postgres',
+            GPU_LEDGER_US_DATABASE_URL: 'postgres://postgres:postgres@127.0.0.1:1/postgres',
           },
           mode: combinedMode(stubCombinedRenderer('v1')),
         }),
@@ -202,15 +212,18 @@ test('combined sync keeps canonical ordering in both selector directions, preser
     const deliveryLogs: string[] = [];
     const publicationResult = { exitCode: 0, body: { publicationId: '1' } };
     const delivery = await syncPublishedPortfolioSheetAfterPublication({
-      databaseUrl: rf.target.url,
-      marketKey: 'ru-moscow',
+      databaseUrls: { 'us-online': undefined, 'ru-moscow': rf.target.url },
+      selectedMarketKey: 'ru-moscow',
       env: missingEnv,
       mode: combinedMode(stubCombinedRenderer('v1')),
       log: (message) => deliveryLogs.push(message),
     });
     assert.equal(delivery, 'failed');
     assert.equal(publicationResult.exitCode, 0);
-    assert.match(deliveryLogs[0] ?? '', /Public price sheet sync failed: GPU_LEDGER_OTHER_DATABASE_URL is required/);
+    assert.match(
+      deliveryLogs[0] ?? '',
+      /Public price sheet sync failed: GPU_LEDGER_US_DATABASE_URL is required/,
+    );
     assert.equal(await readFile(portfolio.sheetPath, 'utf8'), updated);
     assert.equal(await portfolio.commitCount(), 2);
 
@@ -229,8 +242,8 @@ test('combined sync keeps canonical ordering in both selector directions, preser
         },
       ],
     });
-    const zeroOutcome = await syncPublishedPortfolioSheet(rf.target.url, {
-      env: envFromRf,
+    const zeroOutcome = await syncPublishedPortfolioSheet({
+      env,
       mode: combinedMode(stubCombinedRenderer('v2')),
     });
     assert.equal(zeroOutcome, 'updated');
@@ -270,11 +283,11 @@ test('combined sync ignores only the generated footer and commits only the sheet
     });
     const env = {
       GPU_LEDGER_PORTFOLIO_SHEET: portfolio.sheetPath,
-      GPU_LEDGER_MARKET: 'ru-moscow',
-      GPU_LEDGER_OTHER_DATABASE_URL: us.target.url,
+      GPU_LEDGER_US_DATABASE_URL: us.target.url,
+      GPU_LEDGER_RU_DATABASE_URL: ru.target.url,
     };
     const mode: PublicSheetMode = { render: renderCombinedPriceSheet };
-    const sync = () => syncPublishedPortfolioSheet(ru.target.url, { marketKey: 'ru-moscow', env, mode });
+    const sync = () => syncPublishedPortfolioSheet({ env, mode, selectedMarketKey: 'ru-moscow' });
     // Staged before the sync, so this really exercises `commit --only`.
     await writeFile(path.join(portfolio.repo, 'unrelated.txt'), 'not part of sync\n', 'utf8');
     gitRun(portfolio.repo, ['add', '--', 'unrelated.txt']);

@@ -5,7 +5,7 @@ import { DailyError } from './errors.js';
 import { marketFor } from '../markets.js';
 import { sourceKeysFor } from '../sources/registry.js';
 import { marketIdentity, type MarketConfig } from './market-config.js';
-import { REVIEWED_SAFETY_POLICY, type SafetyPolicy } from './boundary.js';
+import { REVIEWED_SAFETY_POLICY } from './boundary.js';
 
 /** Replaceable guard used by the read-only live serve path. */
 export interface DatabaseProfileGuard {
@@ -116,11 +116,8 @@ export async function assertLedgerProfile(
 
 export type OperationalGuardInput =
   | MarketConfig
-  | { marketKey?: string; deploymentKey?: string }
+  | { marketKey?: string }
   | undefined;
-
-export const V1_DEPLOYMENT_MESSAGE =
-  'ru-moscow-r5 is a v1 deployment; KNS is in ru-moscow; use the ledger-v1 tag';
 
 export function resolveGuardMarket(input: OperationalGuardInput): {
   market: ReturnType<typeof marketFor>;
@@ -128,36 +125,16 @@ export function resolveGuardMarket(input: OperationalGuardInput): {
   sourceKeys: readonly string[];
 } {
   if (input && typeof input === 'object' && 'sources' in input && 'market' in input) {
-    const config = input as MarketConfig;
-    const market = marketFor(config.marketKey);
-    return {
-      market,
-      provisionDigest: marketIdentity(market, config.safetyPolicy),
-      sourceKeys: sourceKeysFor(config.marketKey),
-    };
+    const market = marketFor(input.marketKey);
+    return { market, provisionDigest: marketIdentity(market, input.safetyPolicy), sourceKeys: sourceKeysFor(input.marketKey) };
   }
-  const raw = input as { marketKey?: string; deploymentKey?: string } | undefined;
-  const marketKey =
-    raw?.marketKey !== undefined
-      ? raw.marketKey
-      : raw?.deploymentKey === 'us-online'
-        ? 'us-online'
-        : 'ru-moscow';
-  if (raw?.deploymentKey !== undefined && raw.deploymentKey !== marketKey) {
-    throw new DailyError('V1_DEPLOYMENT', V1_DEPLOYMENT_MESSAGE);
-  }
-  const market = marketFor(marketKey);
-  const safetyPolicy: SafetyPolicy = REVIEWED_SAFETY_POLICY;
-  return {
-    market,
-    provisionDigest: marketIdentity(market, safetyPolicy),
-    sourceKeys: sourceKeysFor(market.key),
-  };
+  const market = marketFor(input?.marketKey ?? 'ru-moscow');
+  return { market, provisionDigest: marketIdentity(market, REVIEWED_SAFETY_POLICY), sourceKeys: sourceKeysFor(market.key) };
 }
 
 /**
  * Operational guard for the read-only live serve path. Startup is read-only and never provisions.
- * Binds the selected reviewed deployment market/source set and provision digest.
+ * Binds the selected reviewed market source set and provision digest.
  */
 export function createInitialDatabaseProfileGuard(input?: OperationalGuardInput): DatabaseProfileGuard {
   const expected = resolveGuardMarket(input);

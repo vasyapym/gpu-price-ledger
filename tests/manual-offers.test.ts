@@ -35,7 +35,6 @@ test('manual offers compose into the common market cut and create a genuine comp
   const existing: ContributorSnapshot = {
     status: 'snapshot',
     config,
-    deploymentKey: 'ru-moscow',
     marketKey: 'ru-moscow',
     scheduledMs: Date.parse('2026-12-20T13:00:00.000Z'),
     asOfMs: Date.parse('2026-12-20T13:42:00.000Z'),
@@ -125,7 +124,6 @@ test('a stale manual offer does not win a later market cut', async () => {
   const later: ContributorSnapshot = {
     status: 'snapshot',
     config,
-    deploymentKey: 'ru-moscow',
     marketKey: 'ru-moscow',
     scheduledMs: Date.parse('2026-12-23T13:00:00.000Z'),
     asOfMs: Date.parse('2026-12-23T13:42:00.000Z'),

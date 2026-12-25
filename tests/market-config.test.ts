@@ -12,7 +12,6 @@ import {
   type MarketConfig,
 } from '../src/domain/market-config.ts';
 import { REVIEWED_SAFETY_POLICY } from '../src/domain/boundary.ts';
-import { assertV2Deployment } from '../src/domain/reviewed-config.ts';
 import {
   createInitialDatabaseProfileGuard,
   getLedgerIdentity,
@@ -23,7 +22,13 @@ import { runWithWriterSession } from '../src/domain/writer-session.ts';
 import { closeDb, createDb } from '../src/db.ts';
 import { migrateToLatest } from '../src/db/migrate.ts';
 import { createFixtureDatabase } from '../scripts/lib/embedded-db.ts';
-import { liveLanguageHeader, marketFor } from '../src/markets.ts';
+import {
+  MARKETS,
+  liveLanguageHeader,
+  marketDatabaseUrl,
+  marketDatabaseUrlsFromEnv,
+  marketFor,
+} from '../src/markets.ts';
 import { releasesOf } from '../src/sources/contract.ts';
 import { formatLock, readCatalogs, readLock, type SourceLock } from '../src/sources/lock.ts';
 import { SOURCES, sourceKeysFor } from '../src/sources/registry.ts';
@@ -36,7 +41,6 @@ test('per market: deployment equals market, every boundary is format 3 with rele
     const config = await loadMarketConfig(marketKey);
     assert.equal(config.format, 2);
     assert.equal(config.marketKey, marketKey);
-    assert.equal(config.deploymentKey, marketKey);
     assert.deepEqual(config.sourceKeys, sourceKeysFor(marketKey));
     assert.deepEqual(Object.keys(config.sources), sourceKeysFor(marketKey));
     for (const key of config.sourceKeys) {
@@ -179,11 +183,41 @@ test('loadMarketConfig refuses lock drift from a temp lock file before returning
   }
 });
 
-test('v2 market guard refuses r5 deployment and accepts a Moscow ledger holding kns', async () => {
-  assert.throws(
-    () => assertV2Deployment('ru-moscow-r5'),
-    (error: unknown) => error instanceof DailyError && error.code === 'V1_DEPLOYMENT',
+test('each market exposes distinct database and evidence root env names; single-market prefers per-market env and combined ignores DATABASE_URL', () => {
+  const databaseEnvs = MARKETS.map((market) => market.databaseEnv);
+  const evidenceRootEnvs = MARKETS.map((market) => market.evidenceRootEnv);
+  assert.equal(new Set(databaseEnvs).size, MARKETS.length);
+  assert.equal(new Set(evidenceRootEnvs).size, MARKETS.length);
+  assert.ok(databaseEnvs.every((name) => name.startsWith('GPU_LEDGER_') && name.endsWith('_DATABASE_URL')));
+  assert.ok(evidenceRootEnvs.every((name) => name.startsWith('GPU_LEDGER_') && name.endsWith('_EVIDENCE_DIR')));
+  assert.equal(marketFor('us-online').databaseEnv, 'GPU_LEDGER_US_DATABASE_URL');
+  assert.equal(marketFor('ru-moscow').databaseEnv, 'GPU_LEDGER_RU_DATABASE_URL');
+  assert.equal(marketFor('us-online').evidenceRootEnv, 'GPU_LEDGER_US_EVIDENCE_DIR');
+  assert.equal(marketFor('ru-moscow').evidenceRootEnv, 'GPU_LEDGER_RU_EVIDENCE_DIR');
+
+  const both = {
+    DATABASE_URL: 'postgresql://fallback@localhost/fallback',
+    GPU_LEDGER_US_DATABASE_URL: 'postgresql://us@localhost/us',
+    GPU_LEDGER_RU_DATABASE_URL: '  postgresql://ru@localhost/ru  ',
+  };
+  assert.equal(marketDatabaseUrl('us-online', both), 'postgresql://us@localhost/us');
+  assert.equal(marketDatabaseUrl('ru-moscow', both), 'postgresql://ru@localhost/ru');
+  assert.equal(
+    marketDatabaseUrl('us-online', { DATABASE_URL: 'postgresql://fallback@localhost/fallback' }),
+    'postgresql://fallback@localhost/fallback',
   );
+  assert.equal(marketDatabaseUrl('us-online', {}), undefined);
+  assert.deepEqual(marketDatabaseUrlsFromEnv({ ...both, GPU_LEDGER_US_DATABASE_URL: '  ' }), {
+    'us-online': undefined,
+    'ru-moscow': 'postgresql://ru@localhost/ru',
+  });
+  assert.deepEqual(marketDatabaseUrlsFromEnv({ DATABASE_URL: 'postgresql://fallback@localhost/fallback' }), {
+    'us-online': undefined,
+    'ru-moscow': undefined,
+  });
+});
+
+test('market guard accepts a Moscow ledger holding kns', async () => {
   const config = await loadMarketConfig('ru-moscow');
   const target = await createFixtureDatabase();
   const db = createDb(target.url);
@@ -207,14 +241,6 @@ test('v2 market guard refuses r5 deployment and accepts a Moscow ledger holding 
     assert.deepEqual(sourceKeys.map((row) => row.key), ['citilink', 'kns', 'regard']);
     await createInitialDatabaseProfileGuard(config).assertOperationalDatabase(db);
     await createInitialDatabaseProfileGuard({ marketKey: 'ru-moscow' }).assertOperationalDatabase(db);
-    assert.throws(
-      () => createInitialDatabaseProfileGuard({ marketKey: 'ru-moscow', deploymentKey: 'ru-moscow-r5' }),
-      (error: unknown) => error instanceof DailyError && error.code === 'V1_DEPLOYMENT',
-    );
-    assert.throws(
-      () => createInitialDatabaseProfileGuard({ deploymentKey: 'ru-moscow-r5' }),
-      (error: unknown) => error instanceof DailyError && error.code === 'V1_DEPLOYMENT',
-    );
   } finally {
     await closeDb(db);
     await target.stop();

@@ -363,14 +363,15 @@ test('production and local public command both require paired delivery; manual o
   assert.deepEqual(await mode.render(exampleFacts()), renderCombinedPriceSheet(exampleFacts()));
   let called = false;
   await assert.rejects(renderCombinedSheet({
-    selectedMarketKey: 'ru-moscow', databaseUrl: 'postgresql://user@localhost/example', otherDatabaseUrl: undefined,
+    databaseUrls: { 'ru-moscow': 'postgresql://user@localhost/example', 'us-online': undefined },
     render: (facts) => { called = true; return renderCombinedPriceSheet(facts); },
   }), (error: unknown) => error instanceof PublicSheetDeliveryError);
   assert.equal(called, false);
   const publicCommand = readFileSync('scripts/page-public.ts', 'utf8');
   const manualCommand = readFileSync('scripts/page-manual.ts', 'utf8');
   assert.match(publicCommand, /await renderCombinedSheet\(/);
-  assert.match(publicCommand, /GPU_LEDGER_OTHER_DATABASE_URL/);
+  assert.match(publicCommand, /marketDatabaseUrlsFromEnv\(/);
+  assert.doesNotMatch(publicCommand, /GPU_LEDGER_(?:OTHER_DATABASE_URL|DEPLOYMENT)|DATABASE_URL/);
   assert.match(publicCommand, /productionPublicSheetMode\(\)/);
   assert.doesNotMatch(publicCommand, /manualEdition|portfolio\/shell/);
   assert.match(manualCommand, /renderManualPriceSheet\(manualEdition\)/);

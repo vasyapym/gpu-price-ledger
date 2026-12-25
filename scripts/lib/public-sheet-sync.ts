@@ -7,21 +7,18 @@ import {
   renderCombinedSheet,
   type PublicSheetArtifact,
 } from '../../src/public-page/combined-sheet.js';
-import { validateDatabaseUrls } from '../../src/public-page/combined-projection.js';
+import { validateMarketDatabaseUrls } from '../../src/public-page/combined-projection.js';
 import {
   productionPublicSheetMode,
   type PublicSheetMode,
 } from '../../src/public-page/production-sheet.js';
-import {
-  isPublicContributingDeployment,
-  resolveReviewedDeploymentSelector,
-} from '../../src/domain/reviewed-config.js';
+import { MARKETS, type MarketDatabaseUrls, type MarketKey } from '../../src/markets.js';
 
-export type PublicSheetSyncOutcome = 'updated' | 'unchanged' | 'skipped' | 'failed' | 'deferred';
+export type PublicSheetSyncOutcome = 'updated' | 'unchanged' | 'skipped' | 'failed';
 
 export interface PublicSheetSyncOptions {
-  marketKey?: string;
-  deploymentKey?: string;
+  databaseUrls?: MarketDatabaseUrls;
+  selectedMarketKey?: MarketKey;
   mode?: PublicSheetMode;
   env?: NodeJS.ProcessEnv;
 }
@@ -49,58 +46,34 @@ function canonicalPath(value: string): string {
   return process.platform === 'win32' ? realpathSync.native(value) : realpathSync(value);
 }
 
-async function renderArtifact(
-  databaseUrl: string,
-  marketKey: string,
-  deploymentKey: string,
-  otherDatabaseUrl: string | undefined,
-  mode: PublicSheetMode,
-  env: NodeJS.ProcessEnv,
-): Promise<PublicSheetArtifact> {
-  try {
-    return await renderCombinedSheet({
-      selectedMarketKey: marketKey,
-      selectedDeploymentKey: deploymentKey,
-      databaseUrl,
-      otherDatabaseUrl,
-      primaryDatabaseUrl: env.GPU_LEDGER_PRIMARY_DATABASE_URL,
-      ruSupplementDatabaseUrl: env.GPU_LEDGER_RU_SUPPLEMENT_DATABASE_URL,
-      includeManualOffers: mode.includeManualOffers === true,
-      render: mode.render,
-    });
-  } catch (error) {
-    if (error instanceof PublicSheetDeliveryError) throw error;
-    throw new PublicSheetDeliveryError('RENDER_FAILED', 'combined public sheet rendering failed');
-  }
-}
-
 /**
  * After a command creates or replaces an active live publication, refresh the portfolio's
  * static price sheet when the sibling portfolio checkout is configured or present. The sheet is
  * changed only when the rendered snapshot differs (ignoring only the generated imprint/footer);
  * only that path is committed and pushed.
  *
- * The renderer is the combined two-market one; it requires the paired GPU_LEDGER_OTHER_DATABASE_URL.
- * A missing or invalid counterpart fails before any sheet write so an existing correct portfolio
- * file is preserved.
+ * The renderer is the combined two-market one; it requires per-market GPU_LEDGER_US_DATABASE_URL
+ * and GPU_LEDGER_RU_DATABASE_URL. A missing or invalid URL fails before any sheet write so an
+ * existing correct portfolio file is preserved.
  */
 export async function syncPublishedPortfolioSheet(
-  databaseUrl: string,
   options: PublicSheetSyncOptions = {},
 ): Promise<PublicSheetSyncOutcome> {
   const env = options.env ?? process.env;
-  const selection = resolveReviewedDeploymentSelector({
-    market: options.marketKey ?? env.GPU_LEDGER_MARKET,
-    deployment: options.deploymentKey ?? env.GPU_LEDGER_DEPLOYMENT,
-  });
-  const marketKey = selection.marketKey;
-  const deploymentKey = selection.deploymentKey;
   const mode = options.mode ?? productionPublicSheetMode();
 
-  if (!isPublicContributingDeployment(deploymentKey)) return 'deferred';
-
-  const urls = validateDatabaseUrls(databaseUrl, env.GPU_LEDGER_OTHER_DATABASE_URL);
-  if (!urls.ok) throw new PublicSheetDeliveryError(urls.code, urls.message);
+  const rawUrls: Record<MarketKey, string | null | undefined> = {} as Record<
+    MarketKey,
+    string | null | undefined
+  >;
+  for (const market of MARKETS) {
+    rawUrls[market.key] =
+      options.databaseUrls && market.key in options.databaseUrls
+        ? options.databaseUrls[market.key]
+        : env[market.databaseEnv];
+  }
+  const validated = validateMarketDatabaseUrls(rawUrls);
+  if (!validated.ok) throw new PublicSheetDeliveryError(validated.code, validated.message);
 
   const configured = env.GPU_LEDGER_PORTFOLIO_SHEET?.trim();
   const sheet = configured
@@ -114,14 +87,21 @@ export async function syncPublishedPortfolioSheet(
   if (!repoRootRaw) return 'skipped';
   const repoRoot = canonicalPath(repoRootRaw);
 
-  const { document, asOf, offers } = await renderArtifact(
-    urls.databaseUrl,
-    marketKey,
-    deploymentKey,
-    urls.otherDatabaseUrl,
-    mode,
-    env,
-  );
+  let artifact: PublicSheetArtifact;
+  try {
+    artifact = await renderCombinedSheet({
+      databaseUrls: validated.urls,
+      ...(options.selectedMarketKey !== undefined
+        ? { selectedMarketKey: options.selectedMarketKey }
+        : {}),
+      includeManualOffers: mode.includeManualOffers === true,
+      render: mode.render,
+    });
+  } catch (error) {
+    if (error instanceof PublicSheetDeliveryError) throw error;
+    throw new PublicSheetDeliveryError('RENDER_FAILED', 'combined public sheet rendering failed');
+  }
+  const { document, asOf, offers } = artifact;
   let current = '';
   try {
     current = await readFile(sheetPath, 'utf8');
@@ -154,9 +134,8 @@ export async function syncPublishedPortfolioSheet(
 }
 
 export interface PostPublicationSyncInput {
-  databaseUrl: string;
-  marketKey?: string;
-  deploymentKey?: string;
+  databaseUrls?: MarketDatabaseUrls;
+  selectedMarketKey?: MarketKey;
   mode?: PublicSheetMode;
   env?: NodeJS.ProcessEnv;
   log?: (message: string) => void;
@@ -171,23 +150,15 @@ export async function syncPublishedPortfolioSheetAfterPublication(
 ): Promise<PublicSheetSyncOutcome> {
   const log = input.log ?? ((message: string) => console.error(message));
   try {
-    const outcome = await syncPublishedPortfolioSheet(input.databaseUrl, {
-      ...(input.marketKey !== undefined ? { marketKey: input.marketKey } : {}),
-      ...(input.deploymentKey !== undefined ? { deploymentKey: input.deploymentKey } : {}),
+    const outcome = await syncPublishedPortfolioSheet({
+      ...(input.databaseUrls !== undefined ? { databaseUrls: input.databaseUrls } : {}),
+      ...(input.selectedMarketKey !== undefined
+        ? { selectedMarketKey: input.selectedMarketKey }
+        : {}),
       ...(input.mode !== undefined ? { mode: input.mode } : {}),
       ...(input.env !== undefined ? { env: input.env } : {}),
     });
     if (outcome === 'failed') log('Public price sheet sync failed');
-    if (outcome === 'deferred') {
-      const env = input.env ?? process.env;
-      const selection = resolveReviewedDeploymentSelector({
-        market: input.marketKey ?? env.GPU_LEDGER_MARKET,
-        deployment: input.deploymentKey ?? env.GPU_LEDGER_DEPLOYMENT,
-      });
-      log(
-        `Public price sheet delivery deferred: deployment ${selection.deploymentKey} is not a reviewed public contributor`,
-      );
-    }
     return outcome;
   } catch (error) {
     if (error instanceof PublicSheetDeliveryError) {

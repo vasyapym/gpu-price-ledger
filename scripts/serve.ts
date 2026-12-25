@@ -1,8 +1,8 @@
 import path from 'node:path';
 import { closeDb, createDb } from '../src/db.js';
 import { createInitialDatabaseProfileGuard } from '../src/domain/profile-guard.js';
-import { assertV2Deployment, resolveReviewedDeploymentSelector } from '../src/domain/reviewed-config.js';
-import { loadMarketConfig } from '../src/domain/market-config.js';
+import { loadMarketConfig, resolveMarketKey } from '../src/domain/market-config.js';
+import { marketDatabaseUrl } from '../src/markets.js';
 import { createLiveReadContext } from '../src/domain/read-context.js';
 import { LIVE_READ_PROFILE } from '../src/domain/operation-coverage.js';
 import { createHttpApp } from '../src/http.js';
@@ -28,14 +28,10 @@ let cleanup: (() => Promise<void>) | null = null;
 
 try {
   if (live) {
-    const selection = resolveReviewedDeploymentSelector({
-      market: process.env.GPU_LEDGER_MARKET,
-      deployment: process.env.GPU_LEDGER_DEPLOYMENT,
-    });
-    assertV2Deployment(selection.deploymentKey);
-    const config = await loadMarketConfig(selection.marketKey);
-    // DATABASE_URL is read only for the explicitly selected live read-only mode.
-    const target = createOperationalDatabase(process.env.DATABASE_URL);
+    const marketKey = resolveMarketKey(process.env.GPU_LEDGER_MARKET);
+    const config = await loadMarketConfig(marketKey);
+    // The per-market database URL (falling back to DATABASE_URL) is read only for the explicitly selected live read-only mode.
+    const target = createOperationalDatabase(marketDatabaseUrl(marketKey));
     const db = createDb(target.url);
     cleanup = async () => {
       if (app) await app.close();

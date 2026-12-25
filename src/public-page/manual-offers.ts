@@ -264,7 +264,6 @@ export function manualOffersSnapshot(
   return {
     status: 'snapshot',
     config: baseConfig,
-    deploymentKey: baseConfig.deploymentKey,
     marketKey: baseConfig.marketKey,
     scheduledMs,
     asOfMs,

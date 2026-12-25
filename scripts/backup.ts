@@ -3,17 +3,14 @@ import { createSessionClock, type DailyContext } from '../src/domain/daily-clock
 import { DailyError } from '../src/domain/errors.js';
 import { ClockSkewError, SessionError, runWithWriterSession } from '../src/domain/writer-session.js';
 import { createOperationalDatabase } from './lib/embedded-db.js';
-import {
-  assertV2Deployment,
-  resolveReviewedDeploymentSelector,
-} from '../src/domain/reviewed-config.js';
 import { inspectPgTool, parseOperationalConnection, connectionToUrl, RecoveryError } from './lib/pg-tools.js';
 import {
   assertBackupRoots,
   checkpoint,
   loadMarketConfigSnapshot,
 } from './lib/logical-backup.js';
-import type { MarketConfig } from '../src/domain/market-config.js';
+import { resolveMarketKey, type MarketConfig } from '../src/domain/market-config.js';
+import { marketDatabaseUrl } from '../src/markets.js';
 
 function emit(value: unknown): void {
   console.log(JSON.stringify(value));
@@ -38,7 +35,8 @@ async function main(): Promise<void> {
     return;
   }
   process.umask(0o077);
-  const rawUrl = process.env.DATABASE_URL;
+  const marketKey = resolveMarketKey(process.env.GPU_LEDGER_MARKET);
+  const rawUrl = marketDatabaseUrl(marketKey);
   const rawEvidenceDir = process.env.GPU_LEDGER_EVIDENCE_DIR;
   const rawBackupDir = process.env.GPU_LEDGER_BACKUP_DIR;
   if (typeof rawUrl !== 'string' || rawUrl.trim().length === 0) {
@@ -66,13 +64,8 @@ async function main(): Promise<void> {
     rawEvidenceDir,
     rawBackupDir,
   );
-  const selection = resolveReviewedDeploymentSelector({
-    market: process.env.GPU_LEDGER_MARKET,
-    deployment: process.env.GPU_LEDGER_DEPLOYMENT,
-  });
-  assertV2Deployment(selection.deploymentKey);
   const reviewed = await loadMarketConfigSnapshot(path.resolve('.'), {
-    marketKey: selection.marketKey,
+    marketKey,
   });
   const marketConfig: MarketConfig = reviewed.config;
   const pgDumpInspection = await inspectPgTool('pg_dump', { binDir });

@@ -384,7 +384,6 @@ export interface ContributorOffer {
 export interface ContributorSnapshot {
   status: 'snapshot';
   config: MarketConfig;
-  deploymentKey: string;
   marketKey: MarketKey;
   scheduledMs: number;
   asOfMs: number;
@@ -402,7 +401,7 @@ export type ContributorSnapshotOutcome =
     };
 
 /**
- * Read one contributor deployment's applicable accepted state. Publication validity, scope/market
+ * Read one contributor's applicable accepted state. Publication validity, scope/market
  * identity and observation eligibility semantics are applied per contributor; freshness against the
  * market cut is applied later by composeMarketProjection so all contributors share one cut.
  */
@@ -421,7 +420,7 @@ export async function readContributorSnapshotInSnapshot(
   ) {
     throw new PublicProjectionError(
       'LEDGER_PROFILE_MISMATCH',
-      `${config.deploymentKey} projection requires its reviewed live ledger`,
+      `${config.marketKey} projection requires its reviewed live ledger`,
     );
   }
 
@@ -663,7 +662,6 @@ export async function readContributorSnapshotInSnapshot(
   return {
     status: 'snapshot',
     config,
-    deploymentKey: config.deploymentKey,
     marketKey: config.marketKey,
     scheduledMs: latestSlotMs,
     asOfMs,
@@ -673,8 +671,8 @@ export async function readContributorSnapshotInSnapshot(
 
 /**
  * Compose one market projection at a single market cut from independently read contributor
- * snapshots (one per active deployment). No separately classified terminal sheets are concatenated:
- * offers are merged onto the canonical original catalog identity and re-classified once.
+ * snapshots (one per market/offer source). No separately classified terminal sheets are concatenated:
+ * offers are merged onto the canonical market catalog and re-classified once.
  */
 export function composeMarketProjection(
   snapshots: readonly ContributorSnapshot[],
@@ -695,13 +693,13 @@ export function composeMarketProjection(
 
   for (const snapshot of snapshots) {
     for (const offer of snapshot.offers) {
-      // R5 overlap only: offers map onto the original market catalog; a future admitted
-      // board outside that catalog needs explicit reviewed catalog/market-cut work.
+      // Offers map onto the market catalog; an admitted board outside that catalog needs
+      // explicit reviewed catalog/market-cut work.
       const board = boardBySlug.get(offer.boardSlug);
       if (!board || board.configSlug !== offer.configSlug) continue;
       // Existing historical eligibility freshness semantics at the shared market cut.
       if (offer.verifiedMs > marketAsOfMs || marketAsOfMs >= offer.verifiedMs + FRESHNESS_MS) continue;
-      const dedupeKey = `${snapshot.deploymentKey}:${offer.observationId}:${offer.store.key}:${offer.url}`;
+      const dedupeKey = `${snapshot.marketKey}:${offer.observationId}:${offer.store.key}:${offer.url}`;
       if (seenOffers.has(dedupeKey)) continue;
       seenOffers.add(dedupeKey);
       const list = offerFactsByBoard.get(board.slug) ?? [];

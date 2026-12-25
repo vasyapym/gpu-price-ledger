@@ -1,8 +1,7 @@
-import type { MarketKey } from '../markets.js';
+import type { MarketDatabaseUrls, MarketKey } from '../markets.js';
 import {
   combinedProjectionFailureMessage,
   loadCombinedMarketProjections,
-  type ActiveContributorMap,
   type CombinedProjectionFailureCode,
 } from './combined-projection.js';
 import type { MarketProjection } from './market-projection.js';
@@ -48,17 +47,12 @@ export type CombinedPriceSheetRenderer = (
 ) => PublicSheetArtifact | Promise<PublicSheetArtifact>;
 
 export interface RenderCombinedSheetInput {
-  readonly selectedMarketKey: string | null | undefined;
-  readonly selectedDeploymentKey?: string | null | undefined;
-  readonly databaseUrl: string | null | undefined;
-  readonly otherDatabaseUrl: string | null | undefined;
-  readonly primaryDatabaseUrl?: string | null | undefined;
-  readonly ruSupplementDatabaseUrl?: string | null | undefined;
-  readonly activeContributors?: ActiveContributorMap | undefined;
+  readonly databaseUrls: MarketDatabaseUrls;
+  readonly selectedMarketKey?: string | null | undefined;
   readonly includeManualOffers?: boolean | undefined;
   readonly render: CombinedPriceSheetRenderer | null;
-  readonly generatedAt?: string;
-  readonly rootDir?: string;
+  readonly generatedAt?: string | undefined;
+  readonly rootDir?: string | undefined;
 }
 
 /**
@@ -74,25 +68,10 @@ export async function renderCombinedSheet(input: RenderCombinedSheetInput): Prom
     );
   }
   const combined = await loadCombinedMarketProjections({
-    databaseUrl: input.databaseUrl,
-    marketKey: input.selectedMarketKey,
-    ...(input.selectedDeploymentKey !== undefined
-      ? { deploymentKey: input.selectedDeploymentKey }
-      : {}),
-    otherDatabaseUrl: input.otherDatabaseUrl,
-    ...(input.primaryDatabaseUrl !== undefined
-      ? { primaryDatabaseUrl: input.primaryDatabaseUrl }
-      : {}),
-    ...(input.ruSupplementDatabaseUrl !== undefined
-      ? { ruSupplementDatabaseUrl: input.ruSupplementDatabaseUrl }
-      : {}),
-    ...(input.activeContributors !== undefined
-      ? { activeContributors: input.activeContributors }
-      : {}),
-    ...(input.includeManualOffers !== undefined
-      ? { includeManualOffers: input.includeManualOffers }
-      : {}),
-    ...(input.rootDir !== undefined ? { rootDir: input.rootDir } : {}),
+    databaseUrls: input.databaseUrls,
+    selectedMarketKey: input.selectedMarketKey,
+    includeManualOffers: input.includeManualOffers,
+    rootDir: input.rootDir,
   });
   if (combined.status === 'failed') {
     throw new PublicSheetDeliveryError(combined.code, combinedProjectionFailureMessage(combined));
