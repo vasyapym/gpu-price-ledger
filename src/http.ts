@@ -31,7 +31,7 @@ import {
 import { ReadError, type ReadErrorCode } from './domain/read-errors.js';
 import { DailyError } from './domain/errors.js';
 import { escapeHtml } from './domain/html.js';
-import { reviewedDescriptorForMarket } from './domain/reviewed-config.js';
+import { marketFor } from './markets.js';
 import type { MarketConfig } from './domain/market-config.js';
 
 export type ReadContextResolver = () => ReadContext;
@@ -429,7 +429,7 @@ export async function createHttpApp(db: Db, options: HttpAppOptions = {}): Promi
     options.deploymentMarketKey ??
     options.deployment?.marketKey ??
     'ru-moscow';
-  reviewedDescriptorForMarket(boundMarketKey);
+  marketFor(boundMarketKey);
   const app = await NestFactory.create(
     buildAppModule(db, { readContextResolver, ledgerProfile, boundMarketKey }),
     { logger: false },

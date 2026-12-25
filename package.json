@@ -15,8 +15,6 @@
     "restore:rehearse": "tsx scripts/restore-rehearsal.ts",
     "migrate": "tsx scripts/cli.ts migrate",
     "ingest": "tsx scripts/cli.ts ingest",
-    "regard": "tsx scripts/regard.ts",
-    "watchlist": "tsx scripts/watchlist.ts",
     "source:lock": "tsx scripts/source-lock.ts",
     "page:manual": "tsx scripts/page-manual.ts",
     "page:public": "tsx scripts/page-public.ts",

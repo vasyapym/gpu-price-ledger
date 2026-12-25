@@ -12,7 +12,7 @@ export interface Market {
   readonly requestHeaders: Readonly<Record<string, string>>;
 }
 
-/** Array order is sheet order: us-online first, as PUBLIC_CONTRIBUTING_DEPLOYMENTS is today. */
+/** Sheet order: us-online first. */
 export const MARKETS: readonly Market[] = Object.freeze([
   {
     key: 'us-online',
@@ -38,12 +38,26 @@ export const MARKETS: readonly Market[] = Object.freeze([
   },
 ]);
 
+export const MARKET_KEYS: readonly MarketKey[] = MARKETS.map((market) => market.key);
+
+export function isMarketKey(value: string): value is MarketKey {
+  return (MARKET_KEYS as readonly string[]).includes(value);
+}
+
+export function findMarket(key: string): Market | undefined {
+  return MARKETS.find((market) => market.key === key);
+}
+
+export function marketCurrency(marketKey: string): string | null {
+  return findMarket(marketKey)?.currency ?? null;
+}
+
 export function liveLanguageHeader(market: Pick<Market, 'locale'>): string {
   return `${market.locale},${market.locale.split('-')[0]};q=0.9`;
 }
 
 export function marketFor(key: string): Market {
-  const found = MARKETS.find((market) => market.key === key);
+  const found = findMarket(key);
   if (!found) throw new Error(`UNKNOWN_MARKET: ${key}`);
   return found;
 }

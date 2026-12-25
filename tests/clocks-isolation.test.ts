@@ -52,7 +52,7 @@ async function listen(app: INestApplication): Promise<string> {
   return `http://127.0.0.1:${address.port}`;
 }
 
-test('fixture factory ignores unusable ambient DATABASE_URL; default fixture serve routes show saved-source example data', async () => {
+test('fixture factory ignores unusable ambient DATABASE_URL; default fixture serve routes show synthetic example data', async () => {
   const previousDatabaseUrl = process.env.DATABASE_URL;
   process.env.DATABASE_URL = 'postgres://postgres:postgres@127.0.0.1:1/unreachable';
   const evidenceDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-serve-fixture-'));
@@ -64,11 +64,11 @@ test('fixture factory ignores unusable ambient DATABASE_URL; default fixture ser
     const htmlResponse = await fetch(`${url}/`);
     assert.equal(htmlResponse.status, 200);
     const html = await htmlResponse.text();
-    assert.match(html, /Saved-source example/);
-    assert.match(html, /data-data-mode="saved-source-example"/);
-    assert.match(html, /As of: 2026-12-18T22:30:00\.000Z/);
-    assert.match(html, /51 990 ₽/);
-    assert.match(html, /52 160 ₽/);
+    assert.match(html, /Synthetic example/);
+    assert.match(html, /data-data-mode="synthetic-example"/);
+    assert.match(html, /As of: 2026-12-18T22:00:00\.000Z/);
+    assert.match(html, /119 990 ₽/);
+    assert.match(html, /125 500 ₽/);
     assert.doesNotMatch(html, /Live observations/);
 
     const offersResponse = await fetch(
@@ -76,32 +76,32 @@ test('fixture factory ignores unusable ambient DATABASE_URL; default fixture ser
     );
     assert.equal(offersResponse.status, 200);
     const offers = (await offersResponse.json()) as TestOffersBody;
-    assert.equal(offers.dataMode, 'saved-source-example');
-    assert.equal(offers.asOf, '2026-12-18T22:30:00.000Z');
-    assert.equal(offers.coverage.dataMode, 'saved-source-example');
-    assert.equal(offers.coverage.asOf, '2026-12-18T22:30:00.000Z');
-    assert.equal(offers.coverage.configuredSources, 2);
-    assert.equal(offers.coverage.publishedSources, 2);
-    assert.equal(offers.coverage.freshSources, 2);
+    assert.equal(offers.dataMode, 'synthetic-example');
+    assert.equal(offers.asOf, '2026-12-18T22:00:00.000Z');
+    assert.equal(offers.coverage.dataMode, 'synthetic-example');
+    assert.equal(offers.coverage.asOf, '2026-12-18T22:00:00.000Z');
+    assert.equal(offers.coverage.configuredSources, 1);
+    assert.equal(offers.coverage.publishedSources, 1);
+    assert.equal(offers.coverage.freshSources, 1);
     assert.equal(offers.coverage.eligibleSellers, 2);
     assert.deepEqual(
       flatOffers(offers).map((offer) => [offer.seller.name, offer.price.minor]),
       [
-        ['Regard', '11999000'],
-        ['Citilink', '12282000'],
+        ['Demo Store A', '11999000'],
+        ['Demo Store B', '12550000'],
       ],
     );
-    assert.ok(offers.warnings.some((warning) => warning.includes('Saved-source example data')));
+    assert.ok(offers.warnings.some((warning) => warning.includes('Synthetic fixture data')));
 
     const coverageResponse = await fetch(`${url}/v1/coverage?market=ru-moscow`);
     assert.equal(coverageResponse.status, 200);
     const coverage = (await coverageResponse.json()) as TestOffersBody['coverage'];
     assert.deepEqual(coverage, {
-      asOf: '2026-12-18T22:30:00.000Z',
-      dataMode: 'saved-source-example',
-      configuredSources: 2,
-      publishedSources: 2,
-      freshSources: 2,
+      asOf: '2026-12-18T22:00:00.000Z',
+      dataMode: 'synthetic-example',
+      configuredSources: 1,
+      publishedSources: 1,
+      freshSources: 1,
       eligibleSellers: 2,
     });
   } finally {

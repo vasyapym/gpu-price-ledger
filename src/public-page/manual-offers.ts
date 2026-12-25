@@ -3,10 +3,7 @@ import path from 'node:path';
 import { DEFAULT_FRESHNESS_HOURS } from '../domain/query.js';
 import { validatePublicProductUrl } from '../domain/public-link.js';
 import { loadMarketConfig, type MarketConfig } from '../domain/market-config.js';
-import {
-  REVIEWED_MARKET_KEYS,
-  type ReviewedMarketKey,
-} from '../domain/reviewed-config.js';
+import { MARKET_KEYS, type MarketKey } from '../markets.js';
 import type { ContributorOffer, ContributorSnapshot, PublicTaxLane } from './market-projection.js';
 
 export const MANUAL_OFFERS_REL_PATH = 'data/manual-offers.json';
@@ -19,7 +16,7 @@ const MANUAL_STORE_KEY = /^manual:[a-z0-9][a-z0-9-]*$/;
 
 export interface ManualOfferRecord {
   id: string;
-  market: ReviewedMarketKey;
+  market: MarketKey;
   boardSlug: string;
   configSlug: string;
   storeKey: string;
@@ -49,8 +46,8 @@ function record(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function isMarket(value: unknown): value is ReviewedMarketKey {
-  return typeof value === 'string' && (REVIEWED_MARKET_KEYS as readonly string[]).includes(value);
+function isMarket(value: unknown): value is MarketKey {
+  return typeof value === 'string' && (MARKET_KEYS as readonly string[]).includes(value);
 }
 
 function validMinor(value: unknown, allowZero: boolean): value is string {
@@ -144,7 +141,7 @@ export function validateManualOfferRecord(
 
 export function validateManualOfferDocument(
   raw: unknown,
-  configs: Partial<Record<ReviewedMarketKey, MarketConfig>>,
+  configs: Partial<Record<MarketKey, MarketConfig>>,
 ): ManualOfferDocument {
   const doc = record(raw);
   if (!doc) throw new Error('manual offers file must contain a JSON object');
@@ -171,7 +168,7 @@ export function validateManualOfferDocument(
 
 export async function readManualOfferDocument(
   filePath: string,
-  configs: Partial<Record<ReviewedMarketKey, MarketConfig>>,
+  configs: Partial<Record<MarketKey, MarketConfig>>,
 ): Promise<ManualOfferDocument> {
   let text: string;
   try {
@@ -191,13 +188,13 @@ export async function readManualOfferDocument(
   return validateManualOfferDocument(parsed, configs);
 }
 
-async function allMarketConfigs(rootDir: string): Promise<Record<ReviewedMarketKey, MarketConfig>> {
+async function allMarketConfigs(rootDir: string): Promise<Record<MarketKey, MarketConfig>> {
   const entries = await Promise.all(
-    REVIEWED_MARKET_KEYS.map(
+    MARKET_KEYS.map(
       async (marketKey) => [marketKey, await loadMarketConfig(marketKey)] as const,
     ),
   );
-  return Object.fromEntries(entries) as Record<ReviewedMarketKey, MarketConfig>;
+  return Object.fromEntries(entries) as Record<MarketKey, MarketConfig>;
 }
 
 export async function loadManualOffers(

@@ -1,5 +1,5 @@
 import type { CatalogFixture } from '../contracts.js';
-import { marketFor, type Market, type MarketKey } from '../markets.js';
+import { isMarketKey, marketFor, type Market, type MarketKey } from '../markets.js';
 import { SOURCES } from '../sources/registry.js';
 import { readCatalogs, readLock } from '../sources/lock.js';
 import { reviewedSourcesOf, type ReviewedSource } from '../sources/reviewed.js';
@@ -8,6 +8,7 @@ import { drift } from '../sources/contract.js';
 import type { SourceLock } from '../sources/lock.js';
 import { digestValue } from './canonical-json.js';
 import {
+  buildSourceBoundary,
   normalizeCatalog,
   REVIEWED_RULES_VERSION,
   REVIEWED_SAFETY_POLICY,
@@ -15,8 +16,22 @@ import {
   type CatalogProjection,
   type ReviewedBoundary,
   type SafetyPolicy,
-} from './reviewed-config.js';
-import { buildSourceBoundary } from './boundary.js';
+} from './boundary.js';
+
+export const DEFAULT_MARKET_KEY: MarketKey = 'ru-moscow';
+
+/** True means the worker code is implemented; it does NOT certify source semantics or commissioning. */
+export const LIVE_WORKER_IMPLEMENTED = true;
+
+/** Parse the operational market selector; absence keeps the Moscow default. */
+export function resolveMarketKey(value: string | undefined | null): MarketKey {
+  if (value === undefined || value === null || value.trim().length === 0) {
+    return DEFAULT_MARKET_KEY;
+  }
+  const trimmed = value.trim();
+  if (isMarketKey(trimmed)) return trimmed;
+  throw new Error(`CONFIG_DRIFT: unknown reviewed market selector: ${trimmed}`);
+}
 
 export interface MarketConfig {
   readonly format: 2;

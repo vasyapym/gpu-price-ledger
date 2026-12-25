@@ -6,11 +6,8 @@ import { getLedgerIdentity } from '../domain/profile-guard.js';
 import { validatePublicProductUrl } from '../domain/public-link.js';
 import { DEFAULT_FRESHNESS_HOURS } from '../domain/query.js';
 import { withReadSnapshot } from '../domain/read-snapshot.js';
-import { loadMarketConfig, type MarketConfig } from '../domain/market-config.js';
-import {
-  resolveReviewedMarketKey,
-  type ReviewedMarketKey,
-} from '../domain/reviewed-config.js';
+import { loadMarketConfig, resolveMarketKey, type MarketConfig } from '../domain/market-config.js';
+import type { MarketKey } from '../markets.js';
 
 const TAXES = new Set(['included', 'excluded', 'unknown']);
 const FRESHNESS_MS = DEFAULT_FRESHNESS_HOURS * 60 * 60 * 1000;
@@ -41,7 +38,7 @@ export interface BoardIdentity {
 }
 
 export interface MarketIdentityFacts {
-  readonly key: ReviewedMarketKey;
+  readonly key: MarketKey;
   readonly country: string;
   readonly region: string | null;
   readonly displayName: string;
@@ -112,13 +109,13 @@ export type PublicProjectionFailureCode =
 export type MarketProjectionOutcome =
   | {
       readonly status: 'edition';
-      readonly marketKey: ReviewedMarketKey;
+      readonly marketKey: MarketKey;
       readonly projection: MarketProjection;
     }
-  | { readonly status: 'no-publication'; readonly marketKey: ReviewedMarketKey }
+  | { readonly status: 'no-publication'; readonly marketKey: MarketKey }
   | {
       readonly status: 'failed';
-      readonly marketKey: ReviewedMarketKey;
+      readonly marketKey: MarketKey;
       readonly code: PublicProjectionFailureCode;
     };
 
@@ -388,7 +385,7 @@ export interface ContributorSnapshot {
   status: 'snapshot';
   config: MarketConfig;
   deploymentKey: string;
-  marketKey: ReviewedMarketKey;
+  marketKey: MarketKey;
   scheduledMs: number;
   asOfMs: number;
   offers: ContributorOffer[];
@@ -396,11 +393,11 @@ export interface ContributorSnapshot {
 
 export type ContributorSnapshotOutcome =
   | ContributorSnapshot
-  | { status: 'no-publication'; config: MarketConfig; marketKey: ReviewedMarketKey }
+  | { status: 'no-publication'; config: MarketConfig; marketKey: MarketKey }
   | {
       status: 'failed';
       config: MarketConfig;
-      marketKey: ReviewedMarketKey;
+      marketKey: MarketKey;
       code: PublicProjectionFailureCode;
     };
 
@@ -414,7 +411,7 @@ export async function readContributorSnapshotInSnapshot(
   config: MarketConfig,
 ): Promise<
   | ContributorSnapshot
-  | { status: 'no-publication'; config: MarketConfig; marketKey: ReviewedMarketKey }
+  | { status: 'no-publication'; config: MarketConfig; marketKey: MarketKey }
 > {
   const identity = await getLedgerIdentity(tx);
   if (
@@ -876,7 +873,7 @@ export async function loadMarketProjectionFromUrl(
   databaseUrl: string,
   options: { marketKey?: string; rootDir?: string } = {},
 ): Promise<MarketProjectionOutcome> {
-  const marketKey = resolveReviewedMarketKey(options.marketKey);
+  const marketKey = resolveMarketKey(options.marketKey);
   void options.rootDir;
   const config = await loadMarketConfig(marketKey);
   const db = createDb(databaseUrl, { connectionTimeoutMillis: 20000, queryTimeoutMillis: 30000 });

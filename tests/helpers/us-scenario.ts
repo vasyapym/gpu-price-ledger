@@ -21,7 +21,7 @@ import {
   type OperationReport,
 } from '../../src/domain/operation-coverage.ts';
 import { createReadContext } from '../../src/domain/read-context.ts';
-import type { SafetyPolicy } from '../../src/domain/reviewed-config.ts';
+import type { SafetyPolicy } from '../../src/domain/boundary.ts';
 import type { MarketConfig } from '../../src/domain/market-config.ts';
 import { loadMarketConfig } from '../../src/domain/market-config.ts';
 import {

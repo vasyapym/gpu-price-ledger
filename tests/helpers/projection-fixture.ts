@@ -7,10 +7,7 @@ import { provisionReviewedLedger } from '../../src/domain/daily-ledger.ts';
 import { SimulationClock } from '../../src/domain/daily-simulation.ts';
 import { ensureListing, ensureSeller, ensureSourceSeller } from '../../src/domain/registry.ts';
 import type { MarketConfig } from '../../src/domain/market-config.ts';
-import type {
-  ReviewedMarketKey,
-  ReviewedSourceKey,
-} from '../../src/domain/reviewed-config.ts';
+import type { MarketKey } from '../../src/markets.ts';
 import { loadTestMarketConfig } from './market-config.ts';
 import { runWithWriterSession } from '../../src/domain/writer-session.ts';
 import { createFixtureDatabase, type DatabaseTarget } from '../../scripts/lib/embedded-db.ts';
@@ -19,12 +16,12 @@ export interface ProjectionMarketFixture {
   target: DatabaseTarget;
   db: Db;
   config: MarketConfig;
-  marketKey: ReviewedMarketKey;
+  marketKey: MarketKey;
   cleanup(): Promise<void>;
 }
 
 export async function createLiveMarketFixture(
-  marketKey: ReviewedMarketKey,
+  marketKey: MarketKey,
 ): Promise<ProjectionMarketFixture> {
   const target = await createFixtureDatabase();
   const db = createDb(target.url);
@@ -94,7 +91,7 @@ export interface SlotOfferInput {
 }
 
 export interface InsertSlotInput {
-  sourceKey: ReviewedSourceKey;
+  sourceKey: string;
   scheduledFor: string;
   localDate?: string;
   publishedAt?: string;
@@ -105,7 +102,7 @@ export interface InsertSlotInput {
 }
 
 export interface InsertedSlot {
-  sourceKey: ReviewedSourceKey;
+  sourceKey: string;
   runId: string;
   enrollmentId: string;
   interpretationId: string | null;
@@ -131,7 +128,7 @@ function decimalFromMinor(minor: string | null): string | null {
   return `${padded.slice(0, -2)}.${padded.slice(-2)}`;
 }
 
-function defaultTax(marketKey: ReviewedMarketKey, sourceKey: string): Tax {
+function defaultTax(marketKey: MarketKey, sourceKey: string): Tax {
   if (marketKey !== 'us-online') return 'included';
   return sourceKey === 'beachaudio' || sourceKey === 'hssl' ? 'excluded' : 'unknown';
 }

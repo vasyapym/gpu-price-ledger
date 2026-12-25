@@ -1,5 +1,5 @@
 import { buildMarketConfig, loadMarketConfig, type MarketConfig } from '../../src/domain/market-config.ts';
-import type { SafetyPolicy } from '../../src/domain/reviewed-config.ts';
+import type { SafetyPolicy } from '../../src/domain/boundary.ts';
 import { readCatalogs, readLock } from '../../src/sources/lock.ts';
 import { SOURCES } from '../../src/sources/registry.ts';
 

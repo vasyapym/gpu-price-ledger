@@ -3,7 +3,7 @@ import { DailyError } from './errors.js';
 import { seedCatalogTx } from './catalog.js';
 import { ensurePolicy, ensureScope, ensureSource } from './registry.js';
 import { selectCatalog, type MarketConfig } from './market-config.js';
-import type { ReviewedBoundary } from './reviewed-config.js';
+import type { ReviewedBoundary } from './boundary.js';
 import type { ReviewedSource } from '../sources/reviewed.js';
 
 export type ReleaseStop = 'RELEASE_UNADMITTED' | 'RELEASE_MISMATCH' | 'RELEASE_AHEAD' | 'RELEASE_SUPERSEDED';

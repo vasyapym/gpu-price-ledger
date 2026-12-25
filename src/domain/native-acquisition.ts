@@ -1,5 +1,5 @@
 import { performance } from 'node:perf_hooks';
-import { canonicalJson } from './reviewed-config.js';
+import { canonicalJson } from './canonical-json.js';
 import type { MarketConfig } from './market-config.js';
 import { liveLanguageHeader } from '../markets.js';
 import type { Acquisition, DispatchInput, WireResult } from './daily-acquisition.js';

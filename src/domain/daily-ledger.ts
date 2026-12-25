@@ -4,8 +4,8 @@ import { addDaysIso, localDateAt, parseIsoDateStrict } from './daily-calendar.js
 import { DailyError } from './errors.js';
 import type { Tx } from './executor.js';
 import { LEDGER_SCHEMA_CONTRACT, getLedgerIdentity, type LedgerProfile } from './profile-guard.js';
-import { originFor } from '../sources/registry.js';
-import { ALL_REVIEWED_SOURCE_KEYS, type ReviewedBoundary, type ReviewedSourceKey } from './reviewed-config.js';
+import { originFor, SOURCES } from '../sources/registry.js';
+import type { ReviewedBoundary } from './boundary.js';
 import { ensureMarket } from './registry.js';
 import type { MarketConfig } from './market-config.js';
 import { admitSourceTx } from './source-release.js';
@@ -696,7 +696,7 @@ export async function enableSource(
   const expectedDisableId = requireBigintId(input.expectedDisableId, '--expected-disable-id');
   const actor = requireNonBlank(input.actor, '--actor');
   const reason = requireNonBlank(input.reason, '--reason');
-  const config = ctx.config.sources[sourceKey as ReviewedSourceKey];
+  const config = ctx.config.sources[sourceKey];
   if (!config) throw new DailyError('UNKNOWN_SOURCE', `unknown reviewed source: ${sourceKey}`);
   const now = await ctx.clock.wall();
 
@@ -796,7 +796,7 @@ export async function clearOrigin(
   linkedReservationIds: string[];
 }> {
   const sourceKey = requireNonBlank(input.sourceKey, '--source');
-  const sourceConfig = ctx.config.sources[sourceKey as ReviewedSourceKey];
+  const sourceConfig = ctx.config.sources[sourceKey];
   if (!sourceConfig) throw new DailyError('UNKNOWN_SOURCE', `unknown reviewed source: ${sourceKey}`);
   const expectedRaw = requireNonBlank(input.expectedBlockedAt, '--expected-blocked-at');
   const expectedDate = new Date(expectedRaw);
@@ -882,12 +882,13 @@ export async function clearOrigin(
   });
 }
 
-export function assertReviewedSourceKey(value: string, allowed?: readonly string[]): ReviewedSourceKey {
-  const keys = allowed ?? ALL_REVIEWED_SOURCE_KEYS;
-  if (!(keys as readonly string[]).includes(value)) {
+export function assertReviewedSourceKey(value: string, allowed?: readonly string[]): string {
+  const known =
+    allowed !== undefined ? allowed.includes(value) : SOURCES.some((source) => source.key === value);
+  if (!known) {
     throw new DailyError('INVALID_USAGE', `unknown source key: ${value}`);
   }
-  return value as ReviewedSourceKey;
+  return value;
 }
 
 export type { ReviewedBoundary };

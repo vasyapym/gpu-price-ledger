@@ -6,14 +6,8 @@ import { SOURCES } from '../src/sources/registry.ts';
 // DECISION-1 rule 5: no file in src or scripts outside src/sources/ may contain a source key.
 // EXCEPTIONS only shrinks: delete an entry or lower its `lines`. Never add one, never raise one.
 interface Exception { readonly file: string; readonly lines: number; readonly until: 'step 3'; readonly reason: string }
-const DEMO = 'v1 fixture demo and ingest over fixtures/watchlist-v1.json; goes with the v1 code';
 const EXCEPTIONS: readonly Exception[] = [
-  { file: 'src/domain/reviewed-config.ts', lines: 16, until: 'step 3', reason: 'v1 deployment membership, ReviewedSourceKey and frozen boundary pins; replaced by registry order and sources.lock.json' },
   { file: 'src/domain/daily-review.ts', lines: 1, until: 'step 3', reason: 'ADR 0012 one-time replay exception, bound to the v1 ledger' },
-  { file: 'scripts/regard.ts', lines: 9, until: 'step 3', reason: DEMO },
-  { file: 'scripts/lib/watchlist-ingest.ts', lines: 21, until: 'step 3', reason: DEMO },
-  { file: 'scripts/lib/regard-captures.ts', lines: 3, until: 'step 3', reason: DEMO },
-  { file: 'scripts/lib/citilink-captures.ts', lines: 3, until: 'step 3', reason: DEMO },
 ];
 
 /** A hit is the lowercase key with no lowercase letter or digit on either side. Keys are slugs, so no escaping. */

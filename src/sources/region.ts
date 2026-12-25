@@ -44,6 +44,20 @@ export const moscowOnlyRegion: RegionRule = (regionEvidence, attrs, scopeRegion)
 
 const REGION_RULES = { matchScopeRegion, usOnlineRegion, moscowOnlyRegion };
 
+/** Market-level region verdict; unknown markets fall back to exact scope-region equality. */
+export function verifyMarketRegion(
+  marketKey: string,
+  regionEvidence: string,
+  attrs: Record<string, string>,
+  scopeRegion: string | null,
+): RegionVerdict {
+  if (marketKey === 'ru-moscow') return moscowOnlyRegion(regionEvidence, attrs, scopeRegion);
+  if (marketKey === 'us-online') return usOnlineRegion(regionEvidence, attrs, scopeRegion);
+  return regionEvidence === scopeRegion
+    ? { ok: true, region: scopeRegion }
+    : { ok: false, code: 'REGION_MISMATCH' };
+}
+
 /** Names enter the digest, so a rule whose meaning changes gets a new name. */
 export function regionRuleName(rule: RegionRule): string {
   const name = Object.entries(REGION_RULES).find(([, known]) => known === rule)?.[0];

@@ -9,14 +9,12 @@ import {
 } from './catalog.js';
 import { ensureListing, ensureSeller, ensureSourceSeller } from './registry.js';
 import type { Tx } from './executor.js';
-import {
-  digestValue,
-  reviewedCurrencyForMarket,
-  reviewedRegionForEvidence,
-} from './reviewed-config.js';
+import { digestValue } from './canonical-json.js';
+import type { ReviewedRequiredRequest } from './boundary.js';
+import { marketCurrency } from '../markets.js';
 import { findSource } from '../sources/registry.js';
+import { verifyMarketRegion } from '../sources/region.js';
 import { evaluateDailyGateTx, type DailyGateResult } from './watchlist-gate.js';
-import type { ReviewedRequiredRequest } from './reviewed-config.js';
 
 export interface StageCaptureInput {
   captureId: string;
@@ -123,16 +121,11 @@ export async function stageInterpretationTx(
   const marketKey = input.marketKey ?? 'ru-moscow';
   const listingRows = input.listingRows === true;
   const expectedCurrency =
-    input.marketCurrency ?? reviewedCurrencyForMarket(marketKey) ?? 'RUB';
-  const verifyRegion = (
-    regionEvidence: string,
-    attrs: Record<string, string>,
-    scopeRegion: string | null,
-  ) => {
-    const source = findSource(input.sourceKey);
-    if (source) return source.verifyRegion(regionEvidence, attrs, scopeRegion);
-    return reviewedRegionForEvidence(marketKey, regionEvidence, attrs, scopeRegion);
-  };
+    input.marketCurrency ?? marketCurrency(marketKey) ?? 'RUB';
+  const verifyRegion =
+    findSource(input.sourceKey)?.verifyRegion ??
+    ((evidence: string, attrs: Record<string, string>, scopeRegion: string | null) =>
+      verifyMarketRegion(marketKey, evidence, attrs, scopeRegion));
   const inserted = await trx
     .insertInto('interpretation')
     .values({

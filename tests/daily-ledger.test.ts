@@ -37,13 +37,10 @@ import {
 import { getOffers, getOffersWithProvenance } from '../src/domain/query.ts';
 import { assertFixtureLedger, createInitialDatabaseProfileGuard, getLedgerIdentity } from '../src/domain/profile-guard.ts';
 import {
-  buildReviewedConfigFromRaw,
-  loadReviewedConfig,
-  readDeploymentCatalog,
-  reviewedDescriptorForMarket,
   REVIEWED_SAFETY_POLICY,
   type SafetyPolicy,
-} from '../src/domain/reviewed-config.ts';
+} from '../src/domain/boundary.ts';
+import { loadMarketConfig } from '../src/domain/market-config.ts';
 import type { MarketConfig } from '../src/domain/market-config.ts';
 import { loadTestMarketConfig } from './helpers/market-config.ts';
 import {
@@ -230,43 +227,6 @@ async function replay(
     }),
   );
 }
-
-test('reviewed config pins reject independently mutated URL, board, header, region and policy', async () => {
-  const watchlist = JSON.parse(await readFile(path.resolve('fixtures/watchlist-v1.json'), 'utf8')) as Record<string, any>;
-  const catalog = (await readDeploymentCatalog(reviewedDescriptorForMarket('ru-moscow'))) as unknown as Record<string, any>;
-  await loadReviewedConfig();
-
-  // Mutate watchlist URL directly.
-  {
-    const mutated = structuredClone(watchlist);
-    mutated.sources.regard.items[0].url = mutated.sources.regard.items[0].url.replace('795365', '795366');
-    assert.throws(() => buildReviewedConfigFromRaw(mutated, catalog), /CONFIG_DRIFT|product ID/);
-  }
-  // Mutate catalog board MPN.
-  {
-    const mutated = structuredClone(catalog);
-    mutated.boards[0].identifiers[0].value = 'DIFFERENT-MPN';
-    assert.throws(() => buildReviewedConfigFromRaw(watchlist, mutated), /CONFIG_DRIFT|missing reviewed product/);
-  }
-  // Mutate Citilink reviewed request header.
-  {
-    const mutated = structuredClone(watchlist);
-    mutated.sources.citilink.requestHeaders.Cookie = '_space=spb_cl';
-    assert.throws(() => buildReviewedConfigFromRaw(mutated, catalog), /CONFIG_DRIFT|headers changed/);
-  }
-  // Mutate region.
-  {
-    const mutated = structuredClone(watchlist);
-    mutated.sources.citilink.region = 'Санкт-Петербург';
-    assert.throws(() => buildReviewedConfigFromRaw(mutated, catalog), /CONFIG_DRIFT/);
-  }
-  // Mutate policy rights.
-  {
-    const mutated = structuredClone(watchlist);
-    mutated.sources.regard.rights = 'changed policy';
-    assert.throws(() => buildReviewedConfigFromRaw(mutated, catalog), /CONFIG_DRIFT/);
-  }
-});
 
 test('provisioning is atomic/idempotent, disabled state is legitimate, fixtures cannot write live', async () => {
   const target = await createFixtureDatabase();
@@ -575,7 +535,7 @@ test('calendar: Moscow boundaries, prospective enrollment rules, end-enrollment,
       select source_policy.id::text from source_policy join source on source.id = source_policy.source_id where source.key='dst-source'
     `.execute(setup.db);
     const dstBoundaryDigest = await (async () => {
-      const { digestValue } = await import('../src/domain/reviewed-config.ts');
+      const { digestValue } = await import('../src/domain/canonical-json.ts');
       return digestValue(dstBoundary);
     })();
     await sql`

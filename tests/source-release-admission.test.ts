@@ -16,7 +16,7 @@ import { publishTx } from '../src/domain/publication.ts';
 import { createInitialDatabaseProfileGuard, getLedgerIdentity } from '../src/domain/profile-guard.ts';
 import { releaseStopTx } from '../src/domain/source-release.ts';
 import { ScriptedAcquisition, SimulationClock, responseBytes } from '../src/domain/daily-simulation.ts';
-import { REVIEWED_SAFETY_POLICY } from '../src/domain/reviewed-config.ts';
+import { REVIEWED_SAFETY_POLICY } from '../src/domain/boundary.ts';
 import { runWithWriterSession } from '../src/domain/writer-session.ts';
 import { marketFor } from '../src/markets.ts';
 import { releasesOf } from '../src/sources/contract.ts';

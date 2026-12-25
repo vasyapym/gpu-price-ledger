@@ -11,7 +11,7 @@ import { source as regard } from './regard/source.js';
 import { source as citilink } from './citilink/source.js';
 import { source as kns } from './kns/source.js';
 
-/** The only list of sources. Order = ALL_REVIEWED_SOURCE_KEYS (tested). */
+/** The only list of sources. Order = sources.lock.json line order (tested). */
 export const SOURCES: readonly SourceDefinition[] = Object.freeze([
   regard,
   citilink,

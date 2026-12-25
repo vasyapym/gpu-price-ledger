@@ -3,7 +3,9 @@ import type { Db } from '../db.js';
 import type { Executor } from './executor.js';
 import { validatePublicProductUrl } from './public-link.js';
 import { ReadError } from './read-errors.js';
-import { reviewedCurrencyForMarket, reviewedRegionForEvidence } from './reviewed-config.js';
+import { marketCurrency } from '../markets.js';
+import { findSource } from '../sources/registry.js';
+import { verifyMarketRegion } from '../sources/region.js';
 import { withReadSnapshot } from './read-snapshot.js';
 import {
   createLiveReadContext,
@@ -384,7 +386,7 @@ function classifyObservation(
   if (marketKey === 'us-online') {
     const region = stageCandidateRegion(row);
     if (region.present) {
-      regionValid = reviewedRegionForEvidence(marketKey, region.evidence, region.attrs, row.region).ok;
+      regionValid = (findSource(row.sourceKey)?.verifyRegion ?? ((e, a, r) => verifyMarketRegion(marketKey, e, a, r)))(region.evidence, region.attrs, row.region).ok;
     }
   }
   const candidate = lane && row.stock === 'in_stock' && priced && regionValid;
@@ -709,7 +711,7 @@ export async function loadShoppingProjection(
     }
   }
 
-  const expectedCurrency = reviewedCurrencyForMarket(market.key);
+  const expectedCurrency = marketCurrency(market.key);
   const observations = rows.map((row) =>
     classifyObservation(row, asOfMs, budgetMs, market.key, expectedCurrency, sqlAges.get(row.observationId)),
   );
@@ -1042,7 +1044,7 @@ export async function getOffersWithProvenance(
       .orderBy('cfg.slug', 'asc')
       .orderBy('o.price_minor', 'asc')
       .execute();
-    const expectedCurrency = reviewedCurrencyForMarket(marketKey);
+    const expectedCurrency = marketCurrency(marketKey);
     return rows.filter((row) => {
       if (expectedCurrency !== null && row.currency !== expectedCurrency) return false;
       if (marketKey === 'us-online') {
@@ -1061,7 +1063,11 @@ export async function getOffersWithProvenance(
           for (const [key, value] of Object.entries(rawAttrs)) {
             if (typeof value === 'string') attrs[key] = value;
           }
-          if (!reviewedRegionForEvidence(marketKey, evidence, attrs, row.marketRegion).ok) return false;
+          const verifyRegion =
+            findSource(row.sourceKey)?.verifyRegion ??
+            ((e: string, a: Record<string, string>, r: string | null) =>
+              verifyMarketRegion(marketKey, e, a, r));
+          if (!verifyRegion(evidence, attrs, row.marketRegion).ok) return false;
         }
       }
       return true;

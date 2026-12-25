@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { parseMoney } from '../src/domain/money.js';
 import { normalizeMpn } from '../src/domain/identity.js';
-import { resolveReviewedMarketKey, type ReviewedMarketKey } from '../src/domain/reviewed-config.js';
-import { loadMarketConfig, type MarketConfig } from '../src/domain/market-config.js';
+import type { MarketKey } from '../src/markets.js';
+import { resolveMarketKey, loadMarketConfig, type MarketConfig } from '../src/domain/market-config.js';
 import {
   MANUAL_OFFERS_VERSION,
   MANUAL_OFFERS_REL_PATH,
@@ -57,7 +57,7 @@ async function writeDocument(filePath: string, doc: unknown): Promise<void> {
   await writeFile(filePath, `${JSON.stringify(doc, null, 2)}\n`, 'utf8');
 }
 
-async function loadAllConfigs(_root: string): Promise<Record<ReviewedMarketKey, MarketConfig>> {
+async function loadAllConfigs(_root: string): Promise<Record<MarketKey, MarketConfig>> {
   const [ru, us] = await Promise.all([
     loadMarketConfig('ru-moscow'),
     loadMarketConfig('us-online'),
@@ -78,7 +78,7 @@ async function main(): Promise<void> {
       ['market', 'board', 'store', 'store-key', 'seller', 'price', 'shipping', 'tax', 'url', 'verified-at', 'note'],
       ['market', 'board', 'store', 'price', 'tax', 'url'],
     );
-    const marketKey = resolveReviewedMarketKey(options.market);
+    const marketKey = resolveMarketKey(options.market);
     const configs = await loadAllConfigs(root);
     const config = configs[marketKey];
     const boardInput = options.board!.trim();
@@ -160,7 +160,7 @@ async function main(): Promise<void> {
 
   if (command === 'list') {
     allowedOptions(options, ['market'], []);
-    const marketKey = options.market ? resolveReviewedMarketKey(options.market) : null;
+    const marketKey = options.market ? resolveMarketKey(options.market) : null;
     const configs = await loadAllConfigs(root);
     const doc = await readManualOfferDocument(filePath, configs);
     const offers = doc.offers.filter((offer) => marketKey === null || offer.market === marketKey);
@@ -171,7 +171,7 @@ async function main(): Promise<void> {
   if (command === 'remove') {
     allowedOptions(options, ['id', 'market', 'board', 'store-key'], []);
     if (!options.id && !options.market) fail('provide --id or --market with --board/--store-key');
-    const marketKey = options.market ? resolveReviewedMarketKey(options.market) : null;
+    const marketKey = options.market ? resolveMarketKey(options.market) : null;
     if (!marketKey) fail('--id removal also needs --market to validate the catalog');
     const configs = await loadAllConfigs(root);
     const doc = await readManualOfferDocument(path.join(root, MANUAL_OFFERS_REL_PATH), configs);

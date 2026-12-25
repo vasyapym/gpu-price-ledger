@@ -24,7 +24,7 @@ import {
 import { getOffers } from '../../src/domain/query.ts';
 import { createReadContext } from '../../src/domain/read-context.ts';
 import { getLedgerIdentity } from '../../src/domain/profile-guard.ts';
-import { canonicalJson } from '../../src/domain/reviewed-config.ts';
+import { canonicalJson } from '../../src/domain/canonical-json.ts';
 import type { MarketConfig } from '../../src/domain/market-config.ts';
 import { loadTestMarketConfig } from './market-config.ts';
 import {
@@ -39,12 +39,12 @@ import { createFixtureDatabase, type DatabaseTarget } from '../../scripts/lib/em
 import {
   assertIdentitySequenceSafety,
   listPublicViews,
-  loadReviewedConfigSnapshot,
+  loadMarketConfigSnapshot,
   readIdentitySequenceState,
   readPublicTableCounts,
   readSchemaMigrations,
   type IdentitySequenceRow,
-  type ReviewedConfigSnapshot,
+  type MarketConfigSnapshot,
 } from '../../scripts/lib/logical-backup.ts';
 import { RegardAdapter } from '../../src/sources/regard/adapter.ts';
 import { CitilinkAdapter } from '../../src/sources/citilink/adapter.ts';
@@ -346,7 +346,7 @@ export interface RecoveryScenarioState {
 
 export interface RecoveryScenario extends SimulationServices {
   target: DatabaseTarget;
-  reviewed: ReviewedConfigSnapshot;
+  reviewed: MarketConfigSnapshot;
   cleanup(): Promise<void>;
 }
 
@@ -359,7 +359,7 @@ export async function createRecoveryScenario(): Promise<{
   const evidenceDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-recovery-source-'));
   try {
     await migrateToLatest(db, path.resolve('db/migrations'));
-    const reviewed = await loadReviewedConfigSnapshot();
+    const reviewed = await loadMarketConfigSnapshot();
     const config = await loadTestMarketConfig('ru-moscow', ['regard', 'citilink']);
     const clock = new SimulationClock('2031-03-02T06:10:00.000Z');
     const services = createSimulationServices({

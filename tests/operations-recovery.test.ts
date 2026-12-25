@@ -13,7 +13,7 @@ import { DailyError } from '../src/domain/errors.ts';
 import { disableSourceStandalone } from '../src/domain/daily-ledger.ts';
 import { LEDGER_SCHEMA_CONTRACT } from '../src/domain/profile-guard.ts';
 import { attemptNeedsAttention, collectExitCode } from '../src/domain/daily-collect.ts';
-import { buildManifest } from '../src/domain/reviewed-config.ts';
+import { buildManifest } from '../src/domain/boundary.ts';
 import {
   connectWriterClient,
   effectiveStartupStatementTimeoutMs,
@@ -72,7 +72,7 @@ import {
 import { createSimulationScenario } from './helpers/scenario.ts';
 import { fixturePageBytes } from './helpers/scenario.ts';
 import { responseBytes, SimulationClock } from '../src/domain/daily-simulation.ts';
-import { loadReviewedConfigSnapshot } from '../scripts/lib/logical-backup.ts';
+import { loadMarketConfigSnapshot } from '../scripts/lib/logical-backup.ts';
 import type { MarketConfig } from '../src/domain/market-config.ts';
 
 function runRehearsalCli(args: string[]): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
@@ -164,16 +164,16 @@ async function writeSyntheticCheckpoint(
   bodyPath: string;
 }> {
   const dump = Buffer.from('custom-archive-placeholder');
-  const watchlist = Buffer.from('{\"watchlist\":true}\n');
+  const lock = Buffer.from('{\"lock\":true}\n');
   const catalog = Buffer.from('{\"catalog\":true}\n');
   const body = Buffer.from('body bytes');
   const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
   const bodyHash = sha(body);
-  await mkdir(path.join(rootDir, 'reviewed', 'catalog'), { recursive: true, mode: 0o700 });
+  await mkdir(path.join(rootDir, 'reviewed'), { recursive: true, mode: 0o700 });
   await mkdir(path.join(rootDir, 'evidence'), { recursive: true, mode: 0o700 });
   await writeFile(path.join(rootDir, 'ledger.dump'), dump);
-  await writeFile(path.join(rootDir, 'reviewed', 'watchlist-v1.json'), watchlist);
-  await writeFile(path.join(rootDir, 'reviewed', 'catalog', 'watchlist-v1.json'), catalog);
+  await writeFile(path.join(rootDir, 'reviewed', 'sources.lock.json'), lock);
+  await writeFile(path.join(rootDir, 'reviewed', 'catalog.json'), catalog);
   const bodyPath = path.join(rootDir, 'evidence', `${bodyHash}.bin`);
   await writeFile(bodyPath, body);
   const manifest: Record<string, any> = {
@@ -186,8 +186,8 @@ async function writeSyntheticCheckpoint(
     evaluatedAt: '2031-03-08T00:00:00.000Z',
     databaseArchive: { path: 'ledger.dump', bytes: String(dump.length), sha256: sha(dump) },
     reviewedFiles: {
-      watchlist: { path: 'reviewed/watchlist-v1.json', bytes: String(watchlist.length), sha256: sha(watchlist) },
-      catalog: { path: 'reviewed/catalog/watchlist-v1.json', bytes: String(catalog.length), sha256: sha(catalog) },
+      lock: { path: 'reviewed/sources.lock.json', bytes: String(lock.length), sha256: sha(lock) },
+      catalog: { path: 'reviewed/catalog.json', bytes: String(catalog.length), sha256: sha(catalog) },
     },
     liveIdentity: null,
     evidence: {
@@ -1059,16 +1059,16 @@ test('checkpoint verifier checks archive, reviewed config, live dotfile and body
   try {
     const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
     const dump = Buffer.from('custom-archive-placeholder');
-    const watchlist = Buffer.from('{"watchlist":true}\n');
+    const lock = Buffer.from('{"lock":true}\n');
     const catalog = Buffer.from('{"catalog":true}\n');
     const dotfile = Buffer.from('{"format":1,"ledgerId":"ledger","storeId":"store","hash":"sha256","layout":"flat-v1"}\n');
     const body = Buffer.from('body bytes');
     const bodyHash = sha(body);
-    await mkdir(path.join(dir, 'reviewed', 'catalog'), { recursive: true, mode: 0o700 });
+    await mkdir(path.join(dir, 'reviewed'), { recursive: true, mode: 0o700 });
     await mkdir(path.join(dir, 'evidence'), { recursive: true, mode: 0o700 });
     await writeFile(path.join(dir, 'ledger.dump'), dump);
-    await writeFile(path.join(dir, 'reviewed', 'watchlist-v1.json'), watchlist);
-    await writeFile(path.join(dir, 'reviewed', 'catalog', 'watchlist-v1.json'), catalog);
+    await writeFile(path.join(dir, 'reviewed', 'sources.lock.json'), lock);
+    await writeFile(path.join(dir, 'reviewed', 'catalog.json'), catalog);
     await writeFile(path.join(dir, 'evidence', '.ledger-evidence.json'), dotfile);
     await writeFile(path.join(dir, 'evidence', `${bodyHash}.bin`), body);
     const manifest = {
@@ -1080,8 +1080,8 @@ test('checkpoint verifier checks archive, reviewed config, live dotfile and body
       storeId: 'store',
       databaseArchive: { path: 'ledger.dump', bytes: String(dump.length), sha256: sha(dump) },
       reviewedFiles: {
-        watchlist: { path: 'reviewed/watchlist-v1.json', bytes: String(watchlist.length), sha256: sha(watchlist) },
-        catalog: { path: 'reviewed/catalog/watchlist-v1.json', bytes: String(catalog.length), sha256: sha(catalog) },
+        lock: { path: 'reviewed/sources.lock.json', bytes: String(lock.length), sha256: sha(lock) },
+        catalog: { path: 'reviewed/catalog.json', bytes: String(catalog.length), sha256: sha(catalog) },
       },
       liveIdentity: {
         path: '.ledger-evidence.json',
@@ -1338,7 +1338,7 @@ test('path containment treats ..name children as inside and temporary pgpass dir
 });
 
 test('committed reconciliation counts survive preparation and translated checkpoint failures without inferring zero', async () => {
-  const reviewed = await loadReviewedConfigSnapshot();
+  const reviewed = await loadMarketConfigSnapshot();
   const clockScenario = await createSimulationScenario({ start: '2031-03-01T06:10:00.000Z' });
   try {
     await clockScenario.enroll('2031-03-01');

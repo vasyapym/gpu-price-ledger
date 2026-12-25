@@ -1,7 +1,7 @@
 import type { Tx } from './executor.js';
 import { DailyError } from './errors.js';
 import { assertPublishableReleaseTx } from './source-release.js';
-import type { ReviewedBoundary } from './reviewed-config.js';
+import type { ReviewedBoundary } from './boundary.js';
 
 export type PublicationMode =
   | { kind: 'initial' }

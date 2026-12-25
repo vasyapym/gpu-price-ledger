@@ -2,16 +2,14 @@ import path from 'node:path';
 import { closeDb, createDb, type Db } from '../db.js';
 import {
   ACTIVE_MARKET_CONTRIBUTORS,
-  REVIEWED_MARKET_KEYS,
-  isReviewedDeploymentKey,
   ORIGINAL_DEPLOYMENT_BY_MARKET,
+  deploymentMarketKey,
+  isReviewedDeploymentKey,
   resolveReviewedDeploymentSelector,
-  resolveReviewedMarketKey,
-  reviewedDescriptorForDeployment,
   type ReviewedDeploymentKey,
-  type ReviewedMarketKey,
 } from '../domain/reviewed-config.js';
-import { loadMarketConfig, type MarketConfig } from '../domain/market-config.js';
+import { loadMarketConfig, resolveMarketKey, type MarketConfig } from '../domain/market-config.js';
+import { MARKET_KEYS, type MarketKey } from '../markets.js';
 import {
   composeMarketProjection,
   loadContributorSnapshot,
@@ -23,7 +21,7 @@ import {
 import { loadManualOffers, manualOffersSnapshot } from './manual-offers.js';
 
 /** Public sheet order: United States first, Moscow second, independent of selector direction. */
-export const PUBLIC_SHEET_MARKET_ORDER: readonly ReviewedMarketKey[] = ['us-online', 'ru-moscow'];
+export const PUBLIC_SHEET_MARKET_ORDER: readonly MarketKey[] = ['us-online', 'ru-moscow'];
 
 export type CombinedProjectionFailureCode =
   | 'DATABASE_URL_REQUIRED'
@@ -41,17 +39,17 @@ export type CombinedProjectionFailureCode =
 export type CombinedProjectionOutcome =
   | {
       readonly status: 'ready';
-      readonly selectedMarketKey: ReviewedMarketKey;
+      readonly selectedMarketKey: MarketKey;
       readonly markets: readonly [MarketProjection, MarketProjection];
     }
   | {
       readonly status: 'not-ready';
-      readonly selectedMarketKey: ReviewedMarketKey;
+      readonly selectedMarketKey: MarketKey;
       readonly markets: readonly MarketProjectionOutcome[];
     }
   | {
       readonly status: 'failed';
-      readonly selectedMarketKey: ReviewedMarketKey;
+      readonly selectedMarketKey: MarketKey;
       readonly code: CombinedProjectionFailureCode;
       readonly markets: readonly MarketProjectionOutcome[];
     };
@@ -59,15 +57,15 @@ export type CombinedProjectionOutcome =
 const DATABASE_URL_PATTERN = /^postgres(?:ql)?:\/\//i;
 
 export type ActiveContributorMap = Readonly<
-  Partial<Record<ReviewedMarketKey, readonly ReviewedDeploymentKey[]>>
+  Partial<Record<MarketKey, readonly ReviewedDeploymentKey[]>>
 >;
 
 export type ContributorConnectionRole = 'selected' | 'other' | 'primary' | 'ruSupplement';
 
 export interface CombinedConnectionPlan {
   readonly deploymentKey: ReviewedDeploymentKey;
-  readonly marketKey: ReviewedMarketKey;
-  readonly activeContributors: Readonly<Record<ReviewedMarketKey, readonly ReviewedDeploymentKey[]>>;
+  readonly marketKey: MarketKey;
+  readonly activeContributors: Readonly<Record<MarketKey, readonly ReviewedDeploymentKey[]>>;
   readonly urls: Readonly<Record<ReviewedDeploymentKey, string>>;
 }
 
@@ -75,7 +73,7 @@ export type ConnectionPlanResult =
   | { readonly ok: true; readonly plan: CombinedConnectionPlan }
   | {
       readonly ok: false;
-      readonly selectedMarketKey: ReviewedMarketKey;
+      readonly selectedMarketKey: MarketKey;
       readonly code: CombinedProjectionFailureCode;
       readonly message: string;
     };
@@ -116,8 +114,8 @@ export function validateDatabaseUrls(
   return { ok: true, databaseUrl: primary, otherDatabaseUrl: counterpart };
 }
 
-function counterpartMarketKey(selectedMarketKey: ReviewedMarketKey): ReviewedMarketKey {
-  const others = REVIEWED_MARKET_KEYS.filter((key) => key !== selectedMarketKey);
+function counterpartMarketKey(selectedMarketKey: MarketKey): MarketKey {
+  const others = MARKET_KEYS.filter((key) => key !== selectedMarketKey);
   if (others.length !== 1) {
     throw new Error('CONFIG_DRIFT: exactly two reviewed markets are required for a combined projection');
   }
@@ -126,10 +124,10 @@ function counterpartMarketKey(selectedMarketKey: ReviewedMarketKey): ReviewedMar
 
 function resolveActiveContributors(input: ActiveContributorMap | undefined): {
   ok: true;
-  active: Readonly<Record<ReviewedMarketKey, readonly ReviewedDeploymentKey[]>>;
+  active: Readonly<Record<MarketKey, readonly ReviewedDeploymentKey[]>>;
 } | { ok: false; message: string } {
-  const active = {} as Record<ReviewedMarketKey, readonly ReviewedDeploymentKey[]>;
-  for (const marketKey of REVIEWED_MARKET_KEYS) {
+  const active = {} as Record<MarketKey, readonly ReviewedDeploymentKey[]>;
+  for (const marketKey of MARKET_KEYS) {
     const raw = input?.[marketKey] ?? ACTIVE_MARKET_CONTRIBUTORS[marketKey];
     const seen = new Set<string>();
     const list: ReviewedDeploymentKey[] = [];
@@ -139,7 +137,7 @@ function resolveActiveContributors(input: ActiveContributorMap | undefined): {
       }
       if (seen.has(key)) return { ok: false, message: `duplicate active contributor deployment: ${key}` };
       seen.add(key);
-      if (reviewedDescriptorForDeployment(key).marketKey !== marketKey) {
+      if (deploymentMarketKey(key) !== marketKey) {
         return { ok: false, message: `active contributor ${key} does not belong to market ${marketKey}` };
       }
       list.push(key);
@@ -159,7 +157,7 @@ function resolveActiveContributors(input: ActiveContributorMap | undefined): {
 function requiredRoleForContributor(
   deploymentKey: ReviewedDeploymentKey,
   selectedDeploymentKey: ReviewedDeploymentKey,
-  selectedMarketKey: ReviewedMarketKey,
+  selectedMarketKey: MarketKey,
 ): ContributorConnectionRole {
   if (deploymentKey === selectedDeploymentKey) return 'selected';
   if (deploymentKey === 'ru-moscow-r5') return 'ruSupplement';
@@ -205,7 +203,7 @@ export function resolveCombinedConnectionPlan(input: {
   }
 
   const requiredRoles = new Map<ReviewedDeploymentKey, ContributorConnectionRole>();
-  for (const marketKey of REVIEWED_MARKET_KEYS) {
+  for (const marketKey of MARKET_KEYS) {
     for (const deploymentKey of active[marketKey]) {
       requiredRoles.set(
         deploymentKey,
@@ -328,7 +326,7 @@ export async function loadCombinedMarketProjections(input: {
   includeManualOffers?: boolean;
   rootDir?: string;
 }): Promise<CombinedProjectionOutcome> {
-  const selectedMarketKey = resolveReviewedMarketKey(input.marketKey);
+  const selectedMarketKey = resolveMarketKey(input.marketKey);
   const planResult = resolveCombinedConnectionPlan(input);
   if (!planResult.ok) {
     return {
@@ -340,7 +338,7 @@ export async function loadCombinedMarketProjections(input: {
   }
   const plan = planResult.plan;
   const configs = new Map<ReviewedDeploymentKey, MarketConfig>();
-  const loadConfig = async (deploymentKey: ReviewedDeploymentKey, marketKey: ReviewedMarketKey): Promise<MarketConfig> => {
+  const loadConfig = async (deploymentKey: ReviewedDeploymentKey, marketKey: MarketKey): Promise<MarketConfig> => {
     const cached = configs.get(deploymentKey);
     if (cached) return cached;
     const config = await loadMarketConfig(marketKey);
@@ -350,7 +348,7 @@ export async function loadCombinedMarketProjections(input: {
 
   const dbs = new Map<ReviewedDeploymentKey, Db>();
   try {
-    for (const marketKey of REVIEWED_MARKET_KEYS) {
+    for (const marketKey of MARKET_KEYS) {
       for (const deploymentKey of plan.activeContributors[marketKey]) {
         await loadConfig(deploymentKey, marketKey);
         dbs.set(
@@ -364,7 +362,7 @@ export async function loadCombinedMarketProjections(input: {
     }
 
     const marketOutcomes: MarketProjectionOutcome[] = [];
-    for (const marketKey of REVIEWED_MARKET_KEYS) {
+    for (const marketKey of MARKET_KEYS) {
       const originalDeployment = ORIGINAL_DEPLOYMENT_BY_MARKET[marketKey];
       const baseConfig = await loadConfig(originalDeployment, marketKey);
       const deployments = plan.activeContributors[marketKey];
@@ -398,8 +396,8 @@ export async function loadCombinedMarketProjections(input: {
       );
     }
 
-    const byMarket = new Map<ReviewedMarketKey, MarketProjectionOutcome>(
-      REVIEWED_MARKET_KEYS.map((marketKey, index) => [marketKey, marketOutcomes[index]!]),
+    const byMarket = new Map<MarketKey, MarketProjectionOutcome>(
+      MARKET_KEYS.map((marketKey, index) => [marketKey, marketOutcomes[index]!]),
     );
     const ordered = PUBLIC_SHEET_MARKET_ORDER.map((key) => {
       const outcome = byMarket.get(key);

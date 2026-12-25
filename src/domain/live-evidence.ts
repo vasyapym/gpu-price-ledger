@@ -10,7 +10,7 @@ import {
   syncDirectory,
 } from './evidence.js';
 import { getLedgerIdentity } from './profile-guard.js';
-import type { SafetyPolicy } from './reviewed-config.js';
+import type { SafetyPolicy } from './boundary.js';
 import type { WriterSession } from './writer-session.js';
 
 export const EVIDENCE_MANIFEST_NAME = '.ledger-evidence.json';

@@ -12,8 +12,7 @@ import { readVerifiedEvidence } from '../src/domain/evidence.js';
 import { initializeLiveEvidenceRoot, verifyLiveEvidenceRoot } from '../src/domain/live-evidence.js';
 import { provisionReviewedLedger } from '../src/domain/daily-ledger.js';
 import { responseBytes } from '../src/domain/daily-simulation.js';
-import { loadReviewedConfigSnapshot } from './lib/logical-backup.js';
-import { loadMarketConfig } from '../src/domain/market-config.js';
+import { loadMarketConfigSnapshot } from './lib/logical-backup.js';
 import { createFixtureDatabase, type DatabaseTarget } from './lib/embedded-db.js';
 import {
   connectionToUrl,
@@ -768,8 +767,8 @@ async function runLiveLeg(ctx: RehearsalContext): Promise<Record<string, unknown
   let sourceStopped = false;
   let targetStopped = false;
   try {
-    const reviewed = await loadReviewedConfigSnapshot();
-    const config = await loadMarketConfig('ru-moscow');
+    const reviewed = await loadMarketConfigSnapshot();
+    const config = reviewed.config;
     sourceDb = createDb(source.url);
     await migrateToLatest(sourceDb, path.resolve('db/migrations'));
     const opened = await import('../src/domain/writer-session.js').then(({ runWithWriterSession }) =>

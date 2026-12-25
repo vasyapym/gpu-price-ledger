@@ -1,25 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { catalogFixtureSchema, type CatalogFixture } from '../src/contracts.ts';
 import { normalizeMpn } from '../src/domain/identity.ts';
 import {
-  readDeploymentCatalog,
-  reviewedDescriptorForDeployment,
-  reviewedDescriptorForMarket,
-} from '../src/domain/reviewed-config.ts';
-import { loadReviewedConfigSnapshot } from '../scripts/lib/logical-backup.ts';
+  buildMarketConfig,
+  loadMarketConfig,
+  selectCatalog,
+} from '../src/domain/market-config.ts';
 import { releasesOf } from '../src/sources/contract.ts';
-import { assertSourceLock, readCatalogs } from '../src/sources/lock.ts';
+import { assertSourceLock, readCatalogs, readLock } from '../src/sources/lock.ts';
 import { SOURCES } from '../src/sources/registry.ts';
-
-const RETIRED = [
-  ['ru-moscow', 2031, '4bdaa382ea45362e7756cd4b79183a599f229c9db2f8c22d217635c0b752e590'],
-  ['us-online', 1955, '772c6695386670e2acddfcec4a9158206605aa50e6b94fde228fca1629344bf0'],
-  ['ru-moscow-r5', 727, '2529f9a2d0af36ebcfb1536541b1c4d83295c6df01c7d222ba5f9c1536de72d2'],
-] as const;
 
 test('the single catalog starts with the reviewed union and has unique rows', () => {
   const catalogs = readCatalogs();
@@ -61,50 +51,48 @@ test('the single catalog starts with the reviewed union and has unique rows', ()
   for (const board of catalog.boards) assert.ok(configSlugs.has(board.configSlug), board.slug);
 });
 
-test('each deployment selection reproduces its retired catalog file byte for byte', async () => {
-  for (const [deploymentKey, bytes, sha] of RETIRED) {
-    const snapshot = await loadReviewedConfigSnapshot(undefined, { deploymentKey });
-    assert.equal(snapshot.catalogRaw.length, bytes, deploymentKey);
-    assert.equal(snapshot.catalogSha256, sha, deploymentKey);
-    assert.equal(snapshot.config.catalogDigest, snapshot.config.descriptor.pins.catalogDigest, deploymentKey);
-    assert.equal(snapshot.config.provisionDigest, snapshot.config.descriptor.pins.provisionDigest, deploymentKey);
-  }
-});
-
 test('an appended board changes no deployment and no source digest', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'gpu-catalog-'));
-  try {
-    const catalogs = readCatalogs();
-    const grown: CatalogFixture = catalogFixtureSchema.parse(structuredClone(catalogs[0]!));
-    grown.families.push({ slug: 'test-family', vendor: 'Test', model: 'Test GPU' });
-    grown.configs.push({
-      slug: 'test-config',
-      familySlug: 'test-family',
-      vramMiB: 4096,
-      memoryType: 'GDDR6',
-      form: 'desktop',
+  const catalogs = readCatalogs();
+  const grown: CatalogFixture = catalogFixtureSchema.parse(structuredClone(catalogs[0]!));
+  grown.families.push({ slug: 'test-family', vendor: 'Test', model: 'Test GPU' });
+  grown.configs.push({
+    slug: 'test-config',
+    familySlug: 'test-family',
+    vramMiB: 4096,
+    memoryType: 'GDDR6',
+    form: 'desktop',
+  });
+  grown.boards.push({
+    slug: 'test-board',
+    configSlug: 'test-config',
+    brand: 'Test',
+    variant: 'Base',
+    revision: '',
+    identifiers: [{ kind: 'mpn', namespace: 'global', value: 'TEST-NEW-MPN' }],
+  });
+  for (const marketKey of ['ru-moscow', 'us-online'] as const) {
+    const baseline = await loadMarketConfig(marketKey);
+    const mpns = baseline.sourceKeys.flatMap((key) =>
+      baseline.sources[key]!.items.map((item) => item.mpn),
+    );
+    assert.deepEqual(
+      selectCatalog([grown], mpns, baseline.catalog.version),
+      baseline.catalog,
+      marketKey,
+    );
+    const config = buildMarketConfig(marketKey, {
+      sources: SOURCES,
+      catalogs: [grown],
+      lock: readLock(),
     });
-    grown.boards.push({
-      slug: 'test-board',
-      configSlug: 'test-config',
-      brand: 'Test',
-      variant: 'Base',
-      revision: '',
-      identifiers: [{ kind: 'mpn', namespace: 'global', value: 'TEST-NEW-MPN' }],
-    });
-    await mkdir(path.join(dir, 'data'), { recursive: true });
-    await writeFile(path.join(dir, 'data', 'catalog.json'), `${JSON.stringify(grown, null, 2)}\n`, 'utf8');
-    for (const descriptor of [
-      reviewedDescriptorForMarket('ru-moscow'),
-      reviewedDescriptorForMarket('us-online'),
-      reviewedDescriptorForDeployment('ru-moscow-r5'),
-    ]) {
-      assert.deepEqual(await readDeploymentCatalog(descriptor, dir), await readDeploymentCatalog(descriptor));
+    assert.deepEqual(config.catalog, baseline.catalog, marketKey);
+    assert.equal(config.provisionDigest, baseline.provisionDigest, marketKey);
+    for (const key of baseline.sourceKeys) {
+      assert.equal(config.sources[key]!.contractDigest, baseline.sources[key]!.contractDigest, key);
+      assert.equal(config.boundary(key).boundaryDigest, baseline.boundary(key).boundaryDigest, key);
     }
-    const grownDigests = releasesOf(SOURCES, [grown]).map((release) => release.contractDigest);
-    const locked = assertSourceLock().map((release) => release.contractDigest);
-    assert.deepEqual(grownDigests, locked);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
   }
+  const grownDigests = releasesOf(SOURCES, [grown]).map((release) => release.contractDigest);
+  const locked = assertSourceLock().map((release) => release.contractDigest);
+  assert.deepEqual(grownDigests, locked);
 });

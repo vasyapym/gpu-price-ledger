@@ -26,13 +26,16 @@ import {
 } from '../src/domain/operation-coverage.ts';
 import { getCoverage, getOffers, getOffersWithProvenance } from '../src/domain/query.ts';
 import { createReadContext } from '../src/domain/read-context.ts';
-import {
-  createReviewedAdapter,
-  REVIEWED_SAFETY_POLICY,
-  type SafetyPolicy,
-} from '../src/domain/reviewed-config.ts';
+import { REVIEWED_SAFETY_POLICY, type SafetyPolicy } from '../src/domain/boundary.ts';
 import { loadMarketConfig, marketIdentity } from '../src/domain/market-config.ts';
 import { marketFor } from '../src/markets.ts';
+import { sourcesFor } from '../src/sources/reviewed.ts';
+
+function createReviewedAdapter(build: string): Adapter {
+  const source = sourcesFor('us-online').find((s) => s.adapterBuild === build);
+  if (!source) throw new Error(`CONFIG_DRIFT: unknown reviewed adapter build ${build}`);
+  return source.adapter.make(source.adapter.version);
+}
 import { validatePublicProductUrl } from '../src/domain/public-link.ts';
 import { usRoute } from './helpers/us-fixtures.ts';
 import { createLiveAcquisition } from '../src/domain/native-acquisition.ts';

@@ -4,6 +4,9 @@ import { catalogFixtureSchema, type CatalogFixture } from '../contracts.js';
 import { drift, releasesOf, type SourceRelease } from './contract.js';
 import { SOURCES } from './registry.js';
 
+/** Repository-relative lock path; backups archive and verify these exact bytes. */
+export const LOCK_PATH = 'src/sources/sources.lock.json';
+
 export const LOCK_FILE = fileURLToPath(new URL('./sources.lock.json', import.meta.url));
 
 /** Repository-relative; rows are only ever appended. */
@@ -20,12 +23,20 @@ export function formatLock(lock: SourceLock): string {
   return `${JSON.stringify(lock, null, 2)}\n`;
 }
 
-export function parseLock(text: string): SourceLock {
+/**
+ * Validate a parsed lock value, or canonical lock file text when given a string.
+ * Text is the checked-in file contract; values let backups parse archived raw bytes.
+ */
+export function parseLock(input: unknown): SourceLock {
   let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    throw drift('sources.lock.json is not valid JSON');
+  if (typeof input === 'string') {
+    try {
+      raw = JSON.parse(input);
+    } catch {
+      throw drift('sources.lock.json is not valid JSON');
+    }
+  } else {
+    raw = input;
   }
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
     throw drift('sources.lock.json must be a flat object');
@@ -40,7 +51,7 @@ export function parseLock(text: string): SourceLock {
     }
     lock[id] = digest;
   }
-  if (formatLock(lock) !== text) {
+  if (typeof input === 'string' && formatLock(lock) !== input) {
     throw drift('sources.lock.json is not canonical (duplicate keys, merge markers or hand formatting)');
   }
   return lock;

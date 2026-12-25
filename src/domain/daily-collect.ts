@@ -15,9 +15,8 @@ import {
   REVIEWED_SAFETY_CALENDAR_TIMEZONE,
   type ReviewedBoundary,
   type ReviewedRequiredRequest,
-  type ReviewedSourceKey,
   type SafetyPolicy,
-} from './reviewed-config.js';
+} from './boundary.js';
 import { releaseStopTx } from './source-release.js';
 import { SessionError, type WriterSession } from './writer-session.js';
 
@@ -998,7 +997,7 @@ async function finishQuarantinedAttempt(
         publicationId: null,
       };
     }
-    const adapter = resolveDailyAdapter(ctx, input.boundary.adapterBuild, input.slot.sourceKey as ReviewedSourceKey);
+    const adapter = resolveDailyAdapter(ctx, input.boundary.adapterBuild, input.slot.sourceKey);
     const staged = await stageInterpretationTx(trx, {
       runId: input.runId,
       scopeId: input.slot.scopeId,
@@ -1829,7 +1828,7 @@ async function executeDailyRun(
             comparisonDigest: boundary.comparisonDigest,
             contractDigest: boundary.contractDigest ?? null,
           });
-          const adapter = resolveDailyAdapter(ctx, boundary.adapterBuild, slot.sourceKey as ReviewedSourceKey);
+          const adapter = resolveDailyAdapter(ctx, boundary.adapterBuild, slot.sourceKey);
           const staged = await stageInterpretationTx(trx, {
             runId,
             scopeId: slot.scopeId,
@@ -2084,7 +2083,7 @@ async function collectSlot(
   );
   if (stop) return skippedResult(slot, stop);
   if (!slot.enabled) return skippedResult(slot, 'POLICY_DISABLED');
-  const configBoundary = ctx.config.boundary(slot.sourceKey as ReviewedSourceKey);
+  const configBoundary = ctx.config.boundary(slot.sourceKey);
   if (configBoundary.boundaryDigest !== slot.boundaryDigest) return skippedResult(slot, 'CONFIG_DRIFT');
   if (initialNow.getTime() < slot.opensAt.getTime()) return skippedResult(slot, 'PRE_OPEN');
   if (initialNow.getTime() >= slot.closesAt.getTime()) return skippedResult(slot, 'WINDOW_CLOSED');
@@ -2175,7 +2174,7 @@ async function collectSlot(
       ) {
         throw new DailyError('CALENDAR_INVALID', 'enrollment no longer covers the selected local date');
       }
-      const configNow = ctx.config.boundary(slot.sourceKey as ReviewedSourceKey);
+      const configNow = ctx.config.boundary(slot.sourceKey);
       if (configNow.boundaryDigest !== slot.boundaryDigest) {
         throw new DailyError('CONFIG_DRIFT', 'reviewed boundary changed before opening');
       }
@@ -2289,7 +2288,7 @@ export async function collectDailyCurrentDay(
   });
   const results: AttemptResult[] = [];
   for (const slot of slots) {
-    if (!ctx.config.sources[slot.sourceKey as ReviewedSourceKey]) continue;
+    if (!ctx.config.sources[slot.sourceKey]) continue;
     results.push(await collectSlot(session, ctx, runtime, slot, now));
   }
   const status = results.some((result) =>
@@ -2406,7 +2405,7 @@ export async function retryFailedDailyRun(
   ) {
     return skippedResult({ ...prior, localDate: priorLocalDate ?? '' }, 'RETRY_INELIGIBLE');
   }
-  const sourceKey = prior.sourceKey as ReviewedSourceKey;
+  const sourceKey = prior.sourceKey;
   const configBoundary = ctx.config.boundary(sourceKey);
   if (configBoundary.boundaryDigest !== prior.boundaryDigest) {
     return skippedResult({ ...prior, localDate: priorLocalDate }, 'CONFIG_DRIFT');

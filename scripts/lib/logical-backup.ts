@@ -17,23 +17,17 @@ import path from 'node:path';
 import pg from 'pg';
 import { sql, type Transaction } from 'kysely';
 import type { Database, Db } from '../../src/db.js';
+import { catalogFixtureSchema } from '../../src/contracts.js';
 import type { DailyContext } from '../../src/domain/daily-clock.js';
 import { recoverStaleDailyAttempts, type RecoveredRunSummary } from '../../src/domain/daily-collect.js';
 import { DailyError } from '../../src/domain/errors.js';
 import { EVIDENCE_MANIFEST_NAME, verifyLiveEvidenceRoot } from '../../src/domain/live-evidence.js';
 import { getLedgerIdentity, createInitialDatabaseProfileGuard, type LedgerIdentity } from '../../src/domain/profile-guard.js';
-import {
-  buildReviewedConfigFromRaw,
-  DEFAULT_REVIEWED_MARKET_KEY,
-  resolveReviewedDeploymentSelector,
-  reviewedDescriptorForDeployment,
-  readDeploymentCatalog,
-  reviewedDescriptorForMarket,
-  type ReviewedConfig,
-  type ReviewedSourceKey,
-} from '../../src/domain/reviewed-config.js';
-import type { MarketConfig } from '../../src/domain/market-config.js';
+import type { SafetyPolicy } from '../../src/domain/boundary.js';
+import { buildMarketConfig, resolveMarketKey, type MarketConfig } from '../../src/domain/market-config.js';
 import { SessionError, type WriterSession } from '../../src/domain/writer-session.js';
+import { SOURCES } from '../../src/sources/registry.js';
+import { CATALOG_PATH, LOCK_PATH, parseLock } from '../../src/sources/lock.js';
 import {
   buildPgEnvironment,
   connectionToUrl,
@@ -44,17 +38,15 @@ import {
   type ParsedPostgresConnection,
 } from './pg-tools.js';
 
-export type LedgerBackupConfig = ReviewedConfig | MarketConfig;
-
 export type BackupProfile = 'live' | 'simulation';
 export type BodyStatus = 'backed_up' | 'expired' | 'excluded' | 'missing' | 'corrupt';
 export type RefPermission = 'permitted' | 'expired' | 'excluded';
 
-export interface ReviewedConfigSnapshot {
-  config: ReviewedConfig;
-  watchlistRaw: Buffer;
+export interface MarketConfigSnapshot {
+  config: MarketConfig;
+  lockRaw: Buffer;
   catalogRaw: Buffer;
-  watchlistSha256: string;
+  lockSha256: string;
   catalogSha256: string;
 }
 
@@ -123,39 +115,28 @@ function emptyStatuses(): Record<BodyStatus, number> {
   return { backed_up: 0, expired: 0, excluded: 0, missing: 0, corrupt: 0 };
 }
 
-export async function loadReviewedConfigSnapshot(
+export async function loadMarketConfigSnapshot(
   rootDir = path.resolve('.'),
-  options: { marketKey?: string; deploymentKey?: string } = {},
-): Promise<ReviewedConfigSnapshot> {
-  const marketKey = options.marketKey ?? DEFAULT_REVIEWED_MARKET_KEY;
-  const descriptor =
-    options.deploymentKey !== undefined
-      ? options.marketKey === undefined
-        ? reviewedDescriptorForDeployment(options.deploymentKey)
-        : resolveReviewedDeploymentSelector({
-            market: options.marketKey,
-            deployment: options.deploymentKey,
-          }).descriptor
-      : reviewedDescriptorForMarket(marketKey);
-  const watchlistRaw = await readFile(path.join(rootDir, descriptor.watchlistPath));
-  const catalog = await readDeploymentCatalog(descriptor, rootDir);
-  // The deployment's reviewed subset: stable when the shared catalog grows.
-  const catalogRaw = Buffer.from(`${JSON.stringify(catalog, null, 2)}\n`, 'utf8');
-  const config = buildReviewedConfigFromRaw(
-    JSON.parse(watchlistRaw.toString('utf8')) as unknown,
-    catalog,
-    {
-      marketKey: descriptor.marketKey,
-      ...(options.deploymentKey !== undefined
-        ? { deploymentKey: options.deploymentKey }
-        : {}),
-    },
-  );
+  options: { marketKey?: string; safetyPolicy?: SafetyPolicy } = {},
+): Promise<MarketConfigSnapshot> {
+  const marketKey = resolveMarketKey(options.marketKey);
+  const [lockRaw, catalogRaw] = await Promise.all([
+    readFile(path.join(rootDir, LOCK_PATH)),
+    readFile(path.join(rootDir, CATALOG_PATH)),
+  ]);
+  const lock = parseLock(JSON.parse(lockRaw.toString('utf8')));
+  const catalog = catalogFixtureSchema.parse(JSON.parse(catalogRaw.toString('utf8')));
+  const config = buildMarketConfig(marketKey, {
+    sources: SOURCES,
+    catalogs: [catalog],
+    lock,
+    ...(options.safetyPolicy !== undefined ? { safetyPolicy: options.safetyPolicy } : {}),
+  });
   return {
     config,
-    watchlistRaw,
+    lockRaw,
     catalogRaw,
-    watchlistSha256: sha256Bytes(watchlistRaw),
+    lockSha256: sha256Bytes(lockRaw),
     catalogSha256: sha256Bytes(catalogRaw),
   };
 }
@@ -172,7 +153,7 @@ export interface ReconciledCheckpointPreparation {
 
 type Executor = Db | Transaction<Database>;
 
-async function assertReviewedDatabaseProjection(db: Executor, config: LedgerBackupConfig): Promise<void> {
+async function assertReviewedDatabaseProjection(db: Executor, config: MarketConfig): Promise<void> {
   const market = await db
     .selectFrom('market')
     .select(['id', 'key', 'country', 'region', 'display_name', 'tz'])
@@ -192,7 +173,7 @@ async function assertReviewedDatabaseProjection(db: Executor, config: LedgerBack
   if (sources.map((row) => row.key).join(',') !== expectedKeys.join(',')) {
     throw new DailyError('CONFIG_DRIFT', 'provisioned source set differs from reviewed config');
   }
-  for (const key of Object.keys(config.sources) as ReviewedSourceKey[]) {
+  for (const key of Object.keys(config.sources)) {
     const expected = config.sources[key]!;
     const source = sources.find((row) => row.key === key);
     if (!source || source.store_name !== expected.storeName || source.homepage !== expected.homepage) {
@@ -239,7 +220,7 @@ async function assertEnrollmentAndManifestPins(
     ])
     .execute();
   for (const enrollment of enrollments) {
-    const sourceKey = enrollment.sourceKey as ReviewedSourceKey;
+    const sourceKey = enrollment.sourceKey;
     if (!ctx.config.sources[sourceKey]) {
       throw new DailyError('CONFIG_DRIFT', 'enrollment references unreviewed source');
     }
@@ -348,14 +329,14 @@ interface BlobRow {
 }
 
 function reviewedPolicyMatches(
-  config: LedgerBackupConfig,
+  config: MarketConfig,
   sourceKey: string,
   policy: { version: number; rights: string; trust_class: string } | null,
 ): { ok: boolean; reason: string | null } {
   if (!Object.hasOwn(config.sources, sourceKey)) {
     return { ok: false, reason: 'SOURCE_NOT_REVIEWED' };
   }
-  const expected = config.sources[sourceKey as ReviewedSourceKey]!;
+  const expected = config.sources[sourceKey]!;
   if (
     !policy ||
     Number(policy.version) !== expected.policyVersion ||
@@ -374,7 +355,7 @@ const UNRESOLVED_AUTHORIZATION_REASONS = new Set([
 ]);
 
 function referencePermission(input: {
-  config: LedgerBackupConfig;
+  config: MarketConfig;
   evaluationTime: Date;
   sourceKey: string;
   policy: { version: number; rights: string; trust_class: string } | null;
@@ -1176,7 +1157,7 @@ export async function readSchemaMigrations(
 
 export async function readPolicyScheduleProjection(
   db: Executor,
-  config: LedgerBackupConfig,
+  config: MarketConfig,
 ): Promise<Record<string, unknown>> {
   const market = await db
     .selectFrom('market')
@@ -1258,20 +1239,18 @@ export async function readPolicyScheduleProjection(
       updated_at
     from origin_safety order by origin
   `.execute(db);
-  const legacy = 'semanticConfigDigest' in config ? config : null;
   return {
     reviewedConfig: {
-      watchlistVersion: legacy ? legacy.watchlistVersion : null,
-      catalogDigest: legacy ? legacy.catalogDigest : null,
-      semanticConfigDigest: legacy ? legacy.semanticConfigDigest : null,
+      marketKey: config.marketKey,
       provisionDigest: config.provisionDigest,
-      pins: legacy ? legacy.pins : null,
+      contractDigests: Object.fromEntries(
+        config.sourceKeys.map((sourceKey) => [sourceKey, config.sources[sourceKey]!.contractDigest]),
+      ),
       boundaryDigests: Object.fromEntries(
         config.sourceKeys.map((sourceKey) => [sourceKey, config.boundary(sourceKey).boundaryDigest]),
       ),
       adapterBuilds: config.adapterBuilds,
       rulesVersion: config.rulesVersion,
-      catalogVersion: legacy ? legacy.catalogVersion : null,
       safetyPolicy: config.safetyPolicy,
     },
     market: market.map((row) => ({
@@ -1356,7 +1335,7 @@ async function tryReadGitCommit(): Promise<string | null> {
 }
 
 export interface CheckpointOptions {
-  reviewed: ReviewedConfigSnapshot;
+  reviewed: MarketConfigSnapshot;
   evidenceDir: string;
   backupParent: string;
   connection: ParsedPostgresConnection;
@@ -1480,7 +1459,18 @@ export async function checkpoint(
   const reviewed = options.reviewed;
   if (
     ctx.config.marketKey !== reviewed.config.marketKey ||
-    JSON.stringify(ctx.config.safetyPolicy) !== JSON.stringify(reviewed.config.safetyPolicy)
+    ctx.config.provisionDigest !== reviewed.config.provisionDigest ||
+    JSON.stringify(ctx.config.safetyPolicy) !== JSON.stringify(reviewed.config.safetyPolicy) ||
+    ctx.config.sourceKeys.some((sourceKey) => {
+      try {
+        return (
+          ctx.config.boundary(sourceKey).boundaryDigest !==
+          reviewed.config.boundary(sourceKey).boundaryDigest
+        );
+      } catch {
+        return true;
+      }
+    })
   ) {
     throw new DailyError('CONFIG_DRIFT', 'checkpoint reviewed config differs from active context');
   }
@@ -1602,13 +1592,10 @@ export async function checkpoint(
     }
 
     const reviewedDir = path.join(partialDir, 'reviewed');
-    const reviewedCatalogDir = path.join(reviewedDir, 'catalog');
     await mkdir(reviewedDir, { mode: 0o700 });
-    await mkdir(reviewedCatalogDir, { mode: 0o700 });
     await chmod(reviewedDir, 0o700);
-    await chmod(reviewedCatalogDir, 0o700);
-    await writeExclusive(path.join(reviewedDir, 'watchlist-v1.json'), reviewed.watchlistRaw, 0o600);
-    await writeExclusive(path.join(reviewedCatalogDir, 'watchlist-v1.json'), reviewed.catalogRaw, 0o600);
+    await writeExclusive(path.join(reviewedDir, 'sources.lock.json'), reviewed.lockRaw, 0o600);
+    await writeExclusive(path.join(reviewedDir, 'catalog.json'), reviewed.catalogRaw, 0o600);
 
     const evidenceDir = path.join(partialDir, 'evidence');
     await mkdir(evidenceDir, { mode: 0o700 });
@@ -1735,13 +1722,13 @@ export async function checkpoint(
         sha256: dumpInfo.sha256,
       },
       reviewedFiles: {
-        watchlist: {
-          path: 'reviewed/watchlist-v1.json',
-          bytes: String(reviewed.watchlistRaw.length),
-          sha256: reviewed.watchlistSha256,
+        lock: {
+          path: 'reviewed/sources.lock.json',
+          bytes: String(reviewed.lockRaw.length),
+          sha256: reviewed.lockSha256,
         },
         catalog: {
-          path: 'reviewed/catalog/watchlist-v1.json',
+          path: 'reviewed/catalog.json',
           bytes: String(reviewed.catalogRaw.length),
           sha256: reviewed.catalogSha256,
         },
@@ -1925,14 +1912,10 @@ export async function verifyCheckpoint(checkpointDir: string): Promise<VerifiedC
     fail('checkpoint archive size or hash differs from manifest');
   }
   const reviewedFiles: Array<[string, string]> = [
-    ['watchlist', 'reviewed/watchlist-v1.json'],
-    ['catalog', 'reviewed/catalog/watchlist-v1.json'],
+    ['lock', 'reviewed/sources.lock.json'],
+    ['catalog', 'reviewed/catalog.json'],
   ];
   await assertRealDirectory(path.join(root, 'reviewed'), 'checkpoint reviewed directory missing or not a real directory');
-  await assertRealDirectory(
-    path.join(root, 'reviewed', 'catalog'),
-    'checkpoint reviewed directory missing or not a real directory',
-  );
   for (const [key, relative] of reviewedFiles) {
     const expected = manifest.reviewedFiles?.[key];
     let info;

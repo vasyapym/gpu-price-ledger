@@ -1,4 +1,3 @@
-import type { NormalizedSourceConfig } from '../domain/reviewed-config.js';
 import { DailyError } from '../domain/errors.js';
 import { marketFor, type Market, type MarketKey } from '../markets.js';
 import type { CatalogFixture } from '../contracts.js';
@@ -7,6 +6,33 @@ import type { AdapterRecipe, SourceDefinition } from './define.js';
 import { extendLock, readCatalogs, readLock, type SourceLock } from './lock.js';
 import { SOURCES } from './registry.js';
 import type { RegionRule } from './region.js';
+
+export interface NormalizedSourceConfig {
+  key: string;
+  sourceKey: string;
+  storeName: string;
+  homepage: string;
+  enabled: boolean;
+  policyVersion: number;
+  rights: string;
+  trustClass: 'A' | 'B' | 'C';
+  locale: string;
+  channel: string;
+  assortment: string;
+  boundaryVersion: number;
+  region: string | null;
+  requestContextId: string;
+  sellerKey: string;
+  items: Array<{
+    key: string;
+    productId: string;
+    mpn: string;
+    url: string;
+    origin: string;
+    boardSlug: string;
+    configSlug: string;
+  }>;
+}
 
 /** Registry-backed reviewed source: one source definition, its market and its locked contract. */
 export interface ReviewedSource extends NormalizedSourceConfig {

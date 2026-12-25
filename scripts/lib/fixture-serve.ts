@@ -10,11 +10,11 @@ import { FIXTURE_READ_PROFILE } from '../../src/domain/operation-coverage.js';
 import { createHttpApp } from '../../src/http.js';
 import { createFixtureDatabase, type DatabaseTarget } from './embedded-db.js';
 import { resolveSyntheticFixtureReadContext } from './fixture-time.js';
-import { ingestWatchlistFixtures } from './watchlist-ingest.js';
 
 export interface FixtureServeOptions {
   evidenceDir: string;
   marketKey?: string;
+  /** Retained option; the synthetic seed is now the only fixture path. */
   loadSynthetic?: boolean;
   migrationsDir?: string;
   catalogPath?: string;
@@ -29,7 +29,7 @@ export interface FixtureServeHandle {
   close: () => Promise<void>;
 }
 
-/** Shared composition for the default fixture serve entry point (disposable DB + saved captures). */
+/** Shared composition for the default fixture serve entry point (disposable DB + synthetic seed). */
 export async function createFixtureServeApp(options: FixtureServeOptions): Promise<FixtureServeHandle> {
   const migrationsDir = options.migrationsDir ?? path.resolve('db/migrations');
   const target = await createFixtureDatabase();
@@ -37,20 +37,14 @@ export async function createFixtureServeApp(options: FixtureServeOptions): Promi
   let app: INestApplication | null = null;
   try {
     await migrateFixtureDatabase(db, migrationsDir);
-    let readContext: ReadContext;
-    if (options.loadSynthetic) {
-      const catalogPath = options.catalogPath ?? path.resolve('fixtures/synthetic/step2/catalog.json');
-      const feedPath = options.feedPath ?? path.resolve('fixtures/synthetic/step2/feed.json');
-      const catalog = JSON.parse(await readFile(catalogPath, 'utf8')) as unknown;
-      await seedCatalog(db, catalog as never);
-      const raw = await readFile(feedPath);
-      const feed = JSON.parse(raw.toString('utf8')) as { verifiedAt?: unknown };
-      readContext = resolveSyntheticFixtureReadContext(feed);
-      await ingestSyntheticFeed(db, feed as never, { rawBytes: raw, evidenceDir: options.evidenceDir });
-    } else {
-      const result = await ingestWatchlistFixtures(db, options.evidenceDir);
-      readContext = result.readContext;
-    }
+    const feedPath = options.feedPath ?? path.resolve('fixtures/synthetic/step2/feed.json');
+    const catalogPath = options.catalogPath ?? path.resolve('fixtures/synthetic/step2/catalog.json');
+    const catalog = JSON.parse(await readFile(catalogPath, 'utf8')) as unknown;
+    await seedCatalog(db, catalog as never);
+    const raw = await readFile(feedPath);
+    const feed = JSON.parse(raw.toString('utf8')) as { verifiedAt?: unknown };
+    const readContext = resolveSyntheticFixtureReadContext(feed);
+    await ingestSyntheticFeed(db, feed as never, { rawBytes: raw, evidenceDir: options.evidenceDir });
     app = await createHttpApp(db, {
       readContextResolver: () => readContext,
       ledgerProfile: FIXTURE_READ_PROFILE,

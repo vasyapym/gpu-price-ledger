@@ -37,7 +37,7 @@ async function errorJson(response: Response): Promise<{ error: { code: string; m
   return body;
 }
 
-test('fixture saved-source HTTP: /coverage, operator JSON, /health and strict query validation', async () => {
+test('fixture synthetic HTTP: /coverage, operator JSON, /health and strict query validation', async () => {
   const evidenceDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-coverage-http-'));
   let handle: FixtureServeHandle | null = null;
   try {
@@ -51,9 +51,9 @@ test('fixture saved-source HTTP: /coverage, operator JSON, /health and strict qu
     const report = (await operationResponse.json()) as OperationReport;
     assert.equal(report.schemaVersion, 1);
     assert.equal(report.ledgerMode, 'fixture');
-    assert.equal(report.dataMode, 'saved-source-example');
+    assert.equal(report.dataMode, 'synthetic-example');
     assert.equal(report.scheduleMode, 'fixture-no-schedule');
-    assert.equal(report.asOf, '2026-12-18T22:30:00.000Z');
+    assert.equal(report.asOf, '2026-12-18T22:00:00.000Z');
     assert.equal(report.localToday, '2026-12-19');
     assert.equal(report.market.key, 'ru-moscow');
     assert.deepEqual(report.slots, []);
@@ -66,26 +66,26 @@ test('fixture saved-source HTTP: /coverage, operator JSON, /health and strict qu
     assert.deepEqual(report.outstandingReviews.items, []);
     assert.equal(report.outstandingReviews.hasMore, false);
     assert.ok(report.notices.some((notice) => /no live schedule/i.test(notice.label)));
-    assert.ok(report.notices.some((notice) => /Saved-source example/i.test(notice.label)));
+    assert.ok(report.notices.some((notice) => /Synthetic example/i.test(notice.label)));
     assert.equal(report.shopping.denominator, 'market-active-enabled-sources');
     assert.deepEqual(report.shopping.coverage, {
-      asOf: '2026-12-18T22:30:00.000Z',
-      dataMode: 'saved-source-example',
-      configuredSources: 2,
-      publishedSources: 2,
-      freshSources: 2,
+      asOf: '2026-12-18T22:00:00.000Z',
+      dataMode: 'synthetic-example',
+      configuredSources: 1,
+      publishedSources: 1,
+      freshSources: 1,
       eligibleSellers: 2,
     });
-    assert.equal(report.shopping.verifiedSources, 2);
-    assert.equal(report.shopping.fullyVerifiedSources, 2);
-    assert.equal(report.shopping.sources.length, 2);
+    assert.equal(report.shopping.verifiedSources, 1);
+    assert.equal(report.shopping.fullyVerifiedSources, 1);
+    assert.equal(report.shopping.sources.length, 1);
     for (const source of report.shopping.sources) {
       assert.equal(source.active, true);
       assert.equal(source.enabledNow, true);
       assert.equal(source.originStopNow, null);
       assert.equal(source.originStopReason, null);
-      assert.equal(source.totalObservations, 3);
-      assert.equal(source.freshObservations, 3);
+      assert.equal(source.totalObservations, 2);
+      assert.equal(source.freshObservations, 2);
       assert.equal(source.coverageState, 'all');
       assert.deepEqual(source.todayScopeIds, []);
       assert.ok(source.nextEligibleExpiryAt);
@@ -124,11 +124,11 @@ test('fixture saved-source HTTP: /coverage, operator JSON, /health and strict qu
     const html = await htmlResponse.text();
     assert.match(html, /GPU Price Ledger — Coverage/);
     assert.match(html, /Can I trust today’s comparison\?/);
-    assert.match(html, /Saved-source example/);
+    assert.match(html, /Synthetic example/);
     assert.match(html, /no live schedule/i);
     assert.match(html, /No live operational schedule/);
     assert.match(html, /<table class="sources">/);
-    assert.match(html, /datetime="2026-12-18T22:30:00\.000Z"/);
+    assert.match(html, /datetime="2026-12-18T22:00:00\.000Z"/);
     assert.match(html, /<a href="\/\?market=ru-moscow">/);
     assert.doesNotMatch(html, /Date-by-source grid/);
     assert.doesNotMatch(html, /Rolling 30:/);
@@ -137,9 +137,9 @@ test('fixture saved-source HTTP: /coverage, operator JSON, /health and strict qu
     assert.doesNotMatch(html, /http-equiv="refresh"/i);
 
     const homeHtml = await (await fetch(`${url}/`)).text();
-    assert.match(homeHtml, /Saved-source example/);
+    assert.match(homeHtml, /Synthetic example/);
     assert.match(homeHtml, /href="\/coverage\?market=ru-moscow"/);
-    assert.match(homeHtml, /Market: 2 enabled sources, 2 with an accepted snapshot/);
+    assert.match(homeHtml, /Market: 1 enabled source, 1 with an accepted snapshot/);
 
     // Strict query validation before any DB access; no reflected raw input.
     const duplicateHtml = await fetch(`${url}/coverage?market=ru-moscow&market=ru-moscow`);

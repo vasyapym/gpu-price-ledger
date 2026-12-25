@@ -11,10 +11,18 @@ import {
   marketIdentity,
   type MarketConfig,
 } from '../src/domain/market-config.ts';
+import { REVIEWED_SAFETY_POLICY } from '../src/domain/boundary.ts';
+import { assertV2Deployment } from '../src/domain/reviewed-config.ts';
 import {
-  REVIEWED_DEPLOYMENT_DESCRIPTORS,
-  REVIEWED_SAFETY_POLICY,
-} from '../src/domain/reviewed-config.ts';
+  createInitialDatabaseProfileGuard,
+  getLedgerIdentity,
+} from '../src/domain/profile-guard.ts';
+import { provisionReviewedLedger } from '../src/domain/daily-ledger.ts';
+import { SimulationClock } from '../src/domain/daily-simulation.ts';
+import { runWithWriterSession } from '../src/domain/writer-session.ts';
+import { closeDb, createDb } from '../src/db.ts';
+import { migrateToLatest } from '../src/db/migrate.ts';
+import { createFixtureDatabase } from '../scripts/lib/embedded-db.ts';
 import { liveLanguageHeader, marketFor } from '../src/markets.ts';
 import { releasesOf } from '../src/sources/contract.ts';
 import { formatLock, readCatalogs, readLock, type SourceLock } from '../src/sources/lock.ts';
@@ -124,9 +132,13 @@ test('market identity is stable across a source release bump and changes with ma
   );
 });
 
-test('liveLanguageHeader equals each v1 descriptor value and KNS accepts the Moscow boundary scope', async () => {
-  for (const descriptor of Object.values(REVIEWED_DEPLOYMENT_DESCRIPTORS)) {
-    assert.equal(liveLanguageHeader(marketFor(descriptor.marketKey)), descriptor.liveLanguageHeader);
+test('liveLanguageHeader equals the frozen expected values and KNS accepts the Moscow boundary scope', async () => {
+  const expected: Readonly<Record<'ru-moscow' | 'us-online', string>> = {
+    'ru-moscow': 'ru-RU,ru;q=0.9',
+    'us-online': 'en-US,en;q=0.9',
+  };
+  for (const marketKey of ['ru-moscow', 'us-online'] as const) {
+    assert.equal(liveLanguageHeader(marketFor(marketKey)), expected[marketKey]);
   }
   const config = await loadMarketConfig('ru-moscow');
   const boundary = config.boundary('kns').boundary;
@@ -164,5 +176,47 @@ test('loadMarketConfig refuses lock drift from a temp lock file before returning
     );
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('v2 market guard refuses r5 deployment and accepts a Moscow ledger holding kns', async () => {
+  assert.throws(
+    () => assertV2Deployment('ru-moscow-r5'),
+    (error: unknown) => error instanceof DailyError && error.code === 'V1_DEPLOYMENT',
+  );
+  const config = await loadMarketConfig('ru-moscow');
+  const target = await createFixtureDatabase();
+  const db = createDb(target.url);
+  try {
+    await migrateToLatest(db, path.resolve('db/migrations'));
+    const clock = new SimulationClock('2026-12-21T09:00:00.000Z');
+    const opened = await runWithWriterSession(
+      target.url,
+      { requireSchema: true, verifyClock: false },
+      (session) =>
+        provisionReviewedLedger(
+          session,
+          { profile: 'live', clock, config },
+          { actor: 'test', reason: 'v2 Moscow guard fixture' },
+        ),
+    );
+    assert.equal(opened.busy, false);
+    const identity = await getLedgerIdentity(db);
+    assert.equal(identity.provisionDigest, marketIdentity(marketFor('ru-moscow'), config.safetyPolicy));
+    const sourceKeys = await db.selectFrom('source').select('key').orderBy('key').execute();
+    assert.deepEqual(sourceKeys.map((row) => row.key), ['citilink', 'kns', 'regard']);
+    await createInitialDatabaseProfileGuard(config).assertOperationalDatabase(db);
+    await createInitialDatabaseProfileGuard({ marketKey: 'ru-moscow' }).assertOperationalDatabase(db);
+    assert.throws(
+      () => createInitialDatabaseProfileGuard({ marketKey: 'ru-moscow', deploymentKey: 'ru-moscow-r5' }),
+      (error: unknown) => error instanceof DailyError && error.code === 'V1_DEPLOYMENT',
+    );
+    assert.throws(
+      () => createInitialDatabaseProfileGuard({ deploymentKey: 'ru-moscow-r5' }),
+      (error: unknown) => error instanceof DailyError && error.code === 'V1_DEPLOYMENT',
+    );
+  } finally {
+    await closeDb(db);
+    await target.stop();
   }
 });

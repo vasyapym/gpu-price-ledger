@@ -41,14 +41,12 @@ import {
   renderOperationBrief,
 } from '../src/domain/operation-coverage.js';
 import {
-  LIVE_WORKER_IMPLEMENTED,
   resolveReviewedDeploymentSelector,
   type ReviewedDeploymentKey,
   type ReviewedDeploymentSelection,
-  type ReviewedMarketKey,
-  type ReviewedSourceKey,
 } from '../src/domain/reviewed-config.js';
-import { loadMarketConfig, type MarketConfig } from '../src/domain/market-config.js';
+import { LIVE_WORKER_IMPLEMENTED, loadMarketConfig, type MarketConfig } from '../src/domain/market-config.js';
+import type { MarketKey } from '../src/markets.js';
 import { admitSourceTx } from '../src/domain/source-release.js';
 import {
   ClockSkewError,
@@ -87,7 +85,7 @@ function selectedOperationalDeployment(): ReviewedDeploymentSelection {
   return selectedDeployment;
 }
 
-function selectedOperationalMarketKey(): ReviewedMarketKey {
+function selectedOperationalMarketKey(): MarketKey {
   return selectedOperationalDeployment().marketKey;
 }
 
@@ -159,10 +157,10 @@ function requireEvidenceDir(): string {
   return path.resolve(dir.trim());
 }
 
-function sourceKeyOption(value: string | undefined, config: MarketConfig): ReviewedSourceKey | null {
+function sourceKeyOption(value: string | undefined, config: MarketConfig): string | null {
   if (value === undefined) return null;
   if (!config.sources[value]) fail('INVALID_USAGE', `unknown source key: ${value}`);
-  return value as ReviewedSourceKey;
+  return value as string;
 }
 
 async function readOperationalDb<T>(fn: (db: ReturnType<typeof createDb>) => Promise<T>): Promise<T> {
@@ -203,7 +201,7 @@ async function operatorSourceSummary(
   config: MarketConfig,
 ) {
   const rows: Array<Record<string, unknown>> = [];
-  for (const key of Object.keys(config.sources) as ReviewedSourceKey[]) {
+  for (const key of Object.keys(config.sources) as string[]) {
     const source = await db
       .selectFrom('source')
       .select(['id', 'key', 'enabled'])
@@ -395,7 +393,7 @@ async function commandValidate() {
       ])
       .execute();
     for (const enrollment of enrollments) {
-      const expected = config.boundary(enrollment.sourceKey as ReviewedSourceKey);
+      const expected = config.boundary(enrollment.sourceKey as string);
       if (enrollment.boundary_digest !== expected.boundaryDigest) {
         fail('CONFIG_DRIFT', `enrollment ${enrollment.id} boundary digest differs from reviewed config`);
       }
@@ -497,10 +495,10 @@ async function commandPlan(options: Record<string, string>) {
       timezone: slot.timezone,
       windowState: slot.windowState,
       enabledNow: slot.enabled,
-      acquisitionEligible: slot.enabled && config.boundary(slot.sourceKey as ReviewedSourceKey).boundaryDigest === slot.boundaryDigest,
+      acquisitionEligible: slot.enabled && config.boundary(slot.sourceKey as string).boundaryDigest === slot.boundaryDigest,
       acquisitionBlocker: !slot.enabled
         ? 'POLICY_DISABLED'
-        : config.boundary(slot.sourceKey as ReviewedSourceKey).boundaryDigest !== slot.boundaryDigest
+        : config.boundary(slot.sourceKey as string).boundaryDigest !== slot.boundaryDigest
           ? 'CONFIG_DRIFT'
           : null,
       publicationEligible: slot.enabled,
@@ -735,7 +733,7 @@ async function commandClearOrigin(options: Record<string, string>) {
   if (expectedBlockedAt === undefined) {
     expectedBlockedAt = await readOperationalDb(async (db) => {
       await requireLiveProfile(db, config);
-      const origin = new URL(config.sources[sourceKey as ReviewedSourceKey]!.homepage).origin;
+      const origin = new URL(config.sources[sourceKey as string]!.homepage).origin;
       const row = await sql<{ blocked_at: Date | null }>`
         select case when blocked_at = '-infinity'::timestamptz then null else blocked_at end as blocked_at
         from origin_safety where origin = ${origin}

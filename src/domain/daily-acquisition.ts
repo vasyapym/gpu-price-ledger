@@ -1,4 +1,4 @@
-import type { ReviewedRequiredRequest } from './reviewed-config.js';
+import type { ReviewedRequiredRequest } from './boundary.js';
 
 export interface HttpMeta {
   status: number;

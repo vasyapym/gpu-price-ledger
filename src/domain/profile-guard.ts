@@ -5,7 +5,7 @@ import { DailyError } from './errors.js';
 import { marketFor } from '../markets.js';
 import { sourceKeysFor } from '../sources/registry.js';
 import { marketIdentity, type MarketConfig } from './market-config.js';
-import { REVIEWED_SAFETY_POLICY, type SafetyPolicy } from './reviewed-config.js';
+import { REVIEWED_SAFETY_POLICY, type SafetyPolicy } from './boundary.js';
 
 /** Replaceable guard used by the read-only live serve path. */
 export interface DatabaseProfileGuard {

@@ -1,4 +1,4 @@
-import type { ReviewedMarketKey } from '../domain/reviewed-config.js';
+import type { MarketKey } from '../markets.js';
 import {
   combinedProjectionFailureMessage,
   loadCombinedMarketProjections,
@@ -26,7 +26,7 @@ export class PublicSheetDeliveryError extends Error {
 }
 
 export interface CombinedSheetFacts {
-  readonly selectedMarketKey: ReviewedMarketKey;
+  readonly selectedMarketKey: MarketKey;
   /** Canonical order: [us-online, ru-moscow], independent of which database was selected with GPU_LEDGER_MARKET. */
   readonly markets: readonly [MarketProjection, MarketProjection];
   readonly generatedAt: string;

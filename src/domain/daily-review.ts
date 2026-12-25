@@ -7,13 +7,8 @@ import { stageInterpretationTx, type StageCaptureInput } from './interpretation.
 import { getLedgerIdentity } from './profile-guard.js';
 import { publishTx } from './publication.js';
 import { releaseStopTx } from './source-release.js';
-import {
-  canonicalJson,
-  digestValue,
-  type ReviewedBoundary,
-  type ReviewedRequiredRequest,
-  type ReviewedSourceKey,
-} from './reviewed-config.js';
+import { canonicalJson, digestValue } from './canonical-json.js';
+import type { ReviewedBoundary, ReviewedRequiredRequest } from './boundary.js';
 import type { WriterSession } from './writer-session.js';
 import { evaluateDailyGateTx } from './watchlist-gate.js';
 
@@ -374,7 +369,7 @@ async function buildInspection(
   ctx: DailyContext,
   target: ReviewTargetRow,
 ): Promise<InspectionResult> {
-  const sourceKey = target.sourceKey as ReviewedSourceKey;
+  const sourceKey = target.sourceKey;
   const currentBoundary = ctx.config.boundary(sourceKey).boundary;
   const manifestInfo = parseRequiredRequests(target.manifest);
   const quality =
@@ -674,12 +669,12 @@ export async function reviewInterpretation(
       .forUpdate()
       .executeTakeFirst();
     if (!source) throw new DailyError('CONFIG_DRIFT', `source ${target.sourceKey} missing`);
-    const reviewedSource = ctx.config.sources[target.sourceKey as ReviewedSourceKey];
+    const reviewedSource = ctx.config.sources[target.sourceKey];
     if (!reviewedSource) throw new DailyError('UNKNOWN_SOURCE', `source ${target.sourceKey} is not reviewed`);
     if (source.store_name !== reviewedSource.storeName || source.homepage !== reviewedSource.homepage) {
       throw new DailyError('CONFIG_DRIFT', `source ${target.sourceKey} metadata drifted`);
     }
-    const sourceKey = target.sourceKey as ReviewedSourceKey;
+    const sourceKey = target.sourceKey;
     const currentBoundary = ctx.config.boundary(sourceKey).boundary;
     if (input.action === 'approve') {
       const enrollmentBoundary = target.boundary as ReviewedBoundary | null;

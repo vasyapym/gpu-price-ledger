@@ -10,10 +10,6 @@ import {
   digestValue as copiedDigestValue,
 } from '../src/domain/canonical-json.ts';
 import { DailyError } from '../src/domain/errors.ts';
-import {
-  canonicalJson as originalCanonicalJson,
-  digestValue as originalDigestValue,
-} from '../src/domain/reviewed-config.ts';
 import { marketFor } from '../src/markets.ts';
 import { boardIndex, releasesOf, sourceContract, type SourceRelease } from '../src/sources/contract.ts';
 import {
@@ -181,14 +177,17 @@ test('every contract input changes the digest', () => {
   );
 });
 
-test('copied canonical JSON and digest functions match the originals', () => {
-  const samples: unknown[] = [null, 1, 'x', true, [1, 'a'], { b: 1, a: [null] }];
-  for (const sample of samples) {
-    assert.equal(copiedCanonicalJson(sample), originalCanonicalJson(sample));
-    assert.equal(copiedDigestValue(sample), originalDigestValue(sample));
-  }
-  for (const release of releases) {
-    assert.equal(copiedDigestValue(release.contract), originalDigestValue(release.contract), release.key);
+test('canonical JSON and digest functions are stable for representative values', () => {
+  for (const [sample, canonical, digest] of [
+    [null, 'null', '74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b'],
+    [1, '1', '6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b'],
+    ['x', '"x"', 'ba2df4903a2c14e86dc3bcca58911b44ac1d2514b7227bf6eb08cfb978f55a1b'],
+    [true, 'true', 'b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b'],
+    [[1, 'a'], '[1,"a"]', '2010945388e2de98f5651051478912aa4ff38bb13a2cdb1a2c257bb97fbf98ff'],
+    [{ b: 1, a: [null] }, '{"a":[null],"b":1}', '1bf05c0d625a0ef02a68ac100ecae45da7763ccc9dd8f7e46c28256467f2e58d'],
+  ] as const) {
+    assert.equal(copiedCanonicalJson(sample), canonical);
+    assert.equal(copiedDigestValue(sample), digest);
   }
 });
 
