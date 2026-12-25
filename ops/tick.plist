@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>local.gpu-price-ledger.tick</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>__RUNNER__/gpu-price-ledger/ops/tick.sh</string>
+    <string>__PRIVATE__/worker.env</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>__RUNNER__/gpu-price-ledger</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>__NODE_BIN__:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Minute</key>
+    <integer>5</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__PRIVATE__/log/tick.log</string>
+  <key>StandardErrorPath</key>
+  <string>__PRIVATE__/log/tick.log</string>
+</dict>
+</plist>
