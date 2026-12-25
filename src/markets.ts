@@ -38,6 +38,10 @@ export const MARKETS: readonly Market[] = Object.freeze([
   },
 ]);
 
+export function liveLanguageHeader(market: Pick<Market, 'locale'>): string {
+  return `${market.locale},${market.locale.split('-')[0]};q=0.9`;
+}
+
 export function marketFor(key: string): Market {
   const found = MARKETS.find((market) => market.key === key);
   if (!found) throw new Error(`UNKNOWN_MARKET: ${key}`);

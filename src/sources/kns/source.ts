@@ -15,6 +15,6 @@ export const source = defineSource({
   assortment: REVIEWED_SCOPE.assortment,
   items: [itemOf(REVIEWED_REQUEST)],
   reviewedRequest: REVIEWED_REQUEST,
-  adapter: { version: '1.0.0', make: (version) => new StrictKnsDailyAdapter(version) },
+  adapter: { version: '1.0.0', listingRows: true, make: (version) => new StrictKnsDailyAdapter(version) },
   verifyRegion: moscowOnlyRegion,
 });

@@ -21,6 +21,8 @@ export interface SourceItem {
 
 export interface AdapterRecipe {
   readonly version: string;
+  /** Adapter semantics of listing rows; covered by the contract through adapter.version. */
+  readonly listingRows?: boolean;
   make(version: string): Adapter;
 }
 
