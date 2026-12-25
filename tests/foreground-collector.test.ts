@@ -570,6 +570,7 @@ test('foreground collect CLI separates stderr phases from stdout result and fail
           ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
           DATABASE_URL: target.url,
           GPU_LEDGER_EVIDENCE_DIR: evidenceRoot,
+          GPU_LEDGER_HOST_LOCK_PORT: '0',
         },
         shell: false,
         stdio: ['ignore', 'pipe', 'pipe'],

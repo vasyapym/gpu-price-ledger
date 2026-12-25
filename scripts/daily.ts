@@ -56,6 +56,7 @@ import {
   type WriterSessionEvent,
 } from '../src/domain/writer-session.js';
 import { createOperationalDatabase } from './lib/embedded-db.js';
+import { withHostLock } from './lib/host-lock.js';
 import { syncPublishedPortfolioSheetAfterPublication } from './lib/public-sheet-sync.js';
 
 function fail(code: string, message: string): never {
@@ -1127,68 +1128,82 @@ function producedActivePublication(body: unknown): boolean {
   });
 }
 
-try {
-  const result = await main();
-  if (result.text !== undefined) console.log(result.text);
-  else console.log(JSON.stringify(result.body, null, 2));
-  process.exitCode = result.exitCode;
-  if (producedActivePublication(result.body)) {
-    const marketKey = selectedOperationalMarketKey();
-    const url = marketDatabaseUrl(marketKey);
-    if (typeof url === 'string' && url.trim() !== '') {
-      // Delivery failure is reported separately; the committed publication result and exit code stay intact.
-      await syncPublishedPortfolioSheetAfterPublication({
-        databaseUrls: { [marketKey]: url },
-        selectedMarketKey: marketKey,
-      });
+async function run(): Promise<void> {
+  try {
+    const result = await main();
+    if (result.text !== undefined) console.log(result.text);
+    else console.log(JSON.stringify(result.body, null, 2));
+    process.exitCode = result.exitCode;
+    if (producedActivePublication(result.body)) {
+      const marketKey = selectedOperationalMarketKey();
+      const url = marketDatabaseUrl(marketKey);
+      if (typeof url === 'string' && url.trim() !== '') {
+        // Delivery failure is reported separately; the committed publication result and exit code stay intact.
+        await syncPublishedPortfolioSheetAfterPublication({
+          databaseUrls: { [marketKey]: url },
+          selectedMarketKey: marketKey,
+        });
+      }
+    }
+  } catch (error) {
+    if (error instanceof SessionError) {
+      console.log(
+        JSON.stringify(
+          {
+            status: 'indeterminate',
+            code: error.kind === 'owner_lost' ? 'SESSION_LOST' : 'COMMIT_UNKNOWN',
+            message: error.message,
+          },
+          null,
+          2,
+        ),
+      );
+      process.exitCode = 1;
+    } else if (error instanceof ClockSkewError) {
+      console.log(JSON.stringify({ status: 'refused', code: 'CLOCK_SKEW', message: error.message }, null, 2));
+      process.exitCode = 4;
+    } else if (error instanceof ReadError) {
+      const message = SAFE_READ_ERROR_MESSAGES[error.code] ?? 'Read failed';
+      console.log(JSON.stringify({ status: 'error', code: error.code, message }, null, 2));
+      process.exitCode = error.code.startsWith('INVALID_') ? 4 : 1;
+    } else if (error instanceof DailyError) {
+      console.log(JSON.stringify({ status: 'error', code: error.code, message: error.message }, null, 2));
+      process.exitCode = 4;
+    } else if (looksLikeDbFailure(error)) {
+      console.log(
+        JSON.stringify(
+          { status: 'error', code: 'READ_UNAVAILABLE', message: 'Ledger temporarily unavailable' },
+          null,
+          2,
+        ),
+      );
+      process.exitCode = 1;
+    } else {
+      const message = error instanceof Error ? error.message : 'unknown error';
+      const code = message.startsWith('CONFIG_DRIFT')
+        ? 'CONFIG_DRIFT'
+        : message.startsWith('ENV_PROXY_REFUSED')
+          ? 'ENV_PROXY_REFUSED'
+          : message.startsWith('Ledger profile is')
+            ? 'WRONG_PROFILE'
+            : /not initialized|Unsupported ledger schema/i.test(message)
+              ? 'NOT_PROVISIONED'
+              : 'INTERNAL_ERROR';
+      const outputMessage = code === 'INTERNAL_ERROR' ? 'Unexpected failure' : message;
+      console.log(JSON.stringify({ status: 'error', code, message: outputMessage }, null, 2));
+      process.exitCode = code === 'INTERNAL_ERROR' ? 1 : 4;
     }
   }
-} catch (error) {
-  if (error instanceof SessionError) {
-    console.log(
-      JSON.stringify(
-        {
-          status: 'indeterminate',
-          code: error.kind === 'owner_lost' ? 'SESSION_LOST' : 'COMMIT_UNKNOWN',
-          message: error.message,
-        },
-        null,
-        2,
-      ),
-    );
-    process.exitCode = 1;
-  } else if (error instanceof ClockSkewError) {
-    console.log(JSON.stringify({ status: 'refused', code: 'CLOCK_SKEW', message: error.message }, null, 2));
-    process.exitCode = 4;
-  } else if (error instanceof ReadError) {
-    const message = SAFE_READ_ERROR_MESSAGES[error.code] ?? 'Read failed';
-    console.log(JSON.stringify({ status: 'error', code: error.code, message }, null, 2));
-    process.exitCode = error.code.startsWith('INVALID_') ? 4 : 1;
-  } else if (error instanceof DailyError) {
-    console.log(JSON.stringify({ status: 'error', code: error.code, message: error.message }, null, 2));
-    process.exitCode = 4;
-  } else if (looksLikeDbFailure(error)) {
-    console.log(
-      JSON.stringify(
-        { status: 'error', code: 'READ_UNAVAILABLE', message: 'Ledger temporarily unavailable' },
-        null,
-        2,
-      ),
-    );
-    process.exitCode = 1;
-  } else {
-    const message = error instanceof Error ? error.message : 'unknown error';
-    const code = message.startsWith('CONFIG_DRIFT')
-      ? 'CONFIG_DRIFT'
-      : message.startsWith('ENV_PROXY_REFUSED')
-        ? 'ENV_PROXY_REFUSED'
-        : message.startsWith('Ledger profile is')
-          ? 'WRONG_PROFILE'
-          : /not initialized|Unsupported ledger schema/i.test(message)
-            ? 'NOT_PROVISIONED'
-            : 'INTERNAL_ERROR';
-    const outputMessage = code === 'INTERNAL_ERROR' ? 'Unexpected failure' : message;
-    console.log(JSON.stringify({ status: 'error', code, message: outputMessage }, null, 2));
-    process.exitCode = code === 'INTERNAL_ERROR' ? 1 : 4;
+}
+
+const HOST_LOCK_FREE = new Set(['validate', 'plan', 'status', 'disable']);
+const command = process.argv[2] ?? '';
+if (HOST_LOCK_FREE.has(command)) {
+  await run();
+} else {
+  const locked = await withHostLock(run);
+  if (locked.busy) {
+    console.log(JSON.stringify({ status: 'busy', scope: 'host' }, null, 2));
+    process.exitCode = 3;
   }
 }

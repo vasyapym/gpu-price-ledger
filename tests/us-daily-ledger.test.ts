@@ -651,6 +651,7 @@ test('operational selector, live profile guard, bound HTTP reads and evidence pr
         ...(process.env.HOME ? { HOME: process.env.HOME } : {}),
         ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
         GPU_LEDGER_MARKET: 'us',
+        GPU_LEDGER_HOST_LOCK_PORT: '0',
       },
       shell: false,
       stdio: ['ignore', 'pipe', 'pipe'],
