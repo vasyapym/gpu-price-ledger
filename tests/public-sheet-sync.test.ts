@@ -12,6 +12,7 @@ import {
   type PublicSheetArtifact,
 } from '../src/public-page/combined-sheet.ts';
 import { productionPublicSheetMode, type PublicSheetMode } from '../src/public-page/production-sheet.ts';
+import { renderCombinedPriceSheet } from '../src/public-page/two-market-sheet.ts';
 import {
   syncPublishedPortfolioSheet,
   syncPublishedPortfolioSheetAfterPublication,
@@ -213,21 +214,6 @@ test('combined sync keeps canonical ordering in both selector directions, preser
     assert.equal(await readFile(portfolio.sheetPath, 'utf8'), updated);
     assert.equal(await portfolio.commitCount(), 2);
 
-    // The explicit legacy RF-only mode cannot overwrite the sheet for a US publication.
-    await assert.rejects(
-      () =>
-        syncPublishedPortfolioSheet(us.target.url, {
-          env: envFromUs,
-          mode: { kind: 'legacy-single' },
-        }),
-      (error: unknown) =>
-        error instanceof PublicSheetDeliveryError &&
-        error.code === 'RENDER_FAILED' &&
-        /PUBLIC_SHEET_MARKET_UNSUPPORTED/.test(error.message),
-    );
-    assert.equal(await readFile(portfolio.sheetPath, 'utf8'), updated);
-    assert.equal(await portfolio.commitCount(), 2);
-
     // An honest accepted zero-offer edition is a valid update, not a failed read.
     const zeroSlot = '2026-04-10T15:00:00.000Z';
     await insertSlot(us, {
@@ -262,26 +248,46 @@ test('combined sync keeps canonical ordering in both selector directions, preser
   }
 });
 
-test('explicit legacy RF-only sync works unchanged, ignores only the generated footer and preserves path-specific commit behavior', async () => {
-  const fixture = await createLiveMarketFixture('ru-moscow');
+test('combined sync ignores only the generated footer and commits only the sheet path', async () => {
+  const ru = await createLiveMarketFixture('ru-moscow');
+  const us = await createLiveMarketFixture('us-online');
   const portfolio = await createTempPortfolio('<!doctype html><html><body>old portfolio</body></html>');
   try {
     const slot = '2026-05-01T15:00:00.000Z';
-    await insertSlot(fixture, {
+    await insertSlot(ru, {
       sourceKey: 'regard',
       scheduledFor: slot,
       publishedAt: slot,
       verifiedAt: '2026-05-01T14:00:00.000Z',
       offers: [{ boardSlug: 'asus-dual-rtx5060ti-o16g', priceMinor: '6543207' }],
     });
-    const env = { GPU_LEDGER_PORTFOLIO_SHEET: portfolio.sheetPath };
-    const first = await syncPublishedPortfolioSheet(fixture.target.url, { marketKey: 'ru-moscow', env, mode: { kind: 'legacy-single' } });
-    assert.equal(first, 'updated');
-    assert.equal(await portfolio.commitCount(), 2);
-    const document = await readFile(portfolio.sheetPath, 'utf8');
-    assert.match(document, /65 432,07 ₽/);
+    await insertSlot(us, {
+      sourceKey: 'beachaudio',
+      scheduledFor: '2026-04-05T15:00:00.000Z',
+      publishedAt: '2026-04-05T16:00:00.000Z',
+      verifiedAt: '2026-04-05T15:00:00.000Z',
+      offers: [{ boardSlug: 'msi-rtx-5060-ti-16gb-ventus-2x-oc-black-plus', priceMinor: '96202' }],
+    });
+    const env = {
+      GPU_LEDGER_PORTFOLIO_SHEET: portfolio.sheetPath,
+      GPU_LEDGER_MARKET: 'ru-moscow',
+      GPU_LEDGER_OTHER_DATABASE_URL: us.target.url,
+    };
+    const mode: PublicSheetMode = { kind: 'combined', render: renderCombinedPriceSheet };
+    const sync = () => syncPublishedPortfolioSheet(ru.target.url, { marketKey: 'ru-moscow', env, mode });
+    // Staged before the sync, so this really exercises `commit --only`.
+    await writeFile(path.join(portfolio.repo, 'unrelated.txt'), 'not part of sync\n', 'utf8');
+    gitRun(portfolio.repo, ['add', '--', 'unrelated.txt']);
 
-    // Replace only the generated footer in the working file; the next render must not rewrite or commit.
+    assert.equal(await sync(), 'updated');
+    assert.equal(await portfolio.commitCount(), 2);
+    assert.match(
+      gitRun(portfolio.repo, ['log', '-1', '--format=%s']),
+      /^feat: update GPU price sheet from ledger \(\S+Z, 2 offers\)$/,
+    );
+    assert.match(gitRun(portfolio.repo, ['status', '--porcelain', '--', 'unrelated.txt']), /^A\s+unrelated\.txt$/);
+
+    const document = await readFile(portfolio.sheetPath, 'utf8');
     const footerChanged = document.replace(
       /<footer class="imprint">[\s\S]*?<\/footer>/,
       '<footer class="imprint">Different generated imprint</footer>',
@@ -290,26 +296,13 @@ test('explicit legacy RF-only sync works unchanged, ignores only the generated f
     await writeFile(portfolio.sheetPath, footerChanged, 'utf8');
     const mtimeBefore = (await stat(portfolio.sheetPath, { bigint: true })).mtimeNs;
     await new Promise((resolve) => setTimeout(resolve, 15));
-    const second = await syncPublishedPortfolioSheet(fixture.target.url, { marketKey: 'ru-moscow', env, mode: { kind: 'legacy-single' } });
-    assert.equal(second, 'unchanged');
+    assert.equal(await sync(), 'unchanged');
     assert.equal(await portfolio.commitCount(), 2);
     assert.equal(await readFile(portfolio.sheetPath, 'utf8'), footerChanged);
     assert.equal((await stat(portfolio.sheetPath, { bigint: true })).mtimeNs, mtimeBefore);
-    assert.equal(
-      gitRun(portfolio.repo, ['log', '-1', '--format=%s']),
-      'feat: update GPU price sheet from ledger (2026-05-01T15:00:00.000Z, 1 offers)',
-    );
-    // Only the sheet path is committed; unrelated working-tree files are left alone.
-    await writeFile(path.join(portfolio.repo, 'unrelated.txt'), 'not part of sync\n', 'utf8');
-    const third = await syncPublishedPortfolioSheet(fixture.target.url, { marketKey: 'ru-moscow', env, mode: { kind: 'legacy-single' } });
-    assert.equal(third, 'unchanged');
-    assert.equal(await portfolio.commitCount(), 2);
-    assert.equal(
-      gitRun(portfolio.repo, ['status', '--porcelain', '--', 'unrelated.txt']),
-      '?? unrelated.txt',
-    );
   } finally {
     await portfolio.cleanup();
-    await fixture.cleanup();
+    await ru.cleanup();
+    await us.cleanup();
   }
 });
