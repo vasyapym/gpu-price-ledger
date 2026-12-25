@@ -8,7 +8,6 @@ import { productionPublicSheetMode } from '../src/public-page/production-sheet.j
 
 if (process.argv.length !== 2) throw new Error('page:public takes no arguments');
 const mode = productionPublicSheetMode();
-if (mode.kind !== 'combined') throw new Error('page:public requires the combined price sheet');
 const selection = resolveReviewedDeploymentSelector({
   market: process.env.GPU_LEDGER_MARKET,
   deployment: process.env.GPU_LEDGER_DEPLOYMENT,

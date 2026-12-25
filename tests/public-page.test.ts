@@ -359,8 +359,6 @@ test('selector and build clock do not affect substantive HTML; latest edition me
 
 test('production and local public command both require paired delivery; manual output is isolated', async () => {
   const mode = productionPublicSheetMode();
-  assert.equal(mode.kind, 'combined');
-  if (mode.kind !== 'combined') throw new Error('Expected paired renderer');
   assert.equal(mode.render, renderCombinedPriceSheet);
   assert.deepEqual(await mode.render(exampleFacts()), renderCombinedPriceSheet(exampleFacts()));
   let called = false;
@@ -374,7 +372,7 @@ test('production and local public command both require paired delivery; manual o
   assert.match(publicCommand, /await renderCombinedSheet\(/);
   assert.match(publicCommand, /GPU_LEDGER_OTHER_DATABASE_URL/);
   assert.match(publicCommand, /productionPublicSheetMode\(\)/);
-  assert.doesNotMatch(publicCommand, /renderLivePublicSheet|manualEdition|portfolio\/shell/);
+  assert.doesNotMatch(publicCommand, /manualEdition|portfolio\/shell/);
   assert.match(manualCommand, /renderManualPriceSheet\(manualEdition\)/);
   assert.match(manualCommand, /'manual\.html'/);
   assert.doesNotMatch(manualCommand, /DATABASE_URL|portfolio\/shell|page:sync/);

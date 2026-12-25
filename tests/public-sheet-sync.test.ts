@@ -77,7 +77,7 @@ function stubCombinedRenderer(variant: string): CombinedPriceSheetRenderer {
 }
 
 function combinedMode(render: CombinedPriceSheetRenderer): PublicSheetMode {
-  return { kind: 'combined', render };
+  return { render };
 }
 
 test('combined sync keeps canonical ordering in both selector directions, preserves no-op, saves zero-offer edition and fails closed on counterpart problems', async () => {
@@ -102,7 +102,7 @@ test('combined sync keeps canonical ordering in both selector directions, preser
       offers: [{ boardSlug: 'msi-rtx-5060-ti-16gb-ventus-2x-oc-black-plus', priceMinor: '96202' }],
     });
 
-    assert.equal(productionPublicSheetMode().kind, 'combined');
+    assert.equal(productionPublicSheetMode().render, renderCombinedPriceSheet);
 
     const envFromRf = {
       GPU_LEDGER_PORTFOLIO_SHEET: portfolio.sheetPath,
@@ -273,7 +273,7 @@ test('combined sync ignores only the generated footer and commits only the sheet
       GPU_LEDGER_MARKET: 'ru-moscow',
       GPU_LEDGER_OTHER_DATABASE_URL: us.target.url,
     };
-    const mode: PublicSheetMode = { kind: 'combined', render: renderCombinedPriceSheet };
+    const mode: PublicSheetMode = { render: renderCombinedPriceSheet };
     const sync = () => syncPublishedPortfolioSheet(ru.target.url, { marketKey: 'ru-moscow', env, mode });
     // Staged before the sync, so this really exercises `commit --only`.
     await writeFile(path.join(portfolio.repo, 'unrelated.txt'), 'not part of sync\n', 'utf8');

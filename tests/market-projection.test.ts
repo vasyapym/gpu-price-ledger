@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { sql } from 'kysely';
 import { loadCombinedMarketProjections } from '../src/public-page/combined-projection.ts';
 import { loadMarketProjection } from '../src/public-page/market-projection.ts';
-import { renderLivePublicSheet } from '../src/public-page/live-export.ts';
 import { usRoute } from './helpers/us-fixtures.ts';
 import {
   createLiveMarketFixture,
@@ -732,37 +731,5 @@ test('combined projection maps selectors to the same canonical market order and 
   } finally {
     await rf.cleanup();
     await us.cleanup();
-  }
-});
-
-test('legacy RF live renderer remains callable and still refuses the US selector until Creative connects the dual renderer', async () => {
-  const fixture = await createLiveMarketFixture('ru-moscow');
-  try {
-    const slot = '2026-05-01T15:00:00.000Z';
-    await insertSlot(fixture, {
-      sourceKey: 'regard',
-      scheduledFor: slot,
-      publishedAt: slot,
-      verifiedAt: '2026-05-01T14:00:00.000Z',
-      offers: [{ boardSlug: 'asus-dual-rtx5060ti-o16g', priceMinor: '6543207' }],
-    });
-    await insertSlot(fixture, {
-      sourceKey: 'citilink',
-      scheduledFor: slot,
-      publishedAt: slot,
-      verifiedAt: '2026-05-01T14:00:00.000Z',
-      offers: [{ boardSlug: 'asus-dual-rtx5060ti-o16g', priceMinor: '6600000' }],
-    });
-    const sheet = await renderLivePublicSheet(fixture.target.url, { marketKey: 'ru-moscow' });
-    assert.equal(sheet.asOf, slot);
-    assert.equal(sheet.offers, 2);
-    assert.match(sheet.document, /65 432,07 ₽/);
-    assert.match(sheet.document, /Данные на/);
-    await assert.rejects(
-      () => renderLivePublicSheet(fixture.target.url, { marketKey: 'us-online' }),
-      /PUBLIC_SHEET_MARKET_UNSUPPORTED/,
-    );
-  } finally {
-    await fixture.cleanup();
   }
 });

@@ -2,7 +2,6 @@ import { existsSync, realpathSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { renderLivePublicSheet } from '../../src/public-page/live-export.js';
 import {
   PublicSheetDeliveryError,
   renderCombinedSheet,
@@ -59,34 +58,19 @@ async function renderArtifact(
   env: NodeJS.ProcessEnv,
 ): Promise<PublicSheetArtifact> {
   try {
-    if (mode.kind === 'combined') {
-      return await renderCombinedSheet({
-        selectedMarketKey: marketKey,
-        selectedDeploymentKey: deploymentKey,
-        databaseUrl,
-        otherDatabaseUrl,
-        primaryDatabaseUrl: env.GPU_LEDGER_PRIMARY_DATABASE_URL,
-        ruSupplementDatabaseUrl: env.GPU_LEDGER_RU_SUPPLEMENT_DATABASE_URL,
-        includeManualOffers: mode.includeManualOffers === true,
-        render: mode.render,
-      });
-    }
-    const rendered = await renderLivePublicSheet(databaseUrl, { marketKey });
-    return { document: rendered.document, asOf: rendered.asOf, offers: rendered.offers };
+    return await renderCombinedSheet({
+      selectedMarketKey: marketKey,
+      selectedDeploymentKey: deploymentKey,
+      databaseUrl,
+      otherDatabaseUrl,
+      primaryDatabaseUrl: env.GPU_LEDGER_PRIMARY_DATABASE_URL,
+      ruSupplementDatabaseUrl: env.GPU_LEDGER_RU_SUPPLEMENT_DATABASE_URL,
+      includeManualOffers: mode.includeManualOffers === true,
+      render: mode.render,
+    });
   } catch (error) {
     if (error instanceof PublicSheetDeliveryError) throw error;
-    if (mode.kind === 'combined') {
-      throw new PublicSheetDeliveryError('RENDER_FAILED', 'combined public sheet rendering failed');
-    }
-    const message = error instanceof Error ? error.message : '';
-    if (
-      message.startsWith('page:public ') ||
-      message === 'no active accepted live publication to export' ||
-      message.startsWith('PUBLIC_SHEET_MARKET_UNSUPPORTED:')
-    ) {
-      throw new PublicSheetDeliveryError('RENDER_FAILED', message);
-    }
-    throw new PublicSheetDeliveryError('RENDER_FAILED', 'public price sheet rendering failed');
+    throw new PublicSheetDeliveryError('RENDER_FAILED', 'combined public sheet rendering failed');
   }
 }
 
@@ -96,10 +80,9 @@ async function renderArtifact(
  * changed only when the rendered snapshot differs (ignoring only the generated imprint/footer);
  * only that path is committed and pushed.
  *
- * Production mode is the combined two-market renderer. Supplying a combined mode requires the
- * paired GPU_LEDGER_OTHER_DATABASE_URL; a missing or invalid counterpart fails before any sheet
- * write so an existing correct portfolio file is preserved. The explicit legacy-single mode
- * remains only for injected engineering tests.
+ * The renderer is the combined two-market one; it requires the paired GPU_LEDGER_OTHER_DATABASE_URL.
+ * A missing or invalid counterpart fails before any sheet write so an existing correct portfolio
+ * file is preserved.
  */
 export async function syncPublishedPortfolioSheet(
   databaseUrl: string,
@@ -116,13 +99,8 @@ export async function syncPublishedPortfolioSheet(
 
   if (!isPublicContributingDeployment(deploymentKey)) return 'deferred';
 
-  let otherDatabaseUrl: string | undefined;
-  if (mode.kind === 'combined') {
-    const urls = validateDatabaseUrls(databaseUrl, env.GPU_LEDGER_OTHER_DATABASE_URL);
-    if (!urls.ok) throw new PublicSheetDeliveryError(urls.code, urls.message);
-    databaseUrl = urls.databaseUrl;
-    otherDatabaseUrl = urls.otherDatabaseUrl;
-  }
+  const urls = validateDatabaseUrls(databaseUrl, env.GPU_LEDGER_OTHER_DATABASE_URL);
+  if (!urls.ok) throw new PublicSheetDeliveryError(urls.code, urls.message);
 
   const configured = env.GPU_LEDGER_PORTFOLIO_SHEET?.trim();
   const sheet = configured
@@ -137,10 +115,10 @@ export async function syncPublishedPortfolioSheet(
   const repoRoot = canonicalPath(repoRootRaw);
 
   const { document, asOf, offers } = await renderArtifact(
-    databaseUrl,
+    urls.databaseUrl,
     marketKey,
     deploymentKey,
-    otherDatabaseUrl,
+    urls.otherDatabaseUrl,
     mode,
     env,
   );
