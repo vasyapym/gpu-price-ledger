@@ -23,7 +23,6 @@ import {
 import { createReadContext } from '../../src/domain/read-context.ts';
 import type { SafetyPolicy } from '../../src/domain/boundary.ts';
 import type { MarketConfig } from '../../src/domain/market-config.ts';
-import { loadMarketConfig } from '../../src/domain/market-config.ts';
 import {
   ScriptedAcquisition,
   SimulationClock,
@@ -33,7 +32,14 @@ import type { Adapter } from '../../src/domain/adapter.ts';
 import type { WireResult } from '../../src/domain/daily-acquisition.ts';
 import { runWithWriterSession, type WriterSession } from '../../src/domain/writer-session.ts';
 import { createFixtureDatabase } from '../../scripts/lib/embedded-db.ts';
-import { loadUsFixture, usRoute, US_SOURCE_KEYS, type UsSourceKey } from './us-fixtures.ts';
+import { loadTestMarketConfig } from './market-config.ts';
+import {
+  LEDGER_TEST_KEYS,
+  loadUsFixture,
+  usRoute,
+  US_SOURCE_KEYS,
+  type UsSourceKey,
+} from './us-fixtures.ts';
 
 const sourceByProductId: Record<string, UsSourceKey> = Object.fromEntries(
   US_SOURCE_KEYS.map((sourceKey) => [usRoute(sourceKey).productId, sourceKey]),
@@ -102,8 +108,9 @@ export async function createUsSimulationScenario(options: {
   const evidenceDir = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-us-scenario-'));
   try {
     await migrateToLatest(db, path.resolve('db/migrations'));
-    const config = await loadMarketConfig(
+    const config = await loadTestMarketConfig(
       'us-online',
+      LEDGER_TEST_KEYS,
       options.safetyPolicy ? { safetyPolicy: options.safetyPolicy } : {},
     );
     const clock = new SimulationClock(options.start ?? '2026-12-20T15:00:00.000Z');

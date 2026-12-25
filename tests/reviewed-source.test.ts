@@ -42,10 +42,6 @@ test('registry-backed sources group into markets in SOURCES order, all statuses'
     sourcesFor('ru-moscow').map((source) => source.key),
     ['regard', 'citilink', 'kns'],
   );
-  assert.deepEqual(
-    sourcesFor('us-online').map((source) => source.key),
-    ['beachaudio', 'hssl', 'staples', 'asus-eshop-us'],
-  );
   for (const marketKey of ['ru-moscow', 'us-online'] as const) {
     const expected = SOURCES.filter((source) => source.market === marketKey);
     const actual = sourcesFor(marketKey);

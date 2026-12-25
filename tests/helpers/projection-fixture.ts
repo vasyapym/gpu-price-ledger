@@ -9,6 +9,7 @@ import { ensureListing, ensureSeller, ensureSourceSeller } from '../../src/domai
 import type { MarketConfig } from '../../src/domain/market-config.ts';
 import type { MarketKey } from '../../src/markets.ts';
 import { loadTestMarketConfig } from './market-config.ts';
+import { LEDGER_TEST_KEYS } from './us-fixtures.ts';
 import { runWithWriterSession } from '../../src/domain/writer-session.ts';
 import { createFixtureDatabase, type DatabaseTarget } from '../../scripts/lib/embedded-db.ts';
 
@@ -27,7 +28,10 @@ export async function createLiveMarketFixture(
   const db = createDb(target.url);
   try {
     await migrateToLatest(db, path.resolve('db/migrations'));
-    const config = await loadTestMarketConfig(marketKey, marketKey === 'ru-moscow' ? ['regard', 'citilink'] : undefined);
+    const config = await loadTestMarketConfig(
+      marketKey,
+      marketKey === 'ru-moscow' ? ['regard', 'citilink'] : LEDGER_TEST_KEYS,
+    );
     const clock = new SimulationClock('2026-12-20T15:00:00.000Z');
     const opened = await runWithWriterSession(
       target.url,

@@ -2,21 +2,38 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type {
+  Adapter,
   Capture,
   DailyRequiredRequest,
   Page,
   SourceScope,
 } from '../../src/domain/adapter.ts';
-import { reviewedRequestFor, sourceDefinition } from '../../src/sources/registry.ts';
+import {
+  reviewedRequestFor,
+  sourceDefinition,
+  sourceKeysFor,
+} from '../../src/sources/registry.ts';
 
-export const US_FIXTURE_FILES = {
-  beachaudio: 'fixtures/sources/us/pages/beachaudio-product.html',
-  hssl: 'fixtures/sources/us/pages/hssl-product.html',
-  staples: 'fixtures/sources/us/pages/staples-product.html',
-  'asus-eshop-us': 'fixtures/sources/us/pages/asus-eshop-us-product.html',
-} as const;
-export type UsSourceKey = keyof typeof US_FIXTURE_FILES;
-export const US_SOURCE_KEYS = Object.keys(US_FIXTURE_FILES) as UsSourceKey[];
+export type UsSourceKey = string;
+export const US_SOURCE_KEYS = sourceKeysFor('us-online');
+/** The four stores whose fixtures the ledger/projection suites pin. */
+export const LEDGER_TEST_KEYS = [
+  'beachaudio',
+  'hssl',
+  'staples',
+  'asus-eshop-us',
+] as const;
+
+export interface UsExpected {
+  readonly printedMpn: string;
+  readonly row: {
+    readonly title: string;
+    readonly brand: string;
+    readonly price: string;
+    readonly stock: string;
+    readonly tax: string;
+  };
+}
 
 export const US_CAPTURE_TIME = '2026-12-20T18:00:00.000Z';
 
@@ -27,7 +44,20 @@ export function usRoute(sourceKey: UsSourceKey): DailyRequiredRequest {
 }
 
 export async function loadUsFixture(sourceKey: UsSourceKey): Promise<string> {
-  return readFile(path.resolve(US_FIXTURE_FILES[sourceKey]), 'utf8');
+  return readFile(path.resolve(`fixtures/sources/us/pages/${sourceKey}-product.html`), 'utf8');
+}
+
+export async function loadUsExpected(sourceKey: UsSourceKey): Promise<UsExpected> {
+  const text = await readFile(
+    path.resolve(`fixtures/sources/us/pages/${sourceKey}-expected.json`),
+    'utf8',
+  );
+  return JSON.parse(text) as UsExpected;
+}
+
+export function decoderFor(sourceKey: UsSourceKey): Adapter {
+  const { adapter } = sourceDefinition(sourceKey);
+  return adapter.make(adapter.version);
 }
 
 export function usScope(

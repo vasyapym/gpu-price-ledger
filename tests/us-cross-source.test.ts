@@ -1,18 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { Adapter, Page } from '../src/domain/adapter.ts';
 import { validatePublicProductUrl } from '../src/domain/public-link.ts';
-import { BeachAudioAdapter } from '../src/sources/beachaudio/adapter.ts';
-import { HsslAdapter } from '../src/sources/hssl/adapter.ts';
-import { StaplesAdapter } from '../src/sources/staples/adapter.ts';
-import { AsusEshopUsAdapter } from '../src/sources/asus-eshop-us/adapter.ts';
 import {
   assertNoRow,
   bcAttributes,
-  firstJsonLdProduct,
+  decoderFor,
   loadUsFixture,
   mutateBcData,
-  mutateJsonLd,
   replaceOnce,
   usCapture,
   usRoute,
@@ -20,61 +14,6 @@ import {
   US_SOURCE_KEYS,
   type UsSourceKey,
 } from './helpers/us-fixtures.ts';
-import { sourceDefinition } from '../src/sources/registry.ts';
-
-const decoders: Record<UsSourceKey, Adapter> = {
-  beachaudio: new BeachAudioAdapter(),
-  hssl: new HsslAdapter(),
-  staples: new StaplesAdapter(),
-  'asus-eshop-us': new AsusEshopUsAdapter(),
-};
-
-test('four US sources resolve distinct approved sellers, IDs, routes, MPNs and tax lanes', async () => {
-  const rows = new Map<UsSourceKey, Page['rows'][number]>();
-  const seenSellerKeys = new Set<string>();
-  const seenIds = new Set<string>();
-  const seenUrls = new Set<string>();
-  for (const sourceKey of Object.keys(decoders) as UsSourceKey[]) {
-    const html = await loadUsFixture(sourceKey);
-    const scope = usScope(sourceKey);
-    assert.equal(scope.region, null);
-    assert.equal(scope.country, 'US');
-    const page = decoders[sourceKey].decode(scope, usCapture(sourceKey, html));
-    assert.deepEqual(page.issues, []);
-    assert.equal(page.rows.length, 1);
-    const row = page.rows[0]!;
-    rows.set(sourceKey, row);
-    const route = usRoute(sourceKey);
-    assert.equal(row.itemKey, route.productId);
-    assert.equal(typeof row.itemKey, 'string');
-    assert.equal(row.listingKey, `product:${route.productId}`);
-    assert.equal(row.sellerKey, sourceKey);
-    assert.equal(row.sellerName, sourceDefinition(sourceKey).storeName);
-    assert.equal(row.url, route.url);
-    assert.equal(row.mpn, route.mpn);
-    assert.equal(row.currency, 'USD');
-    assert.equal(row.shipping, null);
-    assert.equal(row.condition, 'new');
-    assert.equal(row.terms, 'regular');
-    assert.equal(row.regionEvidence, 'US-online');
-    assert.equal(row.attrs.regionStatus, 'verified');
-    assert.equal(validatePublicProductUrl(row.url, sourceKey), route.url);
-    seenSellerKeys.add(row.sellerKey);
-    seenIds.add(row.itemKey);
-    seenUrls.add(row.url);
-  }
-  assert.equal(seenSellerKeys.size, 4);
-  assert.equal(seenIds.size, 4);
-  assert.equal(seenUrls.size, 4);
-  assert.equal(rows.get('beachaudio')?.tax, 'excluded');
-  assert.equal(rows.get('hssl')?.tax, 'excluded');
-  assert.equal(rows.get('staples')?.tax, 'unknown');
-  assert.equal(rows.get('asus-eshop-us')?.tax, 'unknown');
-  assert.equal(rows.get('beachaudio')?.brand, 'MSI');
-  assert.equal(rows.get('hssl')?.brand, 'MSI');
-  assert.equal(rows.get('staples')?.brand, 'PNY');
-  assert.equal(rows.get('asus-eshop-us')?.brand, 'ASUS');
-});
 
 test('Beach Audio and HSSL form the one same-lane MSI board pair with distinct seller identities and text-safe IDs', async () => {
   const beachRoute = usRoute('beachaudio');
@@ -89,7 +28,7 @@ test('Beach Audio and HSSL form the one same-lane MSI board pair with distinct s
   assert.equal(typeof beachRoute.productId, 'string');
   assert.equal(typeof hsslRoute.productId, 'string');
   assert.equal(hsslRoute.key, 'product:HS-MSI-G506T-16V2CBP');
-  const hsslPage = decoders.hssl.decode(
+  const hsslPage = decoderFor('hssl').decode(
     usScope('hssl'),
     usCapture('hssl', await loadUsFixture('hssl')),
   );
@@ -99,7 +38,7 @@ test('Beach Audio and HSSL form the one same-lane MSI board pair with distinct s
   assert.equal(typeof hsslRow.itemKey, 'string');
   assert.equal(validatePublicProductUrl(hsslRow.url, 'hssl'), hsslRoute.url);
   // Beach Audio's numeric-looking SKU also stays a string through the candidate.
-  const beachPage = decoders.beachaudio.decode(
+  const beachPage = decoderFor('beachaudio').decode(
     usScope('beachaudio'),
     usCapture('beachaudio', await loadUsFixture('beachaudio')),
   );
@@ -111,18 +50,18 @@ test('Beach Audio and HSSL form the one same-lane MSI board pair with distinct s
   const badUpc = mutateBcData(hsslBase, (parsed) => {
     bcAttributes(parsed)['upc'] = '824142445045';
   });
-  assertNoRow(decoders.hssl.decode(usScope('hssl'), usCapture('hssl', badUpc)), 'IDENTITY_EVIDENCE_CONFLICT');
+  assertNoRow(decoderFor('hssl').decode(usScope('hssl'), usCapture('hssl', badUpc)), 'IDENTITY_EVIDENCE_CONFLICT');
   const badMpn = mutateBcData(hsslBase, (parsed) => {
     bcAttributes(parsed)['mpn'] = 'G506T-16V2CBQ';
   });
-  assertNoRow(decoders.hssl.decode(usScope('hssl'), usCapture('hssl', badMpn)), 'MPN_MISMATCH');
+  assertNoRow(decoderFor('hssl').decode(usScope('hssl'), usCapture('hssl', badMpn)), 'MPN_MISMATCH');
   const beachBase = await loadUsFixture('beachaudio');
   const badBeachSpec = replaceOnce(
     beachBase,
     '<td class="spec_item_label">Manufacturer Part Number</td><td class="spec_item_value">G506T-16V2CBP</td>',
     '<td class="spec_item_label">Manufacturer Part Number</td><td class="spec_item_value">G506T-16V2CBQ</td>',
   );
-  assertNoRow(decoders.beachaudio.decode(usScope('beachaudio'), usCapture('beachaudio', badBeachSpec)), 'MPN_MISMATCH');
+  assertNoRow(decoderFor('beachaudio').decode(usScope('beachaudio'), usCapture('beachaudio', badBeachSpec)), 'MPN_MISMATCH');
 });
 
 test('PNY and ASUS are different boards under one configuration, and Quill/Dual siblings get no credit', () => {
@@ -153,12 +92,12 @@ test('US-online evidence is source-scoped and fails hard when page context is mi
   ];
   for (const [sourceKey, html] of failures) {
     // Even with US country and null scope region, missing page evidence fails closed.
-    const page = decoders[sourceKey].decode(usScope(sourceKey), usCapture(sourceKey, html));
+    const page = decoderFor(sourceKey).decode(usScope(sourceKey), usCapture(sourceKey, html));
     assertNoRow(page, 'REGION_EVIDENCE_UNVERIFIED');
   }
-  for (const sourceKey of Object.keys(decoders) as UsSourceKey[]) {
+  for (const sourceKey of US_SOURCE_KEYS) {
     const html = await loadUsFixture(sourceKey);
-    const page = decoders[sourceKey].decode(usScope(sourceKey, { region: 'some-string' }), usCapture(sourceKey, html));
+    const page = decoderFor(sourceKey).decode(usScope(sourceKey, { region: 'some-string' }), usCapture(sourceKey, html));
     assertNoRow(page, 'REGION_MISMATCH');
   }
 });

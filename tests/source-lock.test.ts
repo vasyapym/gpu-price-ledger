@@ -69,8 +69,7 @@ function runLockCommand(file?: string) {
   return spawnSync(process.execPath, args, { cwd: path.resolve('.'), encoding: 'utf8' });
 }
 
-test('all seven registry sources start at release 1 and active', () => {
-  assert.equal(SOURCES.length, 7);
+test('all registry sources start at release 1 and active', () => {
   for (const source of SOURCES) {
     assert.equal(source.release, 1, source.key);
     assert.equal(source.status, 'active', source.key);
@@ -84,7 +83,7 @@ test('defineSource refuses a non-positive or non-integer release', () => {
   assert.ok(defineSource(valid));
 });
 
-test('a new source, a new board and an extra SKU leave the seven digests unchanged', () => {
+test('a new source, a new board and an extra SKU leave existing digests unchanged', () => {
   const withBoard = cloneCatalogs();
   withBoard[0]!.boards.push({
     slug: 'new-board',
@@ -191,12 +190,12 @@ test('canonical JSON and digest functions are stable for representative values',
   }
 });
 
-test('the committed lock file passes, is canonical and lists the seven releases in SOURCES order', async () => {
+test('the committed lock file passes, is canonical and lists the releases in SOURCES order', async () => {
   const locked = readLock();
   assert.deepEqual(locked, realLock());
   assert.deepEqual(Object.keys(locked), SOURCES.map((source) => `${source.key}@${source.release}`));
   assert.equal(formatLock(locked), await readFile(LOCK_FILE, 'utf8'));
-  assert.equal(assertSourceLock().length, 7);
+  assert.equal(assertSourceLock().length, SOURCES.length);
 });
 
 test('a new release and a new store append after unchanged lines', () => {
