@@ -19,6 +19,7 @@ import {
   SOURCES,
 } from '../sources/registry.js';
 import { CATALOG_PATH, assertSourceLock } from '../sources/lock.js';
+import { buildSourceBoundary } from './boundary.js';
 
 /** RF descriptor source keys (kept as the legacy exported constant). */
 export const REVIEWED_SOURCE_KEYS = ['regard', 'citilink'] as const;
@@ -112,7 +113,10 @@ export type ReviewedRequiredRequest = RequestSpec & {
 };
 
 export type ReviewedBoundary = {
-  format: 1 | 2;
+  format: 1 | 2 | 3;
+  /** Format 3 requires both release fields. */
+  release?: number;
+  contractDigest?: string;
   marketKey: string;
   scope: SourceScope;
   sourceHomepage: string;
@@ -348,7 +352,7 @@ export function normalizeCatalog(catalog: CatalogFixture): CatalogProjection {
 }
 
 export interface NormalizedSourceConfig {
-  key: ReviewedSourceKey;
+  key: string;
   sourceKey: string;
   storeName: string;
   homepage: string;
@@ -1139,102 +1143,7 @@ function buildReviewedConfig(
       });
     }
 
-    const contextDigest = digestValue({
-      id: recipe.id,
-      sourceKey: recipe.sourceKey,
-      headers: recipe.headers,
-    });
-    const comparisonDigest = digestValue({
-      sourceKey: key,
-      marketKey: watchlist.market.key,
-      region: source.region,
-      locale: source.locale,
-      channel: source.channel,
-      assortment: source.assortment,
-      sellerKey: descriptor.sellerKeys[key]!,
-      requestContextId: recipe.id,
-      contextDigest,
-      products: items
-        .map((item) => ({
-          requestKey: item.key,
-          productId: item.productId,
-          mpn: normalizeMpn(item.mpn),
-          boardSlug: item.boardSlug,
-          configSlug: item.configSlug,
-          url: item.url,
-        }))
-        .sort((a, b) => (a.requestKey < b.requestKey ? -1 : a.requestKey > b.requestKey ? 1 : 0)),
-    });
-    const sourceScope: SourceScope = {
-      sourceKey: key,
-      country: watchlist.market.country,
-      region: source.region,
-      locale: source.locale,
-      channel: source.channel,
-      assortment: source.assortment,
-      boundaryVersion: source.boundaryVersion,
-      timezone: watchlist.market.tz,
-    };
-    const expectedRequests: ReviewedRequiredRequest[] = items.map((item) => ({
-      key: item.key,
-      url: item.url,
-      purpose: 'product',
-      origin: item.origin,
-      productId: item.productId,
-      mpn: item.mpn,
-      boardSlug: item.boardSlug,
-      configSlug: item.configSlug,
-      sellerKey: descriptor.sellerKeys[key]!,
-      requestContextId: recipe.id,
-    }));
-    const acquisitionContractDigest = digestValue({
-      market: watchlist.market,
-      scope: sourceScope,
-      expectedRequests,
-      contextDigest,
-      physicalResponseContract: {
-        status: 200,
-        mediaType: 'text/html',
-        charset: 'utf-8',
-        maxBytes: safetyPolicy.maxResponseBytes,
-      },
-      acquisitionPolicyVersion: safetyPolicy.version,
-    });
-    const interpretationContractDigest = digestValue({
-      adapterBuild: descriptor.adapterBuilds[key],
-      rulesVersion: descriptor.rulesVersion,
-      catalogDigest,
-      comparisonDigest,
-    });
-    const boundary: ReviewedBoundary = {
-      format: 2,
-      marketKey: watchlist.market.key,
-      scope: sourceScope,
-      sourceHomepage: source.homepage,
-      expectedRequests,
-      contextDigest,
-      comparisonDigest,
-      policy: {
-        version: source.policyVersion,
-        rights: source.rights,
-        trustClass: source.trustClass,
-        safety: safetyPolicy,
-      },
-      adapterBuild: descriptor.adapterBuilds[key]!,
-      rulesVersion: descriptor.rulesVersion,
-      catalogVersion: descriptor.catalogVersion,
-      catalogDigest,
-      acquisitionContractDigest,
-      interpretationContractDigest,
-    };
-    const boundaryDigest = digestValue(boundary);
-    const defaultSafety =
-      safetyPolicy.version === REVIEWED_SAFETY_POLICY.version &&
-      canonicalJson(safetyPolicy) === canonicalJson(REVIEWED_SAFETY_POLICY);
-    if (defaultSafety && boundaryDigest !== descriptor.pins.boundaryDigests[key]) {
-      throw new Error(`CONFIG_DRIFT: reviewed boundary digest changed for ${key}`);
-    }
-    sources[key] = {
+    const normalizedSource: NormalizedSourceConfig & { requestHeaders: Readonly<Record<string, string>> } = {
       key,
       sourceKey: key,
       storeName: source.storeName,
@@ -1251,7 +1160,30 @@ function buildReviewedConfig(
       requestContextId: recipe.id,
       sellerKey: descriptor.sellerKeys[key]!,
       items,
+      requestHeaders: headers,
     };
+    const { boundary, boundaryDigest } = buildSourceBoundary({
+      market: {
+        key: watchlist.market.key,
+        country: watchlist.market.country,
+        region: watchlist.market.region,
+        displayName: watchlist.market.displayName,
+        tz: watchlist.market.tz,
+      },
+      source: normalizedSource,
+      safetyPolicy,
+      adapterBuild: descriptor.adapterBuilds[key]!,
+      rulesVersion: descriptor.rulesVersion,
+      catalogVersion: descriptor.catalogVersion,
+      catalog,
+    });
+    const defaultSafety =
+      safetyPolicy.version === REVIEWED_SAFETY_POLICY.version &&
+      canonicalJson(safetyPolicy) === canonicalJson(REVIEWED_SAFETY_POLICY);
+    if (defaultSafety && boundaryDigest !== descriptor.pins.boundaryDigests[key]) {
+      throw new Error(`CONFIG_DRIFT: reviewed boundary digest changed for ${key}`);
+    }
+    sources[key] = normalizedSource;
     boundaryMap.set(key, { boundary, boundaryDigest });
   }
   for (const board of catalog.boards) {
