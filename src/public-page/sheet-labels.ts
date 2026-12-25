@@ -1,6 +1,5 @@
 import { boards } from './catalog.js';
 import type { BoardIdentity, MarketIdentityFacts, PublicTaxLane } from './market-projection.js';
-import { findSource } from '../sources/registry.js';
 
 export interface BoardLabel {
   readonly model: string;
@@ -75,6 +74,3 @@ export const copy = {
     taxes: { included: 'Налог включён', excluded: 'Налог не включён', unknown: 'Неизвестно, включён ли налог' },
   },
 } as const satisfies Record<MarketIdentityFacts['key'], SheetCopy>;
-
-/** A registered source prints its own storeName; any other store (manual:…) prints the name it came with. */
-export const storeLabel = (key: string, name: string): string => findSource(key)?.storeName ?? name;

@@ -42,8 +42,8 @@ export const beach = source('fixture-beach', 'Beach Audio');
 export const hssl = source('fixture-hssl', 'HSSL Technologies');
 export const staples = source('fixture-staples', 'Staples');
 export const eshop = source('fixture-asus', 'ASUS eShop USA');
-export const regard = source('regard', 'Regard');
-export const citilink = source('citilink', 'Citilink', false);
+export const regard = source('regard', 'Регард');
+export const citilink = source('citilink', 'Ситилинк', false);
 
 export function exampleOffer(
   board: BoardIdentity, position: BoardSourceCoverage, minor: string, tax: PublicTaxLane = 'unknown',

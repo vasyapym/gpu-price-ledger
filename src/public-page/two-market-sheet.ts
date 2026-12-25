@@ -6,7 +6,7 @@ import type { manualEdition } from './edition.js';
 import { engraving } from './engraving.js';
 import type { BoardProjection, MarketProjection, OfferFact, OfferLane } from './market-projection.js';
 import { generatedTime, manualDate, marketClock, printedAmount, sheetMoney } from './sheet-format.js';
-import { boardLabel, copy, storeLabel, type BoardLabel } from './sheet-labels.js';
+import { boardLabel, copy, type BoardLabel } from './sheet-labels.js';
 import { sheetStyles } from './sheet-styles.js';
 
 const backMark = `<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 10H3M9 4L3 10L9 16"/></svg>`;
@@ -33,17 +33,15 @@ function priceLink(offer: OfferFact, label: BoardLabel, context: EditionContext)
   // The projection has bound this offer to its reviewed product. Never substitute a shop homepage.
   const href = safePublicHref(offer.url, offer.store.key);
   if (!href) throw new Error('Unsafe price sheet product link');
-  const shop = storeLabel(offer.store.key, offer.store.name);
   const seller = offer.seller.key === offer.store.key ? '' : `, ${words.seller} ${offer.seller.name}`;
   const amount = sheetMoney(offer.price);
-  const description = `${amount} — ${shop}${seller}. ${label.model}, ${label.memory}, ${label.version}, ${label.mpn}. ${offer.price.currency} · ${words.taxes[offer.price.tax]}. ${words.product}`;
+  const description = `${amount} — ${offer.store.name}${seller}. ${label.model}, ${label.memory}, ${label.version}, ${label.mpn}. ${offer.price.currency} · ${words.taxes[offer.price.tax]}. ${words.product}`;
   const amountClass = amount.length > 12 ? 'amount extended' : 'amount';
   return `<a class="price" href="${esc(href)}" rel="nofollow noreferrer" aria-label="${esc(description)}"><span class="${amountClass}">${printedAmount(offer.price)}</span>${outwardMark}</a>`;
 }
 
 function quote(offer: OfferFact, label: BoardLabel, context: EditionContext, sharedShipping: boolean): string {
   const { words, clock } = context;
-  const shop = storeLabel(offer.store.key, offer.store.name);
   const seller = offer.seller.key === offer.store.key
     ? ''
     : `<p class="seller">${words.seller} <bdi>${esc(offer.seller.name)}</bdi></p>`;
@@ -54,7 +52,7 @@ function quote(offer: OfferFact, label: BoardLabel, context: EditionContext, sha
       : `${words.shipping}: ${sheetMoney(offer.shipping)}`)}</span>`;
   return `<li class="quote">
   <div class="quote-line">
-    <div class="merchant"><bdi>${esc(shop)}</bdi>${seller}</div>
+    <div class="merchant"><bdi>${esc(offer.store.name)}</bdi>${seller}</div>
     ${priceLink(offer, label, context)}
   </div>
   <p class="details"><span class="checked">${words.checked} ${clock.verification(offer.verifiedAt)}</span>${shipping}</p>
@@ -88,7 +86,7 @@ function boardMarkup(row: BoardProjection, context: EditionContext, index: numbe
   const lanes = row.lanes.map((lane, laneIndex) => laneMarkup(lane, label, context, `${id}-lane-${laneIndex + 1}`));
   const missing = row.sources
     .filter((source) => source.state === 'tracked-without-eligible-offer')
-    .map((source) => storeLabel(source.sourceKey, source.storeName));
+    .map((source) => source.storeName);
   return `<section class="board${row.classification === 'empty' ? ' unpriced' : ''}" aria-labelledby="${id}">
   ${identity(label, id)}
   <div class="listings">${lanes.join('\n')}${gapList(missing, context.words.noPrice)}</div>
