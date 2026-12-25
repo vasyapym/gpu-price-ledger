@@ -75,6 +75,8 @@ export function collectExitCode(results: readonly AttemptResult[]): number {
 
 export interface CollectionRuntime {
   acquisition: Acquisition;
+  /** Restrict collection to one reviewed source key; omitted collects all sources. */
+  sourceKey?: string;
   /**
    * Legacy simulation-only flag retained for old tests; real daily gates decide publication
    * from the reviewed comparable baseline. Never read by live production composition.
@@ -2283,7 +2285,7 @@ export async function collectDailyCurrentDay(
     from: marketDay,
     to,
     asOf: now,
-    sourceKey: null,
+    sourceKey: runtime.sourceKey ?? null,
     marketKey: ctx.config.market.key,
   });
   const results: AttemptResult[] = [];

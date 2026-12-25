@@ -46,8 +46,15 @@ import {
   resolveMarketKey,
   type MarketConfig,
 } from '../src/domain/market-config.js';
-import { marketDatabaseUrl, marketFor, type MarketKey } from '../src/markets.js';
+import {
+  MARKETS,
+  marketDatabaseUrl,
+  marketDatabaseUrlsFromEnv,
+  marketFor,
+  type MarketKey,
+} from '../src/markets.js';
 import { admitSourceTx } from '../src/domain/source-release.js';
+import { needsAttention, tick, type MarketLedger } from '../src/domain/tick.js';
 import {
   ClockSkewError,
   SessionError,
@@ -851,6 +858,44 @@ async function commandEvidenceInit(options: Record<string, string>) {
   };
 }
 
+async function commandTick() {
+  const urls = marketDatabaseUrlsFromEnv();
+  const ledgers: MarketLedger[] = [];
+  for (const market of MARKETS) {
+    const raw = urls[market.key] ?? fail('ENV_REQUIRED', `${market.databaseEnv} is required for tick`);
+    const evidenceDir =
+      process.env[market.evidenceRootEnv]?.trim() ||
+      fail('EVIDENCE_DIR_REQUIRED', `${market.evidenceRootEnv} is required for tick`);
+    const url = createOperationalDatabase(raw).url;
+    const config = await loadMarketConfig(market.key);
+    const options = {
+      requireSchema: true,
+      verifyClock: true,
+      expectedProfile: 'live' as const,
+      expectedProvisionDigest: config.provisionDigest,
+      coldStartRetry: true,
+    };
+    ledgers.push({
+      config,
+      acquisition: createLiveAcquisition(config),
+      open: <T>(body: (session: WriterSession, ctx: DailyContext) => Promise<T>) =>
+        runWithWriterSession(url, options, (session) =>
+          body(session, withContext(session, config, evidenceDir)),
+        ),
+    });
+  }
+  const reports = await tick(ledgers);
+  const sources = reports.flatMap((report) => report.sources);
+  const sheet = sources.some((s) => s.outcome === 'published')
+    ? await syncPublishedPortfolioSheetAfterPublication({ databaseUrls: urls })
+    : 'not_due';
+  const attention = sources.some(needsAttention) || sheet === 'failed' || sheet === 'skipped';
+  return {
+    exitCode: attention ? 2 : 0,
+    body: { status: attention ? 'partial' : 'ok', command: 'tick', reports, sheet },
+  };
+}
+
 async function commandStorage() {
   const url = requireDatabaseUrl();
   const config = await loadOperationalConfig();
@@ -1020,6 +1065,10 @@ async function main(): Promise<{ exitCode: number; body: Record<string, unknown>
     case 'evidence-init': {
       const options = parseOptions(rest, ['actor', 'reason'], ['actor', 'reason']);
       return commandEvidenceInit(options);
+    }
+    case 'tick': {
+      parseOptions(rest, []);
+      return commandTick();
     }
     case 'storage': {
       parseOptions(rest, []);

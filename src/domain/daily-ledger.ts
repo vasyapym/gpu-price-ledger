@@ -2,9 +2,10 @@ import { sql } from 'kysely';
 import type { DailyContext } from './daily-clock.js';
 import { addDaysIso, localDateAt, parseIsoDateStrict } from './daily-calendar.js';
 import { DailyError } from './errors.js';
-import type { Tx } from './executor.js';
+import type { Executor, Tx } from './executor.js';
 import { LEDGER_SCHEMA_CONTRACT, getLedgerIdentity, type LedgerProfile } from './profile-guard.js';
 import { originFor, SOURCES } from '../sources/registry.js';
+import type { ReviewedSource } from '../sources/reviewed.js';
 import type { ReviewedBoundary } from './boundary.js';
 import { ensureMarket } from './registry.js';
 import type { MarketConfig } from './market-config.js';
@@ -239,6 +240,16 @@ export async function provisionReviewedLedger(
       disabledSources: Object.keys(config.sources).filter((key) => !enabled[key]),
     };
   });
+}
+
+export async function releaseEverEnrolled(db: Executor, source: ReviewedSource): Promise<boolean> {
+  const result = await sql<{ present: boolean }>`
+    select exists(
+      select 1 from daily_enrollment
+      where boundary->>'contractDigest' = ${source.contractDigest}
+    ) as present
+  `.execute(db);
+  return result.rows[0]?.present === true;
 }
 
 export interface EnrollmentItemResult {
