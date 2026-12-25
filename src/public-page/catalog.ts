@@ -29,6 +29,3 @@ export const boards = [
     version: 'Gigabyte Gaming OC',
   },
 ] as const;
-
-export type Board = (typeof boards)[number];
-export type BoardScope = Pick<Board, 'configSlug' | 'boardSlug'>;
