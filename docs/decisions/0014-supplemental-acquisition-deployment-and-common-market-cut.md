@@ -1,6 +1,6 @@
 # ADR 0014 — Supplemental deployment and common market cut
 
-- **Status:** Accepted (2026-12-21)
+- **Status:** Superseded by [ADR 0015](0015-source-releases-one-ledger-per-market.md) (2026-12-28; accepted 2026-12-21)
 
 ## Decision
 

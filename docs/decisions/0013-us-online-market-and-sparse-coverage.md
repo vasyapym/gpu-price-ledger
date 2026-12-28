@@ -1,6 +1,6 @@
 # ADR 0013 — US online market, sparse coverage and paired sheet
 
-- **Status:** Accepted (2026-12-20)
+- **Status:** Accepted (2026-12-20); amended by 0015
 
 ## Decision
 
