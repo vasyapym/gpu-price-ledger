@@ -1,6 +1,6 @@
 # Operator runbook — daily GPU price ledger
 
-Operator runbook for the Step 5 ledger: one owner-operated foreground writer on one persistent direct-session PostgreSQL database, with private evidence and backup destinations outside Git. Commands target an explicitly chosen installation, not checkout defaults; HTTP read server is optional, no permanent server required. Dated state: [STATE](STATE.md); backup/restore/retention: [recovery.md](./recovery.md); historic record: [ADR 0011](decisions/0011-step5-recovery-and-commissioning.md).
+Operator runbook for two ledgers, one per market. Each is a persistent direct-session PostgreSQL database with its own private evidence root outside Git. Work is either the hourly `daily tick` or one foreground command at a time. Commands target an explicitly chosen installation, not checkout defaults; the HTTP read server is optional. Dated state: [STATE](STATE.md); backup/restore/retention: [recovery.md](./recovery.md); design: [ADR 0015](decisions/0015-source-releases-one-ledger-per-market.md); historic record: [ADR 0011](decisions/0011-step5-recovery-and-commissioning.md).
 
 ## Task index
 
@@ -28,35 +28,35 @@ Prereqs/routes: [boundaries](#operating-model-and-hard-boundaries), [private env
 - **Writer:** one owner-machine foreground invocation; advisory lock `(1196444748, 5)` on one direct PostgreSQL client for whole invocation; verifies DB/host clock skew (5 s tolerance, measured round trip ≤ 2 s). `BUSY` = another writer holds lock; never start second collector.
 - **Kill switch:** `daily disable --source KEY` bypasses writer lock, one short standalone transaction locking only that source row; hides offers immediately, no history rewrite. `enable` needs writer lock + latest disable decision ID. Origin blocks separate; cleared only with observed `blocked_at` token.
 - **Evidence:** live commands need explicit absolute private `GPU_LEDGER_EVIDENCE_DIR` outside repo. `evidence-init` binds fresh live ledger to new private root via private `.ledger-evidence.json` + one append-only `evidence_init` decision. Back up dotfile with every permitted `.bin` body; logical dump alone doesn't recover evidence.
-- **Configuration:** `GPU_LEDGER_MARKET` selects `ru-moscow` (default) or `us-online`; closed `GPU_LEDGER_DEPLOYMENT` selects its original when absent or matching supplement (`ru-moscow-r5`, one KNS route; no US supplement). Pins live in `src/domain/reviewed-config.ts`. RF: `watchlist-v1.json` + `catalog/watchlist-v1.json` (`1`/rules `2`/`daily-safety-v2`/`regard@2.0.0`,`citilink@2.0.0`). US: `*-us-v1.json` (`us-1`/policy `1`/`sourceKey@1.0.0`/`sourceKey-us-online-v1`, USD, region `US-online`). Supplement: `*-ru-r5.json` (`ru-r5`/`kns@1.0.0`/`kns-ru-moscow-v1`). No CLI/env fixture or clock override in live mode.
-- **Network:** only `daily collect --live` and `daily retry --live --run-id ID` build production HTTP client. `plan`, `status`, inspection, review, backup, `restore:rehearse` never contact stores; `restore:rehearse` uses own disposable loopback clusters, ignores ambient operator DB/evidence env.
-- **No auto-recovery:** no automatic whole-run retry, source re-enable/origin clear, keep-warm, automatic evidence expiry/pruning, or background server/scheduler installed here.
+- **Configuration:** markets are in `src/markets.ts`, sources and releases in `src/sources/`, their pins in `src/sources/sources.lock.json`, and boards in `data/catalog.json`. Database and evidence variables are per market; see the private environment below. Current code refuses a v1 database; use tag `ledger-v1` for one. Live mode has no CLI or env override for fixtures or the clock.
+- **Network:** only `daily tick`, `daily collect --live` and `daily retry --live --run-id ID` build production HTTP; other commands never contact stores. `restore:rehearse` uses its own loopback clusters and ignores ambient env.
+- **No auto-recovery:** no automatic whole-run retry, approval, source re-enable, origin clear, keep-warm or evidence pruning. Collection itself reconciles stale attempts and expires `UNKNOWN_DISPATCH` stops from earlier dates. The hourly tick is a template in `ops/`; cloning or `npm` installs no scheduler or server.
 
 ## Private environment
 
 Secrets in private file outside repo (e.g. `0600` `worker.env` in `0700` dir). No credentials in Git, args, plist `EnvironmentVariables`, shell history, public assets. Minimum:
 
 ```sh
-DATABASE_URL='postgres://USER:PASSWORD@HOST:5432/DATABASE?sslmode=verify-full&sslrootcert=/ABSOLUTE/PRIVATE/CA.pem'
-GPU_LEDGER_EVIDENCE_DIR='/ABSOLUTE/PRIVATE/gpu-ledger/evidence'
-GPU_LEDGER_BACKUP_DIR='/ABSOLUTE/PRIVATE/gpu-ledger/backups'
-# Optional; must be an existing absolute directory if set:
-# GPU_LEDGER_PG_BIN='/ABSOLUTE/PRIVATE/postgresql-18/bin'
-# Paired sheet (one selected deployment + explicit counterpart; placeholders only):
-# GPU_LEDGER_MARKET='us-online'
-# GPU_LEDGER_DEPLOYMENT='us-online' # optional closed selector; absent=market original
-# GPU_LEDGER_OTHER_DATABASE_URL='postgres://USER:PASSWORD@HOST:5432/OTHER_DB?sslmode=verify-full&sslrootcert=/ABSOLUTE/PRIVATE/CA.pem'
+# worker.env: placeholders; single-quote every value, because an unquoted & breaks sourcing
+GPU_LEDGER_US_DATABASE_URL='US_DIRECT_SESSION_URL'
+GPU_LEDGER_US_EVIDENCE_DIR='/ABSOLUTE/PRIVATE/evidence-us'
+GPU_LEDGER_RU_DATABASE_URL='RU_DIRECT_SESSION_URL'
+GPU_LEDGER_RU_EVIDENCE_DIR='/ABSOLUTE/PRIVATE/evidence-ru'
+GPU_LEDGER_BACKUP_DIR='/ABSOLUTE/PRIVATE/backup' # GPU_LEDGER_PG_BIN is optional
 ```
 
 ### Two-market operation
 
-`GPU_LEDGER_MARKET` / `GPU_LEDGER_DEPLOYMENT` select one deployment; each has its own database, identity, evidence root, enrollment and safety state. Run writers and portfolio sync sequentially: writer lock is database-local. Combined `page:public`/`page:sync` need `DATABASE_URL` + explicit `GPU_LEDGER_OTHER_DATABASE_URL`; invalid counterpart fails before writing. Selected supplement needs `GPU_LEDGER_PRIMARY_DATABASE_URL`; active non-selected Moscow supplement needs `GPU_LEDGER_RU_SUPPLEMENT_DATABASE_URL`. Public contributors stay originals-only until activation; supplemental delivery deferred, sheet untouched; each market uses one historical cut. Approval may publish intermediate edition; footer-only repeat is `unchanged`. On delivery failure inspect DB/file/repo/remote/deployed separately; repair via no-traffic `page:sync`/Git, never reacquire. `page:manual` is local; `.local/sheet-review/` previews are synthetic/gitignored. See [ADR 0013](decisions/0013-us-online-market-and-sparse-coverage.md), [0014](decisions/0014-supplemental-acquisition-deployment-and-common-market-cut.md).
+Each market has its own database, identity, evidence root, enrollment and safety state ([ADR 0013](decisions/0013-us-online-market-and-sparse-coverage.md), [ADR 0015](decisions/0015-source-releases-one-ledger-per-market.md)).
+- `tick`, `page:public`, `page:sync` and the sync after a publication need both market URLs and never use `DATABASE_URL`. `tick` also needs both evidence roots.
+- Single-market commands choose with `GPU_LEDGER_MARKET` (default `ru-moscow`). They use that market's URL, or `DATABASE_URL` only if it is unset, and read `GPU_LEDGER_EVIDENCE_DIR`, which must be that market's root. With the env file loaded, define `us() { GPU_LEDGER_MARKET=us-online GPU_LEDGER_EVIDENCE_DIR="$GPU_LEDGER_US_EVIDENCE_DIR" npm run --silent daily -- "$@"; }` and `ru()` likewise with `ru-moscow` and the RU root. `migrate` reads only an explicit `DATABASE_URL`.
+- `page:sync` writes `../vasyapym.io/portfolio/shell/public/gpu-price-ledger/index.html`, or the path in `GPU_LEDGER_PORTFOLIO_SHEET`. An invalid ledger in either market fails before writing; a footer-only repeat is `unchanged`. If delivery fails, inspect database, file, repository, remote and deployed page separately, then repair with `page:sync` or Git, never by reacquiring. `page:manual` is local; `.local/sheet-review/` previews are synthetic and ignored by Git.
 
 Backup/recovery: one direct host/user/database, explicit port/default 5432, non-empty password, explicit `sslmode`. Remote hosts require `verify-full` with explicit absolute `sslrootcert` shared by Node `pg` and libpq (`PGSSLROOTCERT`); missing root refused (`TLS_ROOT_CERT_REQUIRED`), not two default trust stores. Child libpq sets `PGGSSENCMODE=disable` under `verify-full`; loopback rehearsal may use `disable`. Duplicate query options, alternative connection overrides, pooler hosts, `require`/`verify-ca` and bypasses refused. Backup builds child libpq env explicitly; temporary `0600` `PGPASSFILE` in fresh `0700` dir canonically verified outside repo; never URI/password as child arg; credential-dir cleanup failure surfaces sanitized message without secret/path.
 
 ## Operator command card
 
-Notation: `D = npm run daily --`; `KEY = reviewed source key`; `A = --actor NAME --reason "TEXT"`; `DATE = YYYY-MM-DD` Moscow date; `ID` = immutable row ID; `HEX` = literal `reviewDigest` from `inspect`, never guessed. Bracketed values optional. Set private env first. `plan`/`status` are DB reads, never contact stores; gap/blocker reports exit `0`, never write/recover. Live review/evidence/acquisition need `GPU_LEDGER_EVIDENCE_DIR`; `collect`/`retry` are foreground one-shot: sanitized stderr, JSON stdout, finite deadline (timeout poisons/disposes session; no reconnect/replay). Output never prints connection strings, cookies, bodies, raw paths or exception objects.
+Notation: `D = npm run daily --`; `KEY = reviewed source key`; `A = --actor NAME --reason "TEXT"`; `DATE = YYYY-MM-DD` in the selected market's zone; `ID` = immutable row ID; `HEX` = literal `reviewDigest` from `inspect`, never guessed. Bracketed values optional. Set private env first. `plan`/`status` are DB reads, never contact stores; gap/blocker reports exit `0`, never write/recover. Live review/evidence/acquisition need `GPU_LEDGER_EVIDENCE_DIR`; `collect`/`retry` are foreground one-shot: sanitized stderr, JSON stdout, finite deadline (timeout poisons/disposes session; no reconnect/replay). Output never prints connection strings, cookies, bodies, raw paths or exception objects.
 
 | Task | Invocation | Success / action |
 |---|---|---|
@@ -66,6 +66,8 @@ Notation: `D = npm run daily --`; `KEY = reviewed source key`; `A = --actor NAME
 | Preview | `D plan --from DATE --to DATE [--proposed-start DATE] [--source KEY]` | 0 reports planned slots/blockers; no source request |
 | Enroll / end | `D enroll --start DATE [--end-before DATE] [--source KEY] [--opens-at HH:MM] A` ; `D end-enrollment --id ID --end-before DATE A` | prospective effective schedule, no backdating; default opens 09:00 local |
 | Run today | `D collect --live` | 0 done/already/no-work; 2 any attention including partial |
+| Run both markets | `D tick` | 0 nothing needs attention; 2 a hold, gap, stop or sheet failure; enrolls new releases, never reviews or retries |
+| Sheet | `npm run page:public` ; `npm run page:sync` | local file ; portfolio update; both need both market URLs and contact no store |
 | Read | `D status [--from DATE --to DATE] [--source KEY]` ; `D status --brief [--from DATE --to DATE]` | 0 on successful read even with gaps; brief no `--source`, max 30 dates |
 | Inspect | `D inspect-capture --capture-id ID` ; `D inspect --interpretation-id ID` | read retained facts and literal digest; no approval |
 | Approve / reject | `D approve --interpretation-id ID --digest HEX A [--expected-publication-id ID]` ; `D reject --interpretation-id ID --digest HEX A` | approve only eligible reviewed hold; required current-publication CAS for replacement |
@@ -83,64 +85,43 @@ Notation: `D = npm run daily --`; `KEY = reviewed source key`; `A = --actor NAME
 
 HTTP read-only; no write routes. Shopping: `GET /`, `/v1/configs/:slug/offers`, `/v1/coverage`, `/v1/markets`, `/v1/configs`; operator: `GET /coverage`, `/v1/operation/coverage` (JSON `schemaVersion: 1`); readiness: `GET /health` (200 ready, 503 unless DB/profile matches). All responses `Cache-Control: no-store`. Strict scalar query keys, no repeats/brackets/overrides; coverage `from`/`to` 1–30 dates exclusive, not past tomorrow. Errors: constant-message HTML for `/` and `/coverage`, typed JSON otherwise; no SQL/driver/credential/path detail.
 
-Optional server: `npm run serve` (`127.0.0.1:3000`, saved/synthetic fixture on disposable embedded PostgreSQL, ignores `DATABASE_URL`, no live grid) or `npm run serve:live` (explicit external direct-session `DATABASE_URL`, refuses unclassified/fixture/simulation/legacy/drifted, seeds nothing, real UTC clock, `live` profile). Saved comparisons are historical fixtures, not prices. Local entry points (`npm test`, `demo`, `regard`, `watchlist`, `ingest`) use disposable embedded PG 18+, classify as `fixture`, ignore `DATABASE_URL`; `ingest` is synthetic-only; `typecheck` is `tsc --noEmit`. Detail: `src/http.ts`, [ADR 0010](decisions/0010-step5-coverage-and-reliability.md), [README](../README.md).
+Optional server: `npm run serve` (`127.0.0.1:3000`, saved/synthetic fixture on disposable embedded PostgreSQL, ignores `DATABASE_URL`, no live grid) or `npm run serve:live` (explicit external direct-session `DATABASE_URL`, refuses unclassified/fixture/simulation/legacy/drifted, seeds nothing, real UTC clock, `live` profile). Saved comparisons are historical fixtures, not prices. Local entry points (`npm test`, `demo`, `ingest`) use disposable embedded PG 18+, classify as `fixture`, ignore `DATABASE_URL`; `ingest` is synthetic-only; `typecheck` is `tsc --noEmit`. Detail: `src/http.ts`, [ADR 0010](decisions/0010-step5-coverage-and-reliability.md), [README](../README.md).
 
 ### Exit vocabulary
 
-- **Ordinary `daily`:** `0` success/genuine no-op/already published/successful read; `2` attention/hold/quarantine/failure/stop/operational skip/replay hold; `3` BUSY writer contention; `4` invalid usage/refusal/profile/config/clock/store identity/stale digest or CAS; `1` shared DB/infrastructure/session loss/unexpected.
-- **`migrate` differs:** `0` success/none pending; `2` usage/missing `DATABASE_URL`; `3` BUSY; `4` drift/refusal/clock; `6` session/unexpected. Allowlist `0001_init.sql`, `0002_daily_ledger.sql`, `0003_live_watchlist.sql`; refuses unknown applied filenames, populated unrecognized public schema, future schema contract, unknown on-disk SQL; never classifies ledger automatically.
+- **Ordinary `daily`:** `0` success/genuine no-op/already published/successful read; `2` attention/hold/quarantine/failure/stop/operational skip/replay hold; `3` BUSY writer or host lock; `4` invalid usage/refusal/profile/config/clock/store identity/stale digest or CAS; `1` shared DB/infrastructure/session loss/unexpected.
+- **`migrate` differs:** `0` success/none pending; `2` usage/missing `DATABASE_URL`; `3` BUSY; `4` drift/refusal/clock; `6` session/unexpected. Allowlist `0001_init.sql`, `0002_daily_ledger.sql`, `0003_live_watchlist.sql`, `0004_source_release.sql`; refuses unknown applied filenames, populated unrecognized public schema, future schema contract, unknown on-disk SQL; never classifies ledger automatically.
 - **`backup` differs:** `0` DB checkpoint complete and all currently permitted evidence verified (complete or explicitly policy-limited); `2` completed DB checkpoint with missing/corrupt/unresolved-authorization evidence or stale-attempt reconciliation attention; `3` BUSY; `4` refused inputs/tools/config/identity/permissions; `1` I/O, dump, DB/session or unexpected failure.
 - **`restore:rehearse` differs:** `0` genuine complete rehearsal; `4` missing/incompatible client prerequisites or invalid usage (`restore not rehearsed`); `1` actual dump/restore/assertion failure. No URL/target args; ignores ambient operator env.
 
 **Reading rule:** after `0` inspect whether scope published or was not due/already handled; after `2` act on individual source/backup-attention reason; after `3` check active writer not repeated invoking; after `4` fix named prerequisite or stale CAS/digest before another action; after `1`/migrate `6` inspect state before retry (prior commit may be indeterminate). Aggregate exit codes are not per-source verdicts. Never blanket launchd `KeepAlive` on failure. Successful read is not successful acquisition.
 
 ## Scheduling and logs
-
-Use macOS user `LaunchAgent` only on owner choice. Observed host timezone `Europe/Moscow`; launchd uses **host's** configured timezone, recheck after travel/timezone changes. 09:00 Moscow is initial preference, not proven refresh. Worker authoritative: each scope's Moscow civil-date window [09:00 local, next midnight), keyed by local midnight UTC. Pre-09:00 may no-op; after midnight never fetch yesterday.
-
-Example plist (not installed; replace `/ABSOLUTE` locally — launchd doesn't expand `~`/shell vars in path fields):
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>local.gpu-price-ledger.collect</string>
-  <key>ProgramArguments</key><array><string>/bin/sh</string><string>/ABSOLUTE/PRIVATE/collect.sh</string></array>
-  <key>WorkingDirectory</key><string>/ABSOLUTE/REPO</string>
-  <key>RunAtLoad</key><true/>
-  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
-  <key>StandardOutPath</key><string>/ABSOLUTE/PRIVATE/log/collect.log</string>
-  <key>StandardErrorPath</key><string>/ABSOLUTE/PRIVATE/log/collect.err</string>
-</dict></plist>
-```
-
-Keep wrapper/config/logs outside repo: dir/wrapper `0700`, env/log files `0600`. Precreate log dirs/files privately **before** bootstrap (launchd opens stdout/stderr before wrapper umask). No credentials in `EnvironmentVariables`/`ProgramArguments`. No `KeepAlive`, `StartInterval`, rapid reruns.
-
-Example wrapper (not installed):
-
-```sh
-#!/bin/sh
-set -eu
-umask 077
-printf '%s command=collect start\n' "$(/bin/date -u +%FT%TZ)"
-cd /ABSOLUTE/REPO
-set -a
-. /ABSOLUTE/PRIVATE/worker.env
-set +a
-unset OPENCODE_DEBUG_PG
-rc=0
-/ABSOLUTE/NODE24 --import tsx /ABSOLUTE/REPO/scripts/daily.ts collect --live || rc=$?
-printf '%s command=collect exit=%s\n' "$(/bin/date -u +%FT%TZ)" "$rc"
-exit "$rc"
-```
-
-Use validated Node 24 + local `tsx`; verify `node --import tsx` with safe `plan`/`status` before enabling. No install/fetch/download on wake. Explicit `PATH` for absolute `npm run daily -- collect --live`. Private env assignments only; never trace. Separate admin backup credentials from routine wrapper. Host privacy controls can block background agent despite interactive shell: verify a safe read-only invocation in launch context, path/access, screen-lock/sleep and log creation before enrolling.
-
-`RunAtLoad` = load/login, not cold-boot daemon/unconditional wake callback. Missed Calendar triggers may coalesce at wake; powered-off/logged-out/agent-disabled/sleeping/missed runs not guaranteed. On wake run one `D collect --live`; it does due work or returns not-due/no-work without sleeping for a future slot. Use `D status --brief`, `D plan` or `D retry --live --run-id ID` (only eligible failure) for diagnosis/interruption, not as a mandatory daily sequence. `BUSY` inspect later; unknown outcome inspect/reconcile before another invocation; denial no bypass. Never retry held/quarantined publication as ordinary acquisition.
-
-`plutil -lint` prepared plist; only when explicitly ready `launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/local.gpu-price-ledger.collect.plist"`, inspect `launchctl print gui/$(id -u)/local.gpu-price-ledger.collect`, pause `launchctl bootout gui/$(id -u) "$HOME/Library/LaunchAgents/local.gpu-price-ledger.collect.plist"`. `RunAtLoad` can start immediate real collection; don't bootstrap during engineering acceptance.
-
-Inspect logs daily; rotate weekly or at small measured size while stopped, retain e.g. four weekly summaries, UTC timestamps, exit/scope outcomes. Incident classes: missing invocation, local launch error, DB unavailable before run, shared DB loss during run, source refusal. Launch failure may leave only OS/local logs; coverage reports calendar absence independently.
+[STATE](STATE.md) says whether the agent is installed; the repository holds only a template. Once installed, its hourly tick replaces the manual daily `collect`.
+### Daily tick
+`D tick` works through the US ledger, then Moscow, one source at a time. It needs all four per-market variables. It enrolls a release that was never enrolled (from today, or tomorrow if today is no longer prospective), runs the ordinary current-day collection, and syncs the sheet once at the end if anything was published. One source's failure does not stop the rest, and a run already started today is not repeated. It never provisions, retries, approves, rejects, replays, clears an origin, enables or disables.
+- Outcomes: `published`; `done_today` (already published or attempted); `not_due`; `held` (use its `interpretationId` with `inspect`, then `approve` or `reject`); `gap` (failed attempt or `WRITER_BUSY`; read `detail`); `stopped` (inactive, disabled, blocked or a `RELEASE_*` mismatch).
+- Exit: `0` nothing needs attention; `2` a source is `held`, `gap` or `stopped`, or the sheet is `failed` or `skipped`; `3` host busy; `4` refused, such as a missing variable; `1` unexpected. `POLICY_DISABLED` and `SOURCE_NOT_ACTIVE` stops do not count as attention.
+### Host lock
+The writer lock covers one database, so publishing commands also share one lock per host: a listener on loopback TCP 41853. `GPU_LEDGER_HOST_LOCK_PORT` changes the port and must be the same everywhere. `daily validate`, `plan`, `status` and `disable` skip the lock; every other `daily` command takes it, and `ops/tick.sh` takes it once to update and again to tick. When busy, a command prints `{"status":"busy","scope":"host"}` and exits `3`. The lock ends with its process, so there is nothing to clean up. `page:sync` does not take it by itself: once the agent is installed, run `node scripts/host-lock.ts npm run page:sync`.
+### Runner
+`ops/tick.sh ENV_FILE` uses its own clones, side by side: `RUNNER/gpu-price-ledger` and `RUNNER/vasyapym.io`. It fast-forwards the code clone to `origin/main`, runs `npm ci` if the lockfile changed, loads the env file and ticks. If the code clone is off `main`, edited, unpushed, diverged or unreachable, or the install fails, it exits `75` without collecting. A portfolio clone that cannot be forwarded only logs a warning. Pushing to `main` is the release.
+- `ops/tick.plist` is the template for `local.gpu-price-ledger.tick`: it runs at load and every hour at minute 5. Fill in `__RUNNER__`, `__PRIVATE__` and `__NODE_BIN__` (the directory holding Node 24).
+- Keep the clones, env file and log outside `~/Documents`, which macOS may block for agents. Directories are `0700`; the env file and a log created beforehand are `0600`. Put no credentials in the plist.
+- Add no `KeepAlive`, `StartInterval` or rapid rerun. Every tick checks each market's window (09:00 to midnight in its own zone), so the host's timezone does not matter and yesterday is never fetched. A host that is asleep, off or logged out collects nothing; missed starts may merge into one on wake.
+- Read the log daily: a start line, one JSON document, then `exit=RC head=COMMIT`. Diagnose with `status --brief` and `plan`. `retry` only an eligible failure, reconcile an unknown outcome first, and never bypass a denial. Rotate the log while the agent is unloaded. A failed launch may appear only in system logs; coverage still shows the missing date.
+### v2 cutover
+Owner-run, once. Do it between 17:05 and 23:30 Moscow in winter, when both windows are open, with no v1 live run that day or later.
+1. In the development clone: `npm run validate && git push origin main ledger-v1`. Set `R=$HOME/gpu-price-ledger-runner; P=$HOME/.config/gpu-price-ledger`, run `mkdir -m 700 "$R"`, and clone both repositories to `$R/gpu-price-ledger` and `$R/vasyapym.io`. Check `git -C "$R/vasyapym.io" push --dry-run origin main` and that clone's commit identity.
+2. Create two empty `0700` evidence directories outside both clones and add them to `worker.env`. Then `cd "$R/gpu-price-ledger" && npm ci; unset DATABASE_URL; set -a; . "$P/worker.env"; set +a`.
+3. Define the `us` and `ru` helpers from the private environment section above.
+4. Run `DATABASE_URL="$GPU_LEDGER_US_DATABASE_URL" npm run migrate`, then the same with the RU URL. Each exits `0`.
+5. For `us` and for `ru`, run `provision --actor owner --reason 'v2 cutover'`, then `evidence-init` with the same options, then `validate`. Do not enroll by hand.
+6. Run `sh ops/tick.sh "$P/worker.env"`. Expect 10 `admitted` entries (7 US, 3 Moscow), first baselines `held`, `sheet` `not_due` and `exit=2`. Read the `detail` of any `gap`.
+7. Run `export GPU_LEDGER_PORTFOLIO_SHEET="$P/no-sheet-yet"` so approvals do not push a half-filled sheet; a sheet warning is then expected. For each eligible hold, run `us inspect --interpretation-id ID`, check it, then `us approve --interpretation-id ID --digest HEX --actor owner --reason 'first v2 baseline'`; likewise `ru`.
+8. Run `unset GPU_LEDGER_PORTFOLIO_SHEET; npm run page:sync`. Check the page, and that `git -C "$R/vasyapym.io" status -sb` is clean and not ahead. Repeat step 6: attempted sources are `done_today` and the exit is `0`, unless a source is `stopped`.
+9. Install: `mkdir -p -m 700 "$P/log"; (umask 077; : >> "$P/log/tick.log"); L="$HOME/Library/LaunchAgents/local.gpu-price-ledger.tick.plist"; sed -e "s|__RUNNER__|$R|g" -e "s|__PRIVATE__|$P|g" -e "s|__NODE_BIN__|$(dirname "$(command -v node)")|g" ops/tick.plist > "$L"; plutil -lint "$L" && launchctl bootstrap gui/$(id -u) "$L"`. It runs at once. Check `launchctl print gui/$(id -u)/local.gpu-price-ledger.tick` and the log.
+10. Way back: `launchctl bootout gui/$(id -u)/local.gpu-price-ledger.tick; rm "$L"`. Collected v2 days stay in v2; v1 is untouched.
 
 ## Backup handoff to recovery
 
@@ -216,8 +197,7 @@ Prerequisite: retained live capture/interpretation in bound evidence root. Inspe
 Expected/stop: approve only eligible complete reviewed hold using literal digest with actor/reason and CAS `--expected-publication-id` where required; reject unsafe holds with `D reject`; correct by supported offline `D replay` only. Stop on unresolved mismatch, stale digest/CAS, missing evidence, region unverified, origin denial or reviewer absence; never waive hard gates.
 
 ### After reviewed changes
-
-Preserve original audit facts, pin constraints, publication CAS, verification dates and prior failures; use only supported replay/correction. `daily validate` compares historical enrollment + live manifest pins; new selector/build/pin isn't deployable over existing enrollment by editing JSON, ending/re-enrolling or bumping version. If a pinned contract can't admit change, return for reviewed compatibility/transition. Never mutate old pins, rewrite evidence or replace a ledger to erase a bad week.
+Preserve original audit facts, publication CAS, verification dates and prior failures; use only supported replay or correction. A changed selector, build, rule or board list is a new `release` in `src/sources/KEY/source.ts`. Run `npm run source:lock`: it appends `KEY@RELEASE` and refuses to change an existing line. Never edit an old lock line, `source_release` row or pin by hand. The next tick enrolls the new release prospectively, and its first result needs a baseline approval. `daily validate` compares historical enrollment with live manifest pins. If a contract cannot admit a change, return it for review. Never rewrite evidence or replace a ledger to erase a bad week.
 
 ### Separate controls
 
@@ -234,9 +214,8 @@ Prerequisite: closed Moscow dates. Report missing evidence and recorded decision
 
 `D storage` metadata only. Record `database.measuredBytes/measurementAvailable`, `captures.*`, `physical.*`, `growthByDate` before/after runs. Null/unavailable DB size = unknown, not zero. Verify bytes by manifest/hash; replay separately. Preflight reserve = `64 MiB + (outstanding pages + 1) × maxResponseBytes`; never override `STORAGE_HEADROOM`. Measure six-page-day raw bytes separately from unique stored bytes, failed/retry diagnostics and manifest/backup overhead; count retries separately. Historical 840,710 B and 626,017 B spike examples illustrate only (`4,400,181 B`/six-page day; ~126 MiB/30 days pre-dedup), not current sizes. Distinguish transfer encoding from `.bin` bytes and compressed dump size; seven 30-day copies illustrate ~882 MiB (~0.86 GiB) pre-expiry/dedup, not measured cost. No cross-archive hardlink/cleanup scheme to shrink estimates.
 
-### Pages handoff (Step 6, out of scope)
-
-Step 6: trusted one-way static export from validated live ledger only, using ADR 0010 sanitized public contract (approved/accepted DTOs, eligible source/terms, attribution/destination; no fixture/simulation/operator fields, credentials, DB connection, protected raw evidence, diagnostics, private IDs/notes or browser-to-Neon). Static copy shows historical/as-of + generation/verification timestamps absolutely, works without JavaScript, treats freshness as historical after expiry; withdrawal needs explicit removal/redeployment + cache handling. No deployment/portfolio edit in Step 5; follow portfolio instructions only in Step 6.
+### Public sheet contract
+The sheet is a one-way static export from validated live ledgers under the ADR 0010 public contract: accepted offers, eligible terms, attribution and destination. It carries no fixture or simulation rows, operator fields, credentials, database connections, raw evidence, diagnostics, or private IDs and notes. It works without JavaScript, prints absolute as-of and verification times, and treats freshness as historical after expiry. Withdrawal needs an explicit removal, redeployment and cache handling. [STATE](STATE.md) tracks the wider public-export gate.
 
 ## Operator decisions
 

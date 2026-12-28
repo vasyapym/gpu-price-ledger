@@ -1,93 +1,38 @@
 # Architecture
-
-A price is a source's claim, in a place and time, about an item and seller. The ledger preserves how a claim becomes a comparison and lets us correct interpretation without pretending the source was re-observed.
-
-This is a map of the working system. [State](STATE.md) records what has actually been commissioned. Paths below are relative to the repository root; bare domain filenames are under `src/domain/`.
-
+A price is a source's claim, in a place and time, about an item and seller. The ledger preserves how a claim becomes a comparison and lets us correct interpretation without pretending the source was re-observed. [State](STATE.md) records commissioning. Paths are relative to the repository root; bare file names are under `src/domain/`.
 ## Find a change
-
-| If the question is… | Start here | Do not mistake it for… |
-| --- | --- | --- |
-| Are these the same product or seller? | Identity and scope | A price-normalization problem |
-| Can we obtain and understand this page? | Acquisition and interpretation | Approval to publish |
-| Can this attempt replace the visible snapshot? | Calendar and publication | A transport success |
-| Why is this offer absent or this date a gap? | Reads and delivery | A reason to edit historical observations |
-| Can a machine run or recover this ledger? | Isolation and recovery | A successful fixture test |
-| Why did we choose this boundary? | Why these choices | Current commissioning status |
-
+Same product or seller: [Identity and scope](#identity-and-scope). Getting or reading a page: [Acquisition and interpretation](#acquisition-and-interpretation). Dates, runs and replacing a snapshot: [Calendar and publication](#calendar-and-publication). A missing offer or a gap: [Reads and delivery](#reads-and-delivery). Running or recovering a machine: [Isolation and recovery](#isolation-and-recovery). Why a boundary exists: [Why these choices](#why-these-choices).
 ## Shape
+A strict TypeScript monolith: runnable jobs and HTTP reads, SQL-first PostgreSQL migrations, Kysely and a private evidence store. The database is the ledger; no server has to stay up, and there is no queue or second mutable offers database. It compares curated desktop GPU boards, not the whole market. `src/markets.ts` defines two markets, `us-online` and `ru-moscow`. Each has its own ledger, evidence root, currency, calendar and regional price authority. A source joins its market's ledger as a pinned release and never gets its own database ([0015](decisions/0015-source-releases-one-ledger-per-market.md)).
 
-A strict TypeScript monolith with runnable jobs and HTTP reads, SQL-first migrations, Kysely queries and a private evidence store. One operator runs a daily job without a live server; the database is durable, the web process is not the ledger. No queue, event platform or second mutable offers database.
-
-The first comparison was a curated Moscow desktop-GPU overlap, not a census of Russia; US and Moscow now share one codebase as independent pinned deployments. Regional price authority is a source-specific fact, and daily publication is not uptime. New markets add reviewed descriptors; a delta-only source needs different completeness semantics, not a flag pretending it supplied a snapshot.
-
-Follow a price in this order:
-
-    declared scope and intended date
-        → acquisition attempt → capture and evidence
-        → interpretation → identified claims
-        → acceptance of a complete snapshot → publication
-        → eligible offers at read time
-
-This is a conceptual path, not an assertion that every stage has exactly one row or one predecessor. Retries, corrections and replay are why the distinctions matter.
-
-Failure, quarantine, rejection and a missing date are meaningful outcomes. The chain does not guarantee a publication. Coverage explains the gaps independently of the shopping page.
-
+A price passes through: declared scope and date → attempt → capture → interpretation → claims → accepted complete snapshot → publication → offers eligible at read time. The stages are separate because retries, corrections and replay act on different ones. A failure, quarantine, rejection or missing date is a result, and coverage explains it. Daily publication is not uptime. A source that sends only changes would need other completeness rules.
 ## Identity and scope
-
-A GPU family, a configuration and a physical board are different identities. So are the source, seller and listing. Do not merge configurations with different memory or promote a configuration-only match to an exact board. Preserve original identifiers and the history needed to interpret reused keys. Compare prices only in the appropriate market, condition and eligibility lane. Missing is not sold; demand proxies must be named as proxies.
-
-Start at `identity.ts`, `catalog.ts` and `registry.ts` for identity, `money.ts` for amounts, and `db/migrations/0001_init.sql` for persisted relationships. The reviewed live boundary starts at `reviewed-config.ts` (`loadReviewedConfig`, closed `ru-moscow`/`us-online` descriptors and pins): RF uses `watchlist-v1.json` + `catalog/watchlist-v1.json`, US the `*-us-v1.json` pair; `GPU_LEDGER_MARKET` selects one. See `tests/identity.test.ts`, `tests/us-reviewed-config.test.ts` and `tests/watchlist-compare.test.ts`.
-
-**Change boundary:** adding another board to a reviewed acquisition scope is not necessarily the same change as adding a catalog identity. Find out which one the request actually requires before editing either.
-
+Family, configuration and exact board differ; so do source, seller and listing. Never merge boards with different memory or promote a configuration match to an exact board. Keep identifiers and reused-key history. Compare only within one market, condition and lane. Missing is not sold, and a proxy is named as one. See `identity.ts`, `catalog.ts`, `registry.ts`, `money.ts`, `db/migrations/0001_init.sql`, `tests/identity.test.ts`.
+- `src/sources/registry.ts` is the only list of sources, and its order is also lock and sheet order. `src/sources/define.ts` validates one `src/sources/KEY/source.ts` and derives its origin, seller, request context and adapter build. Nothing in `src` or `scripts` outside `src/sources/` names a source key (`tests/source-boundary.test.ts`).
+- `src/sources/sources.lock.json` pins a contract digest for each `KEY@RELEASE`; the append-only `source_release` table (`0004_source_release.sql`) holds the ledger's copy. A lock mismatch stops everything; a ledger mismatch stops that source. Tests: `tests/source-lock.test.ts`, `tests/source-release.test.ts`, `tests/market-config.test.ts`.
+- `data/catalog.json` is the single catalog. A digest covers a source, its market and only the boards it lists. Adding a board to a source is not adding a catalog identity.
 ## Acquisition and interpretation
-
-Source feasibility, allowed collection, successful transport, correct interpretation and permission to publish are separate questions. Prefer stable structured facts. Store-specific meaning belongs in the source adapter, not in a shopping query. Keep the saved-page path distinct from the stricter live path. A fixture proving a decoder is not evidence of a live region or a reviewed baseline.
-
-- Source rules and evidence: [register](sources/register.md), [public-source policy](decisions/0003-public-source-policy.md) and [ADR 0013](decisions/0013-us-online-market-and-sparse-coverage.md), source adapters under `src/sources/` and `us-routes.ts`.
-- Live collection and transport: `scripts/daily.ts` → `daily-collect.ts` (`collectDailyCurrentDay`, `retryFailedDailyRun`); transport boundary in `native-acquisition.ts` (`fetchBounded`, `createLiveAcquisition`). Check `tests/live-transport.test.ts`.
-- Evidence and interpretation: `live-evidence.ts`, `interpretation.ts` (`stageInterpretationTx`), `watchlist-gate.ts` (`evaluateDailyGateTx`). Check `tests/live-evidence.test.ts`, `tests/regard-adapter.test.ts` and `tests/citilink-adapter.test.ts`.
-
-Evidence has identity, provenance and retention constraints. Replaying retained evidence changes what we understand, not when we observed it. The relational history and the private bodies have different lifetimes; a database dump alone is not an evidence backup.
-
-**Change boundary:** a new decoder must establish what the evidence means. It must not decide that missing region authority is acceptable, silently widen a reviewed scope, or make an HTTP success sufficient for publication.
-
+Feasibility, permission to collect, transport, interpretation and permission to publish are separate. Prefer structured facts and keep a store's meaning in its adapter. A saved fixture proves a decoder, not live region or a reviewed baseline. Policy: [register](sources/register.md), [0003](decisions/0003-public-source-policy.md).
+- Fetch: `scripts/daily.ts` calls `daily-collect.ts` (`collectDailyCurrentDay`, `retryFailedDailyRun`), which uses `native-acquisition.ts` (`fetchBounded`, `createLiveAcquisition`). Test: `tests/live-transport.test.ts`.
+- Read: `src/sources/product-page.ts` is the shared reader for US pages. A store returns every place the page states a fact (`Seen`); all must be readable and agree, and price needs at least two. Older adapters stay until their page changes. Tests: `tests/sources.test.ts`, `tests/product-page.test.ts`.
+- Judge: `live-evidence.ts`, `interpretation.ts` (`stageInterpretationTx`), `watchlist-gate.ts` (`evaluateDailyGateTx`). Test: `tests/live-evidence.test.ts`.
+- Boundary: evidence keeps its identity, provenance and retention. Replay changes understanding, not observation time, and a database dump is not an evidence backup. A decoder must not accept a missing region, widen scope or treat HTTP success as publication.
 ## Calendar and publication
-
-Enrollment declares the intended collection dates. Evaluate the market calendar in its own zone, not the machine's local date. A slot is not an attempt, an attempt is not a publication, and a retry is not a new date. Respect the reviewed per-origin safety state across invocations. A change to reviewed policy is an explicit versioned decision, not an operator shortcut.
-
-One coordinated writer uses a direct PostgreSQL session; the independent disable control must remain usable while a writer is busy. A complete snapshot means completion of its declared boundary. Do not expose a partly replaced assortment. Keep review bound to the actual interpretation and its digest, and protect replacement against intervening publication changes.
-
-- Calendar and durable state: `daily-calendar.ts`, `daily-ledger.ts` (`provisionReviewedLedger`, `enrollSources`, `disableSourceStandalone`, `reviewedOriginForSource`), `reviewed-origins.ts`, migrations `db/migrations/0002_daily_ledger.sql` and `db/migrations/0003_live_watchlist.sql`.
-- Coordination and decisions: `writer-session.ts` (`runWithWriterSession`), `daily-review.ts` (`inspectInterpretation`, `reviewInterpretation`), `publication.ts` (`publishTx`). Check `tests/daily-ledger.test.ts`.
-- Saved and synthetic ingestion: `source-ingest.ts`, `ingest.ts`; fixture composition in `scripts/lib/fixture-serve.ts` and `scripts/lib/watchlist-ingest.ts`. Check `tests/regard-ingest.test.ts` and `tests/vertical.test.ts`.
-
-**Change boundary:** changing the meaning of a scheduled date affects historical measurement as well as future collection. Changing review or replacement semantics affects auditability as well as what appears on the shopping page.
-
+Enrollment declares intended dates in the market's own zone. A slot is not an attempt, and an attempt is not a publication; a retry does not make a new date. Safety limits apply per origin. A policy change is a versioned decision.
+- Tick: `tick.ts` runs markets and sources one after another, enrolls a release never enrolled, and leaves review and retry to people. `ops/tick.sh` and `ops/tick.plist` run it hourly from separate clones. Tests: `tests/tick.test.ts`, `tests/ops-tick.test.ts`.
+- Locks: `writer-session.ts` (`runWithWriterSession`) allows one writer per database; `scripts/lib/host-lock.ts` allows one publishing command per host (`tests/host-lock.test.ts`). Disabling a source works while either is busy.
+- Ledger: `daily-calendar.ts`, `daily-ledger.ts` (`provisionReviewedLedger`, `enrollSources`, `disableSourceStandalone`), `0002_daily_ledger.sql`, `0003_live_watchlist.sql`, `tests/daily-ledger.test.ts`. Saved and synthetic input: `ingest.ts`, `scripts/lib/fixture-serve.ts`, `tests/vertical.test.ts`.
+- Review: `daily-review.ts` (`inspectInterpretation`, `reviewInterpretation`) binds a decision to one interpretation and digest; `publication.ts` (`publishTx`) protects a replacement against intervening publications. A snapshot is published only when its declared boundary is complete, so nobody sees a partly replaced assortment.
 ## Reads and delivery
-
-The shopping view selects eligible claims from accepted snapshots, not the last attempted run. Preserve scope, comparison grain, observation time and freshness. An offer may cease to be eligible without deleting its history. Operator reliability asks a different question: what happened on the dates we intended to cover? A successful status read is not a successful study.
-
-- Shopping eligibility and presentation: `query.ts` (`getOffers`, `loadShoppingProjection`, `currentSnapshotAt`), `render.ts`.
-- Operator coverage and reasons: `daily-facts.ts` (`loadDailyFacts`), `operation-coverage.ts` (`getOperationCoverage`, `readOperationProjection`), `render-coverage.ts` (`renderCoveragePage`); field meanings in [0010](decisions/0010-step5-coverage-and-reliability.md), “Operational field dictionary”.
-- HTTP and read isolation: `src/http.ts`, `read-context.ts`, `read-snapshot.ts`. Check `tests/coverage-http.test.ts` and `tests/operation-coverage.test.ts`.
-
-HTTP is read-only; the operator surface is not a public export schema. The public sheet at `/gpu-price-ledger/` renders typed accepted projections (`market-projection.ts`, `combined-sheet.ts`, `production-sheet.ts`, `two-market-sheet.ts`): `page:manual` renders the empty notice; `page:public` reads active public contributors into one market cut and writes local paired HTML; `page:sync`/publication refresh the tracked portfolio path (footer-only no-op, paired failure fails closed). Connections use `DATABASE_URL`, `GPU_LEDGER_OTHER_DATABASE_URL` and supplement-only role variables; originals stay the public contributors until activation ([0014](decisions/0014-supplemental-acquisition-deployment-and-common-market-cut.md)). Preserve provenance, freshness, gaps and conservative delivery; see [0010](decisions/0010-step5-coverage-and-reliability.md) and [0013](decisions/0013-us-online-market-and-sparse-coverage.md).
-
-**Change boundary:** presentation may explain an eligibility or reliability result; it must not independently reimplement the decision. A new public surface should consume the intended projection rather than expose operator internals.
-
+Shopping reads eligible claims from accepted snapshots, not from the last attempt, and keeps scope, observation time and freshness. An offer can stop being eligible without losing its history. Reliability asks about intended dates; one status read is not a study.
+- Offers: `query.ts` (`getOffers`, `loadShoppingProjection`, `currentSnapshotAt`), `render.ts`. Coverage: `daily-facts.ts`, `operation-coverage.ts` (`getOperationCoverage`), `render-coverage.ts`; fields in [0010](decisions/0010-step5-coverage-and-reliability.md). HTTP is read-only: `src/http.ts`, `read-context.ts`, `read-snapshot.ts`, `tests/coverage-http.test.ts`. The operator view is not the public schema.
+- Sheet: `market-projection.ts`, `combined-sheet.ts`, `production-sheet.ts` and `two-market-sheet.ts` render accepted projections, one cut per market. `page:public` writes a local file; `page:sync` and the refresh after a publication update the portfolio. All three need both per-market database URLs, and a failure in either market stops the write. A new surface reads a projection; it never reimplements a rule.
 ## Isolation and recovery
-
-Fixture time and simulation are not operational time. Demonstrations and ordinary tests use disposable databases. Operational entry points require explicit targets and the appropriate identity and profile. Do not relax those checks to make an example easier to run.
-
-- Composition: `profile-guard.ts` (`getLedgerIdentity`, `assertLedgerProfile`), `scripts/lib/embedded-db.ts`, `tests/clocks-isolation.test.ts`.
-- Schema and migration entry point: `db/migrations/`, `src/db/migrate.ts`, `scripts/cli.ts`, `tests/migration-cli.test.ts`.
-- Checkpoint and restore proof: `scripts/lib/logical-backup.ts`, `scripts/restore-rehearsal.ts`, `tests/operations-recovery.test.ts`. Component tests are not a restore. Follow [recovery](recovery.md).
-
-**Change boundary:** when a new state becomes necessary to reproduce a published result, ask where it persists, how it is retained and what would demonstrate its recovery. A migration alone may not be the whole change.
-
+Fixture and simulation time is not operational time. Demos and tests use disposable databases; operational commands need an explicit target, identity and profile. Do not relax these checks: `profile-guard.ts` (`getLedgerIdentity`, `assertLedgerProfile`), `scripts/lib/embedded-db.ts`, `tests/clocks-isolation.test.ts`.
+- Migrations `0001`–`0004` are in `db/migrations/`: `src/db/migrate.ts`, `scripts/cli.ts`, `tests/migration-cli.test.ts`.
+- Backup: `scripts/lib/logical-backup.ts`, `scripts/restore-rehearsal.ts`, `tests/operations-recovery.test.ts`. Component tests are not a restore; see [recovery](recovery.md). New state needed to reproduce a published result needs its own retention and recovery proof.
 ## Why these choices
+Start with [0015](decisions/0015-source-releases-one-ledger-per-market.md): one ledger per market, pinned source releases and the hourly tick. It supersedes [0014](decisions/0014-supplemental-acquisition-deployment-and-common-market-cut.md) and the deployment, connection and membership rules of 0013; the market, lane and sheet rules of 0013 stand.
 
 Read by question, not number. An ADR can contain an enduring decision, a proposed design and observations made at its implementation gate. Those have different lifetimes. Its “next”, “not run” and verification statements are not today's operator state. Later explicit decisions supersede earlier ones within their scope.
 

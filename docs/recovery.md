@@ -18,7 +18,7 @@ Genuine restore proof = exit `0` from `npm run restore:rehearse` only after actu
 
 - `ledger.dump` — full custom archive of dedicated DB (`pg_dump --format=custom --no-owner --no-privileges --no-password --lock-wait-timeout=10s --snapshot=... --file=...`); no `--clean`/`--create`/filters/parallel flags.
 - `manifest.json` — format 1 private manifest: checkpoint/profile/ledger identity, timestamps, DB cut + evaluation clock, server/`pg_dump`/Node/app versions (commit when available), sorted `schema_migrations`, archive bytes/SHA-256, reviewed config hashes + digests/pins, policy/schedule projection, row counts at cut, reconciliation summary, full per-reference evidence inventory, explicit completeness flags.
-- `reviewed/watchlist-v1.json`, `reviewed/catalog/watchlist-v1.json` — exact reviewed bytes from validated invocation.
+- `reviewed/sources.lock.json`, `reviewed/catalog.json` — exact reviewed bytes from validated invocation.
 - `evidence/.ledger-evidence.json` for live ledgers — exact private evidence identity binding.
 - `evidence/HASH.bin` — one private copy per distinct hash with at least one currently permitted reference.
 
