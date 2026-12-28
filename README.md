@@ -1,7 +1,7 @@
 # GPU Price Ledger
 Compare GPU prices and trace each one to its source. Two editions share one static price sheet: US (`us-online`, USD) and Moscow (`ru-moscow`, RUB). Each is a curated list of exact boards with its own ledger and publication clock. A naive importer overwrites yesterday's price; this project keeps the evidence, its interpretation and the decision to publish separate, so it can explain both a price and a gap.
 ## Available now
-Ten registered sources (seven US, three Moscow), a local demo, daily collection commands, operator coverage views and the combined sheet. The hourly `daily tick` and its runner in `ops/` are in the code, but the owner has not yet cut over to the new ledgers, so nothing updates automatically. The published sheet comes from the earlier v1 ledgers. Restore and reliability are unproven. [Current state](docs/STATE.md)
+Ten registered sources (seven US, three Moscow), a local demo, daily collection commands, operator coverage views and the combined sheet. The hourly `daily tick` and its LaunchAgent runner were installed at cutover on 2026-12-28; the public v2 sheet holds 5 offers and refreshes hourly while the Mac is awake. Restore and reliability are unproven. [Current state](docs/STATE.md)
 ## Try it locally
 You need Node.js 24 and npm. Run `npm ci`, then `npm run demo` for a synthetic end-to-end run, or `npm run serve` and open <http://127.0.0.1:3000/> or `/coverage`. These are saved and synthetic examples, not today's prices. The demo, default server and tests use a disposable embedded PostgreSQL, ignore `DATABASE_URL` and never contact a store.
 - `npm run page:manual` writes an empty notice to `.local/public-page/manual.html`.
