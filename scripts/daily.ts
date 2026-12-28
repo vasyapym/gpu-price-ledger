@@ -1185,14 +1185,11 @@ async function run(): Promise<void> {
     process.exitCode = result.exitCode;
     if (producedActivePublication(result.body)) {
       const marketKey = selectedOperationalMarketKey();
-      const url = marketDatabaseUrl(marketKey);
-      if (typeof url === 'string' && url.trim() !== '') {
-        // Delivery failure is reported separately; the committed publication result and exit code stay intact.
-        await syncPublishedPortfolioSheetAfterPublication({
-          databaseUrls: { [marketKey]: url },
-          selectedMarketKey: marketKey,
-        });
-      }
+      // Delivery failure is reported separately; the committed publication result and exit code stay intact.
+      await syncPublishedPortfolioSheetAfterPublication({
+        databaseUrls: marketDatabaseUrlsFromEnv(),
+        selectedMarketKey: marketKey,
+      });
     }
   } catch (error) {
     if (error instanceof SessionError) {

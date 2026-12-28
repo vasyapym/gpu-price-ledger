@@ -58,7 +58,12 @@ export const read: ReadProduct = (page) => {
     page,
     (el: DomElement) => attr(el, 'id') === 'product-listing-price-text',
   );
-  const stockText = shownText(page, (el) => collapsedVisibleText(el) === 'Out of Stock');
+  const stockText = shownText(
+    page,
+    (el) => /^(?:out of stock|in stock)$/i.test(collapsedVisibleText(el)),
+  );
+  const visibleStock =
+    stockText === null ? null : /^in stock$/i.test(stockText) ? 'in_stock' : 'out';
   const hours = shownText(page, (el) => collapsedVisibleText(el) === 'Mon - Fri 9am - 5:30pm PST');
   const phone = shownText(page, (el) => collapsedVisibleText(el) === '408.914.8196');
   const inventory = typeof state?.inventory === 'number' ? state.inventory : null;
@@ -74,7 +79,7 @@ export const read: ReadProduct = (page) => {
     mpn: [metaMpn, typeof state?.mpn === 'string' ? state.mpn : null],
     price: [metaPrice, parseUsdDisplay(visiblePriceText ?? ''), parseStructuredUsd(state?.price ?? null)],
     currency: [visiblePriceText?.startsWith('$') ? 'USD' : null],
-    stock: [inventoryStock, stockText === 'Out of Stock' ? 'out' : null],
+    stock: [inventoryStock, visibleStock],
     condition: [condition],
     terms: 'regular',
     tax: 'unknown',

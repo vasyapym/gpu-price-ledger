@@ -9,10 +9,12 @@ export const read: ReadProduct = (page) => {
   const phone = shownText(page, (el) => collapsedVisibleText(el) === '800-511-7525');
   const pickup = shownText(page, (el) => collapsedVisibleText(el) === 'Free pickup in Frisco, TX');
   const stock =
-    stockText && /available|in stock/i.test(stockText)
-      ? 'in_stock'
-      : stockText && /out of stock|unavailable/i.test(stockText)
-        ? 'out'
+    stockText && /\b(?:out of stock|unavailable|not available)\b/i.test(stockText)
+      ? 'out'
+      : stockText &&
+          !/\b(?:backorder|pre-?order)\b/i.test(stockText) &&
+          /\b(?:in stock|available)\b/i.test(stockText)
+        ? 'in_stock'
         : null;
   return {
     title: shownText(page, (el) => tagName(el) === 'h1') ?? ld.title,

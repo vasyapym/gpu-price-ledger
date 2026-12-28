@@ -16,8 +16,10 @@ export const read: ReadProduct = (page) => {
   const stockText = shownText(
     page,
     (el: DomElement) =>
-      hasClass(el, 'text-[#d60404]') && collapsedVisibleText(el) === 'Out of Stock',
+      hasClass(el, 'font-semibold') && /^(?:out of stock|in stock)$/i.test(collapsedVisibleText(el)),
   );
+  const visibleStock =
+    stockText === null ? null : /^in stock$/i.test(stockText) ? 'in_stock' : 'out';
   const conditionText = shownText(
     page,
     (el: DomElement) =>
@@ -30,7 +32,7 @@ export const read: ReadProduct = (page) => {
     mpn: [ld.mpn, visibleMpn],
     price: [ld.price, parseUsdDisplay(priceText ?? '')],
     currency: [ld.currency],
-    stock: [ld.stock, stockText === 'Out of Stock' ? 'out' : null],
+    stock: [ld.stock, visibleStock],
     condition: [ld.condition, conditionText?.includes('New') ? 'new' : null],
     terms: 'regular',
     tax: 'unknown',
