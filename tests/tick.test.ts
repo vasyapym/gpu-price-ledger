@@ -659,7 +659,7 @@ test('spawned daily tick exits 4 without per-market env, and with two migrated b
     assert.deepEqual(body.reports.map((report) => report.market), ['us-online', 'ru-moscow']);
     assert.ok(body.reports.every((report) => report.admitted.length === 0));
     const sources = body.reports.flatMap((report) => report.sources);
-    assert.equal(sources.length, 7);
+    assert.equal(sources.length, SOURCES.length);
     for (const source of sources) {
       assert.equal(source.outcome, 'gap', JSON.stringify(source));
       assert.equal(source.detail, 'WRONG_PROFILE', JSON.stringify(source));

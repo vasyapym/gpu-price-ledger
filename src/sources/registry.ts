@@ -10,6 +10,9 @@ import { source as asusEshopUs } from './asus-eshop-us/source.js';
 import { source as regard } from './regard/source.js';
 import { source as citilink } from './citilink/source.js';
 import { source as kns } from './kns/source.js';
+import { source as pcnation } from './pcnation/source.js';
+import { source as sabrepc } from './sabrepc/source.js';
+import { source as aztekcomputers } from './aztekcomputers/source.js';
 
 /** The only list of sources. Order = sources.lock.json line order (tested). */
 export const SOURCES: readonly SourceDefinition[] = Object.freeze([
@@ -20,6 +23,9 @@ export const SOURCES: readonly SourceDefinition[] = Object.freeze([
   staples,
   asusEshopUs,
   kns,
+  pcnation,
+  sabrepc,
+  aztekcomputers,
 ]);
 
 /** Printed column order of the RF-only sheet and of the archival notice of 2026-12-20: the two
