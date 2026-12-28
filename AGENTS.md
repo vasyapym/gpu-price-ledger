@@ -26,6 +26,6 @@ STATE is a dated summary, not telemetry. Tests and code establish implemented be
 
 On interruption leave the open aim, integrated point and next action in STATE. Keep the last completed round until the new one closes. Private handoffs add only what cannot live here.
 
-Change a document only when its subject changes. Design in architecture, procedures in runbooks, source facts in the register. Replace obsolete prose. Git keeps history. A short new ADR is for an enduring choice needing a stable citation: decision, why, alternative, reopen condition. Never one per round by default.
+Change a document only when its subject changes. Design in architecture, procedures in runbooks, source facts in `src/sources/KEY/source.ts`, source policy in the register. Replace obsolete prose. Git keeps history. A short new ADR is for an enduring choice needing a stable citation: decision, why, alternative, reopen condition. Never one per round by default.
 
 `npm run records:check` reports reading budgets. A new round needs no new document. Do not evade or silently raise it. A budget increase must name the new information needed, its owner and its bounded entry point; another round is not justification.

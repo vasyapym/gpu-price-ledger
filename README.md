@@ -1,60 +1,20 @@
 # GPU Price Ledger
-
-A GPU price comparison you can trace back to the source. Two independently pinned live editions share one static price sheet: United States (`us-online`, USD) and Moscow (`ru-moscow`, RUB), each with a curated exact-board watchlist and its own historical publication clock.
-
-Suppose one store returns three prices today and another returns a broken page. A naïve importer can make the second store disappear, turn a missing listing into an apparent sale or silently compare today's price with last week's. This project keeps the evidence, the interpretation and the decision to publish separate. It can explain both the prices it shows and the gaps it cannot fill.
-
-**Available now:** reproducible local comparison, daily collection tooling, operator coverage views and a combined US/Moscow static sheet. Live editions are manually published; commissioning, later-day collection, restore and reliability gates remain open. The demo is not a live price feed. [Current gates](docs/STATE.md)
-
+Compare GPU prices and trace each one to its source. Two editions share one static price sheet: US (`us-online`, USD) and Moscow (`ru-moscow`, RUB). Each is a curated list of exact boards with its own ledger and publication clock. A naive importer overwrites yesterday's price; this project keeps the evidence, its interpretation and the decision to publish separate, so it can explain both a price and a gap.
+## Available now
+Ten registered sources (seven US, three Moscow), a local demo, daily collection commands, operator coverage views and the combined sheet. The hourly `daily tick` and its runner in `ops/` are in the code, but the owner has not yet cut over to the new ledgers, so nothing updates automatically. The published sheet comes from the earlier v1 ledgers. Restore and reliability are unproven. [Current state](docs/STATE.md)
 ## Try it locally
-
-Use Node.js 24 and npm. From a checkout with the lockfile:
-
-    npm ci
-    npm run watchlist
-    npm run serve
-
-Open <http://127.0.0.1:3000/> for the comparison or <http://127.0.0.1:3000/coverage> for the operator view. The watchlist command also writes local HTML under `.local/`.
-
-These are **saved or synthetic examples, not today's prices**. The default server, fixture commands and tests use disposable embedded PostgreSQL, ignore an external `DATABASE_URL` and need no store traffic or external database. The fixture view has no live collection schedule.
-
-Other local entry points:
-
-| Command | Purpose |
-| --- | --- |
-| `npm run demo` | Synthetic end-to-end example |
-| `npm run regard` | Single-source saved example with provenance |
-| `npm run watchlist` | Regard and Citilink comparison |
-| `npm run page:manual` | Render the manual empty notice to `.local/public-page/manual.html` |
-| `npm run page:public` | Render the public sheet locally to `.local/public-page/index.html` from accepted publications |
-| `npm run page:sync` | Explicit no-store-traffic sync of the sibling portfolio sheet |
-| `npm run manual:offer -- <add\|list\|remove> ...` | Add, list or remove a manually verified public offer in `data/manual-offers.json` |
-| `npm run validate` | Typecheck, tests and documentation budgets |
-
-`GPU_LEDGER_MARKET` selects `ru-moscow` (default) or `us-online`; `GPU_LEDGER_DEPLOYMENT` defaults to its original deployment. `DATABASE_URL` and `GPU_LEDGER_EVIDENCE_DIR` target the selection. Public composition currently needs both originals (`GPU_LEDGER_OTHER_DATABASE_URL` for the other market). An inactive supplement defers delivery. Manual offers from `data/manual-offers.json` merge into the same market cut; run `page:sync` after editing them. Run writers and sync sequentially; a local sheet write is not deployment. [Operations](docs/operations.md)
-
-## How it fits together
-
-    Capture evidence → interpret claims → publish a complete snapshot
-           │                   │                       │
-           └───────────────────┴───────────────────────┘
-                         PostgreSQL ledger
-                          ↙             ↘
-                 Shopping offers     Coverage and review
-
-Raw live bodies stay in a separate private evidence store per deployment. A snapshot is complete within its declared collection boundary, not necessarily the entire store.
-
-Strict TypeScript, SQL-first PostgreSQL migrations, Kysely and NestJS. Collection runs as a job; HTTP is read-only except explicit operator commands. The design works without an always-on application server. The [architecture map](docs/architecture.md) explains the boundaries and where to change them.
-
+You need Node.js 24 and npm. Run `npm ci`, then `npm run demo` for a synthetic end-to-end run, or `npm run serve` and open <http://127.0.0.1:3000/> or `/coverage`. These are saved and synthetic examples, not today's prices. The demo, default server and tests use a disposable embedded PostgreSQL, ignore `DATABASE_URL` and never contact a store.
+- `npm run page:manual` writes an empty notice to `.local/public-page/manual.html`.
+- `npm run page:public` writes the sheet from accepted publications to `.local/public-page/index.html`; `npm run page:sync` updates the sibling portfolio. Neither contacts a store, and both need both market databases.
+- `npm run manual:offer -- <add|list|remove>` edits `data/manual-offers.json`; run `page:sync` afterwards.
+- `npm run validate` runs the type check, tests and document budgets.
+## How it fits
+Capture evidence → interpret claims → publish a complete snapshot → PostgreSQL ledger → shopping offers and coverage. "Complete" means within the declared collection boundary, not the whole store. Each store is one file, `src/sources/KEY/source.ts`, listed in `src/sources/registry.ts` and pinned by release; ordinary US product pages share the `productPage` reader. The code is strict TypeScript with SQL-first PostgreSQL migrations, Kysely and NestJS. Collection runs as a job, HTTP is read-only, and no application server has to stay up. [Architecture map](docs/architecture.md)
 ## Real operation
+Each market has a persistent direct-session database and a private evidence store: `GPU_LEDGER_US_DATABASE_URL` with `GPU_LEDGER_US_EVIDENCE_DIR`, and `GPU_LEDGER_RU_DATABASE_URL` with `GPU_LEDGER_RU_EVIDENCE_DIR`.
+- `npm run daily -- tick` needs all four. The sheet commands need both database URLs.
+- Single-market commands choose with `GPU_LEDGER_MARKET` (default `ru-moscow`) and use `GPU_LEDGER_EVIDENCE_DIR`; `DATABASE_URL` is their fallback when the market's own URL is unset.
 
-Live operation requires a persistent direct-session database and private evidence per deployment. Neon stores data; it does not collect prices or deploy the sheet. Collection, approval and public delivery are distinct. Fixtures, status and backup manifests do not prove reliability or recovery.
-
-- [Current state and outstanding commissioning gates](docs/STATE.md)
-- [Daily operation, command reference and study reporting](docs/operations.md)
-- [Backup, restore rehearsal and retention](docs/recovery.md)
-- [Source register and evidence](docs/sources/register.md)
-
+Collection, approval and public delivery are separate steps: a local sheet file is not a deployment, and fixtures, status reads and backup manifests do not prove reliability or recovery. See [operations](docs/operations.md), [recovery](docs/recovery.md) and the [source register](docs/sources/register.md).
 ## Development
-
-Improvements ship in focused rounds. [Working instructions](AGENTS.md) describe the workflow; Git records the outcomes. The current architecture links to the original decision records by subject.
+Work runs in focused rounds: [working instructions](AGENTS.md). Git records outcomes, and the architecture page links decisions by subject.
