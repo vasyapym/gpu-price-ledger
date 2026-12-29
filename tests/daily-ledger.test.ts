@@ -2040,3 +2040,65 @@ test('review digest binds evidence; unavailable evidence blocks approve but allo
     await setup.cleanup();
   }
 });
+
+test('owner override retries a non-retryable failed attempt and records a policy_change decision', async () => {
+  const setup = await setupSim({
+    start: '2026-12-19T06:30:00.000Z',
+    safetyPolicy: { ...FAST_SAFETY, maxDispatchesPerKey: 1, maxReservationsPerMoscowDate: 20 },
+  });
+  try {
+    await enrollBoth(setup);
+    let failRegardOnce = true;
+    const acquisition = makeAcquisition((input) => {
+      if (input.request.productId === '795365' && failRegardOnce) {
+        failRegardOnce = false;
+        return { kind: 'transport_error', code: 'CONNECT', bytesRead: null, retryable: false };
+      }
+      return pageBytes(input.request.productId).then((bytes) => responseBytes(input, bytes));
+    });
+    const first = await collect(setup, acquisition);
+    const regardResult = first.results.find((row) => row.sourceKey === 'regard')!;
+    assert.equal(regardResult.status, 'failed');
+    assert.equal(regardResult.reasonCode, 'CONNECT');
+    const failedRun = await sql<{ id: string; retryable: boolean }>`
+      select r.id::text, r.retryable from run r join scope s on s.id=r.scope_id join source src on src.id=s.source_id
+      where src.key='regard' order by r.id desc limit 1
+    `.execute(setup.db);
+    assert.equal(failedRun.rows[0]?.retryable, false);
+
+    const denied = await runSim(setup, (session) =>
+      retryFailedDailyRun(session, setup.ctx, { acquisition }, { runId: failedRun.rows[0]!.id }),
+    );
+    assert.equal(denied.status, 'skipped');
+    assert.equal(denied.reasonCode, 'RETRY_INELIGIBLE');
+
+    const retried = await runSim(setup, (session) =>
+      retryFailedDailyRun(
+        session,
+        setup.ctx,
+        { acquisition },
+        {
+          runId: failedRun.rows[0]!.id,
+          ownerOverride: { actor: 'owner', reason: 'manual retry after network recovery' },
+        },
+      ),
+    );
+    assert.equal(retried.status, 'review_required');
+    assert.equal(retried.attempt, 2);
+    assert.notEqual(retried.runId, failedRun.rows[0]?.id);
+    const decisions = await sql<{ actor: string; reason: string; detail: unknown }>`
+      select actor, reason, detail from ledger_decision where action='policy_change' order by id desc limit 1
+    `.execute(setup.db);
+    const decision = decisions.rows[0];
+    assert.equal(decision?.actor, 'owner');
+    assert.equal(decision?.reason, 'manual retry after network recovery');
+    const detail = decision?.detail as Record<string, unknown>;
+    assert.equal(detail.kind, 'owner_authorized_retry_override');
+    assert.equal(detail.origin, 'https://www.regard.ru');
+    assert.equal(detail.runId, failedRun.rows[0]?.id);
+    assert.equal(detail.priorReasonCode, 'CONNECT');
+    assert.ok(detail.priorNextAllowedAt === null || typeof detail.priorNextAllowedAt === 'string');
+  } finally {
+    await setup.cleanup();
+  }
+});

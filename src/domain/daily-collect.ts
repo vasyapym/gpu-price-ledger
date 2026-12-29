@@ -2307,7 +2307,7 @@ export async function retryFailedDailyRun(
   runtime: CollectionRuntime,
   input: {
     runId: string;
-    cooldownOverride?: { actor: string; reason: string };
+    ownerOverride?: { actor: string; reason: string };
   },
 ): Promise<AttemptResult> {
   const priorRunId = input.runId;
@@ -2378,7 +2378,7 @@ export async function retryFailedDailyRun(
   if (blockingAttempt) return skippedResult({ ...prior, localDate: prior.localDate ?? '' }, 'RETRY_INELIGIBLE');
 
   let clearedInterruption = false;
-  const cooldownOverride = input.cooldownOverride;
+  const ownerOverride = input.ownerOverride;
   if (!prior.retryable) {
     if (prior.reasonCode === 'INTERRUPTED') {
       const clear = await sql<{ ok: boolean }>`
@@ -2391,7 +2391,7 @@ export async function retryFailedDailyRun(
       `.execute(session.db);
       clearedInterruption = clear.rows[0]?.ok === true;
     }
-    if (!clearedInterruption && !(cooldownOverride && prior.reasonCode === 'HTTP_429')) {
+    if (!clearedInterruption && !ownerOverride) {
       return skippedResult({ ...prior, localDate: prior.localDate ?? '' }, 'RETRY_INELIGIBLE');
     }
   }
@@ -2425,13 +2425,10 @@ export async function retryFailedDailyRun(
   const policy = boundary.policy.safety;
   const expected = boundary.expectedRequests;
   const origins = [...new Set(expected.map((request) => request.origin))];
-  if (cooldownOverride) {
-    if (prior.reasonCode !== 'HTTP_429' || prior.retryable) {
-      return skippedResult({ ...prior, localDate: priorLocalDate }, 'RETRY_INELIGIBLE');
-    }
-    const actor = cooldownOverride.actor.trim();
-    const reason = cooldownOverride.reason.trim();
-    if (!actor || !reason) throw new DailyError('INVALID_USAGE', 'cooldown override needs actor and reason');
+  if (ownerOverride && !prior.retryable) {
+    const actor = ownerOverride.actor.trim();
+    const reason = ownerOverride.reason.trim();
+    if (!actor || !reason) throw new DailyError('INVALID_USAGE', 'owner override needs actor and reason');
     const overrideOrigin = new URL(ctx.config.sources[sourceKey]!.homepage).origin;
     if (!origins.includes(overrideOrigin)) throw new DailyError('CONFIG_DRIFT', 'override origin is not reviewed');
     await session.transaction(async (trx) => {
@@ -2460,9 +2457,10 @@ export async function retryFailedDailyRun(
           new_publication_id: null,
           expected_publication_id: null,
           detail: {
-            kind: 'owner_authorized_cooldown_override',
+            kind: 'owner_authorized_retry_override',
             origin: overrideOrigin,
             runId: priorRunId,
+            priorReasonCode: prior.reasonCode,
             priorNextAllowedAt: safety.rows[0]?.next_allowed_text ?? null,
           },
         })

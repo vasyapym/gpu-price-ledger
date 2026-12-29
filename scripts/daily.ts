@@ -792,14 +792,14 @@ async function commandRetry(options: Record<string, string>) {
   const evidenceDir = requireEvidenceDir();
   const acquisition = createLiveAcquisition(config);
   const reporter = createForegroundReporter(config);
-  let cooldownOverride: { actor: string; reason: string } | undefined;
-  if (options['override-cooldown'] === 'true') {
-    cooldownOverride = {
+  let ownerOverride: { actor: string; reason: string } | undefined;
+  if (options['override-policy'] === 'true' || options['override-cooldown'] === 'true') {
+    ownerOverride = {
       actor: requireNonBlank(options.actor, '--actor'),
       reason: requireNonBlank(options.reason, '--reason'),
     };
   } else if (options.actor !== undefined || options.reason !== undefined) {
-    fail('INVALID_USAGE', '--actor and --reason require --override-cooldown');
+    fail('INVALID_USAGE', '--actor and --reason require --override-policy (or --override-cooldown)');
   }
   const opened = await runWithWriterSession(
     url,
@@ -817,7 +817,7 @@ async function commandRetry(options: Record<string, string>) {
         session,
         ctx,
         { acquisition },
-        { runId, ...(cooldownOverride ? { cooldownOverride } : {}) },
+        { runId, ...(ownerOverride ? { ownerOverride } : {}) },
       );
     },
   );
@@ -1081,9 +1081,9 @@ async function main(): Promise<{ exitCode: number; body: Record<string, unknown>
     case 'retry': {
       const options = parseOptions(
         rest,
-        ['live', 'run-id', 'actor', 'reason', 'override-cooldown'],
+        ['live', 'run-id', 'actor', 'reason', 'override-policy', 'override-cooldown'],
         ['live', 'run-id'],
-        ['live', 'override-cooldown'],
+        ['live', 'override-policy', 'override-cooldown'],
       );
       return commandRetry(options);
     }
