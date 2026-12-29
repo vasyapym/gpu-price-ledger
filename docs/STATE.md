@@ -7,7 +7,7 @@ Five curated exact-board GPU editions share one static sheet: US (`us-online`, U
 - **Step 5, automatic updates: cutover ran 2026-12-28.** `daily tick`, the host lock and the `ops/tick.*` runner landed in `fd0216a`, `6073cc1`, `9fc350d` and `c4169b6`. Both ledgers were migrated, provisioned and evidence-bound; 10 sources admitted by tick; 4 US and 1 Moscow baselines approved; LaunchAgent installed; first v2 sheet synced with 5 offers. Later-day reliability and backup gates stay open.
 - **Step 6, documents: done** with this change. ADR 0015 supersedes 0014 and the membership rule of 0013, ADR 0012 records its replay exception as removed, and the register points to the code.
 - **Next:** approve KR `compuzone` and US `jarhearts`, `wantechnologies`, `valenceconnected` baselines; full local-day windows (`opens_local` 00:00) enrolled from 2026-12-30 for RU/TW/KR/JP, 2026-12-31 for US; `daily tick` runs daily at 13:05 MSK while the Mac is awake ([operations](operations.md)).
-- **Release 2 (cutover 12-31 13:20 MSK, starts 2027-01-01):** adds RTX 5070 12GB (`rtx-5070-12gb-gddr7-desktop`) at Regard, Citilink, Jar Hearts, PCNation, PC Koubou and Compuzone; review baselines 2027-01-01.
+- **Release 2 (pushed 12-29; starts 12-31 RU/JP/KR, 01-01 US):** adds RTX 5070 12GB (`rtx-5070-12gb-gddr7-desktop`) at Regard, Citilink, Jar Hearts, PCNation, PC Koubou and Compuzone; baselines reviewed 12-31/01-01.
 - **v1:** old ledgers are a read-only archive reachable only from tag `ledger-v1`; current code refuses those databases. On 2026-12-28 `main` (`c6e3c48`) and the tag were pushed to origin.
 - These are R8's step numbers. Older project gates for live operation and public export stay open.
 ## Last round
