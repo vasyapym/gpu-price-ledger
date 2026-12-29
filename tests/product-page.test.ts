@@ -272,3 +272,27 @@ test('jsonLdProduct refuses two Products, an AggregateOffer, a foreign seller or
     }
   }
 });
+
+test('jsonLdProduct resolves an @id seller reference and refuses a foreign organization', () => {
+  const graphFor = (name: string) => ({
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        ...BASE_LD,
+        offers: { ...BASE_OFFER, seller: { '@id': 'https://www.test-store.example/#organization' } },
+      },
+      {
+        '@type': ['Organization', 'OnlineStore'],
+        '@id': 'https://www.test-store.example/#organization',
+        name,
+        url: 'https://www.test-store.example/',
+      },
+    ],
+  });
+  const ok = decode(read, htmlWith({ ld: graphFor(STORE_NAME) }));
+  assert.deepEqual(ok.issues, []);
+  assert.equal(ok.rows.length, 1);
+  const foreign = decode(read, htmlWith({ ld: graphFor('Foreign Store') }));
+  assert.equal(foreign.rows.length, 0);
+  assert.ok(foreign.issues.some((issue) => issue.code === 'SELLER_SEMANTICS_CHANGED'));
+});

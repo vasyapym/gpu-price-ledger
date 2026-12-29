@@ -3,7 +3,7 @@
 Two curated exact-board GPU editions share one static sheet: US (`us-online`, USD) and Moscow (`ru-moscow`, RUB). Each has its own ledger and publication clock.
 ## Now
 **Round R8 is closed (2026-12-28); step 4 stays open.** Aim: more sources and automatic updates, on one v2 ledger per market ([ADR 0015](decisions/0015-source-releases-one-ledger-per-market.md)). The v2 code ran live at cutover on 2026-12-28.
-- **Step 4, new stores: OPEN.** `cd1bac5` added `productPage`, PCNation, SabrePC and Aztek Computers: three of at least four. The registry has 10 sources, 7 US and 3 Moscow.
+- **Step 4, new stores: done (6 admitted in code).** `cd1bac5` added `productPage`, PCNation, SabrePC and Aztek Computers; the current change adds Jar Hearts, WAN Technologies and Valence Connected. The registry has 13 sources, 10 US and 3 Moscow; the three newest US sources enroll on the next tick and need baseline approval.
 - **Step 5, automatic updates: cutover ran 2026-12-28.** `daily tick`, the host lock and the `ops/tick.*` runner landed in `fd0216a`, `6073cc1`, `9fc350d` and `c4169b6`. Both ledgers were migrated, provisioned and evidence-bound; 10 sources admitted by tick; 4 US and 1 Moscow baselines approved; LaunchAgent installed; first v2 sheet synced with 5 offers. Later-day reliability and backup gates stay open.
 - **Step 6, documents: done** with this change. ADR 0015 supersedes 0014 and the membership rule of 0013, ADR 0012 records its replay exception as removed, and the register points to the code.
 - **Next:** admit at least one more store (step 4); `daily tick` runs hourly while the Mac is awake ([operations](operations.md)).

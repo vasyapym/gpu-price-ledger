@@ -23,10 +23,37 @@ export function shownText(page: UsPage, match: (el: DomElement) => boolean): str
   const texts = [...new Set(findAll(page.document, match).map((el) => collapsedVisibleText(el)))];
   return texts.length === 1 && texts[0] ? texts[0] : null;
 }
+function jsonLdReferenceName(roots: readonly unknown[], id: string): string | null {
+  const visit = (value: unknown, depth: number): string | null => {
+    if (depth > 8) return null;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const found = visit(item, depth + 1);
+        if (found !== null) return found;
+      }
+      return null;
+    }
+    if (!isRecord(value)) return null;
+    if (value['@id'] === id && typeof value['name'] === 'string') {
+      return nonBlank(value['name'], 256);
+    }
+    for (const child of Object.values(value)) {
+      const found = visit(child, depth + 1);
+      if (found !== null) return found;
+    }
+    return null;
+  };
+  for (const root of roots) {
+    const found = visit(root, 0);
+    if (found !== null) return found;
+  }
+  return null;
+}
 /** The one JSON-LD Product with its one Offer. Structural problems go to page.issues. */
 export function jsonLdProduct(page: UsPage) {
   const add = (code: string, locator: string, detail: string): void => { page.issues.push({ code, severity: 'row', locator: `jsonld:${locator}`, detail }); };
-  const products = collectJsonLdProducts(parseJsonLdScripts(page.inert, page.issues));
+  const roots = parseJsonLdScripts(page.inert, page.issues);
+  const products = collectJsonLdProducts(roots);
   if (products.length !== 1) add('STRUCTURE_UNRECOGNIZED', 'Product', `expected one Product, found ${products.length}`);
   const product: JsonRecord = products[0] ?? {};
   const { offers, unsupported } = flattenOffers(product['offers']);
@@ -35,7 +62,12 @@ export function jsonLdProduct(page: UsPage) {
   const url = nonBlank(offer['url'], 2048);
   if (offer['url'] !== undefined && (url === null || resolveHttpUrl(url, page.capture.finalUrl) !== page.route.url)) add('PRODUCT_URL_MISMATCH', 'offers.url', 'Offer URL is not the reviewed route');
   const seller = offer['seller'] ?? null;
-  if (seller !== null && nonBlank(isRecord(seller) ? seller['name'] : seller, 256)?.toLowerCase() !== page.storeName.toLowerCase()) add('SELLER_SEMANTICS_CHANGED', 'offers.seller', 'Offer seller is not the store itself');
+  const sellerName = seller === null
+    ? null
+    : isRecord(seller)
+      ? nonBlank(seller['name'], 256) ?? (typeof seller['@id'] === 'string' ? jsonLdReferenceName(roots, seller['@id']) : null)
+      : nonBlank(seller, 256);
+  if (seller !== null && sellerName?.toLowerCase() !== page.storeName.toLowerCase()) add('SELLER_SEMANTICS_CHANGED', 'offers.seller', 'Offer seller is not the store itself');
   const validity = evaluatePriceValidUntil(offer['priceValidUntil'], page.capture, page.scope.timezone);
   if (validity !== 'valid') add(validity === 'expired' ? 'PRICE_EXPIRED' : 'PRICE_SEMANTICS_CHANGED', 'offers.priceValidUntil', `Offer validity is ${validity}`);
   const id = (v: unknown): string | null => nonBlank(typeof v === 'number' ? String(v) : v, 128);
