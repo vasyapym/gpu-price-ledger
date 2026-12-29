@@ -17,10 +17,10 @@
     <key>PATH</key>
     <string>__NODE_BIN__:/usr/bin:/bin:/usr/sbin:/sbin</string>
   </dict>
-  <key>RunAtLoad</key>
-  <true/>
   <key>StartCalendarInterval</key>
   <dict>
+    <key>Hour</key>
+    <integer>13</integer>
     <key>Minute</key>
     <integer>5</integer>
   </dict>

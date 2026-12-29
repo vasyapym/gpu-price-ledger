@@ -19,7 +19,7 @@ Feasibility, permission to collect, transport, interpretation and permission to 
 - Boundary: evidence keeps its identity, provenance and retention. Replay changes understanding, not observation time, and a database dump is not an evidence backup. A decoder must not accept a missing region, widen scope or treat HTTP success as publication.
 ## Calendar and publication
 Enrollment declares intended dates in the market's own zone. A slot is not an attempt, and an attempt is not a publication; a retry does not make a new date. Safety limits apply per origin. A policy change is a versioned decision.
-- Tick: `tick.ts` runs markets and sources one after another, enrolls a release never enrolled, and leaves review and retry to people. `ops/tick.sh` and `ops/tick.plist` run it hourly from separate clones. Tests: `tests/tick.test.ts`, `tests/ops-tick.test.ts`.
+- Tick: `tick.ts` runs markets and sources one after another, enrolls a release never enrolled, and leaves review and retry to people. `ops/tick.sh` and `ops/tick.plist` run it daily at 13:05 MSK from separate clones. Tests: `tests/tick.test.ts`, `tests/ops-tick.test.ts`.
 - Locks: `writer-session.ts` (`runWithWriterSession`) allows one writer per database; `scripts/lib/host-lock.ts` allows one publishing command per host (`tests/host-lock.test.ts`). Disabling a source works while either is busy.
 - Ledger: `daily-calendar.ts`, `daily-ledger.ts` (`provisionReviewedLedger`, `enrollSources`, `disableSourceStandalone`), `0002_daily_ledger.sql`, `0003_live_watchlist.sql`, `tests/daily-ledger.test.ts`. Saved and synthetic input: `ingest.ts`, `scripts/lib/fixture-serve.ts`, `tests/vertical.test.ts`.
 - Review: `daily-review.ts` (`inspectInterpretation`, `reviewInterpretation`) binds a decision to one interpretation and digest; `publication.ts` (`publishTx`) protects a replacement against intervening publications. A snapshot is published only when its declared boundary is complete, so nobody sees a partly replaced assortment.
@@ -32,7 +32,7 @@ Fixture and simulation time is not operational time. Demos and tests use disposa
 - Migrations `0001`–`0004` are in `db/migrations/`: `src/db/migrate.ts`, `scripts/cli.ts`, `tests/migration-cli.test.ts`.
 - Backup: `scripts/lib/logical-backup.ts`, `scripts/restore-rehearsal.ts`, `tests/operations-recovery.test.ts`. Component tests are not a restore; see [recovery](recovery.md). New state needed to reproduce a published result needs its own retention and recovery proof.
 ## Why these choices
-Start with [0015](decisions/0015-source-releases-one-ledger-per-market.md): one ledger per market, pinned source releases and the hourly tick. It supersedes [0014](decisions/0014-supplemental-acquisition-deployment-and-common-market-cut.md) and the deployment, connection and membership rules of 0013; the market, lane and sheet rules of 0013 stand.
+Start with [0015](decisions/0015-source-releases-one-ledger-per-market.md): one ledger per market, pinned source releases and the daily tick. It supersedes [0014](decisions/0014-supplemental-acquisition-deployment-and-common-market-cut.md) and the deployment, connection and membership rules of 0013; the market, lane and sheet rules of 0013 stand.
 
 Read by question, not number. An ADR can contain an enduring decision, a proposed design and observations made at its implementation gate. Those have different lifetimes. Its “next”, “not run” and verification statements are not today's operator state. Later explicit decisions supersede earlier ones within their scope.
 

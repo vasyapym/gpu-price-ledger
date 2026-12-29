@@ -6,7 +6,7 @@ Five curated exact-board GPU editions share one static sheet: US (`us-online`, U
 - **Step 4, new stores: done (6 admitted in code).** `cd1bac5` added `productPage`, PCNation, SabrePC and Aztek Computers; the current change adds Jar Hearts, WAN Technologies and Valence Connected. The registry has 17 sources: 10 US, 3 Moscow, 1 Taiwan (`sinya`), 1 Korea (`compuzone`) and 2 Japan (`pckoubou`, `dospara`). TW/KR/JP ledgers are live; first baselines approved 2026-12-29 (Korea by GTIN/name identity).
 - **Step 5, automatic updates: cutover ran 2026-12-28.** `daily tick`, the host lock and the `ops/tick.*` runner landed in `fd0216a`, `6073cc1`, `9fc350d` and `c4169b6`. Both ledgers were migrated, provisioned and evidence-bound; 10 sources admitted by tick; 4 US and 1 Moscow baselines approved; LaunchAgent installed; first v2 sheet synced with 5 offers. Later-day reliability and backup gates stay open.
 - **Step 6, documents: done** with this change. ADR 0015 supersedes 0014 and the membership rule of 0013, ADR 0012 records its replay exception as removed, and the register points to the code.
-- **Next:** admit at least one more store (step 4); `daily tick` runs hourly while the Mac is awake ([operations](operations.md)).
+- **Next:** admit at least one more store (step 4); `daily tick` runs daily at 13:05 MSK while the Mac is awake ([operations](operations.md)).
 - **v1:** old ledgers are a read-only archive reachable only from tag `ledger-v1`; current code refuses those databases. On 2026-12-28 `main` (`c6e3c48`) and the tag were pushed to origin.
 - These are R8's step numbers. Older project gates for live operation and public export stay open.
 ## Last round
