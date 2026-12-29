@@ -211,12 +211,14 @@ test('each market exposes distinct database and evidence root env names; single-
     'us-online': undefined,
     'ru-moscow': 'postgresql://ru@localhost/ru',
     'tw-online': undefined,
+    'kr-online': undefined,
     'jp-online': undefined,
   });
   assert.deepEqual(marketDatabaseUrlsFromEnv({ DATABASE_URL: 'postgresql://fallback@localhost/fallback' }), {
     'us-online': undefined,
     'ru-moscow': undefined,
     'tw-online': undefined,
+    'kr-online': undefined,
     'jp-online': undefined,
   });
 });

@@ -85,6 +85,18 @@ export const copy = {
     product: 'View product',
     taxes: { included: 'Tax included', excluded: 'Tax excluded', unknown: 'Tax treatment unknown' },
   },
+  'kr-online': {
+    language: 'en',
+    asOf: 'As of',
+    checked: 'Checked',
+    seller: 'Sold by',
+    shipping: 'Shipping',
+    shippingUnknown: 'Shipping unknown',
+    noPrice: 'No price',
+    empty: 'No verified prices in this edition.',
+    product: 'View product',
+    taxes: { included: 'Tax included', excluded: 'Tax excluded', unknown: 'Tax treatment unknown' },
+  },
   'jp-online': {
     language: 'en',
     asOf: 'As of',

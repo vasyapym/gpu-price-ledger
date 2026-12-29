@@ -77,6 +77,7 @@ export function verifyMarketRegion(
   if (marketKey === 'ru-moscow') return moscowOnlyRegion(regionEvidence, attrs, scopeRegion);
   if (marketKey === 'us-online') return usOnlineRegion(regionEvidence, attrs, scopeRegion);
   if (marketKey === 'tw-online') return twOnlineRegion(regionEvidence, attrs, scopeRegion);
+  if (marketKey === 'kr-online') return krOnlineRegion(regionEvidence, attrs, scopeRegion);
   if (marketKey === 'jp-online') return jpOnlineRegion(regionEvidence, attrs, scopeRegion);
   return regionEvidence === scopeRegion
     ? { ok: true, region: scopeRegion }

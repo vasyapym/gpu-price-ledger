@@ -28,6 +28,8 @@ export interface ProductReading {
   tax: Tax;
   /** The page text that proves this country's store, or null. */
   regionEvidence: string | null;
+  /** Alternative exact identity evidence when the shop does not print the global MPN (owner-approved: GTIN/name). */
+  gtin?: Seen<string>;
   attrs?: Readonly<Record<string, string>>;
 }
 
@@ -68,7 +70,7 @@ export function jsonLdProduct(page: IntlPage) {
 
 const NOT_NEW = /\b(refurbished|renewed|open[ -]?box|pre-owned|used)\b|中古|整備済|リファービッシュ|중고|리퍼/i;
 
-function assemble(page: IntlPage, r: ProductReading): Page {
+function assemble(page: IntlPage, r: ProductReading, identity?: { gtin?: string; namePatterns?: readonly RegExp[] }): Page {
   const { route, issues, market } = page;
   const fail = (code: string, field: string, detail: string): void => {
     issues.push({ code, severity: 'row', locator: `reading:${field}`, detail });
@@ -81,13 +83,37 @@ function assemble(page: IntlPage, r: ProductReading): Page {
     return null;
   }
   const productId = one('productId', r.productId, String, 'PRODUCT_MISMATCH', 'IDENTITY_EVIDENCE_CONFLICT');
-  const mpn = one('mpn', r.mpn, (v) => normalizeMpn(v), 'PRODUCT_MISMATCH', 'IDENTITY_EVIDENCE_CONFLICT');
   const price = one('price', r.price, (v) => v.minor, 'PRICE_INVALID', 'PRICE_CONFLICT');
   const currency = one('currency', r.currency, String, 'PRICE_SEMANTICS_CHANGED');
   const stock = one('stock', r.stock, String, 'AVAILABILITY_UNKNOWN');
   const condition = one('condition', r.condition, String, 'CONDITION_UNKNOWN');
   if (productId !== null && productId !== route.productId) fail('PRODUCT_MISMATCH', 'productId', 'not the reviewed product ID');
-  if (mpn !== null && normalizeMpn(mpn) !== normalizeMpn(route.mpn)) fail('PRODUCT_MISMATCH', 'mpn', 'not the reviewed MPN');
+  const mpnValues = r.mpn.filter((v): v is string => v !== null);
+  const mpnMatch =
+    mpnValues.length === r.mpn.length &&
+    mpnValues.length > 0 &&
+    mpnValues.every((v) => normalizeMpn(v ?? '') === normalizeMpn(route.mpn));
+  const gtinValues = (r.gtin ?? []).filter((v): v is string => v !== null);
+  const gtinMatch =
+    identity?.gtin !== undefined &&
+    r.gtin !== undefined &&
+    gtinValues.length === r.gtin.length &&
+    gtinValues.length > 0 &&
+    gtinValues.every((v) => (v ?? '').replace(/\D/g, '') === identity.gtin!.replace(/\D/g, ''));
+  const nameMatch =
+    identity?.namePatterns !== undefined &&
+    identity.namePatterns.length > 0 &&
+    r.title !== null &&
+    identity.namePatterns.every((pattern) => pattern.test(r.title!));
+  const alternateConfigured = identity?.gtin !== undefined || identity?.namePatterns !== undefined;
+  let identityBasis: string;
+  if (mpnMatch) identityBasis = 'mpn';
+  else if (alternateConfigured && gtinMatch && nameMatch) identityBasis = `gtin:${identity!.gtin},name:${identity!.namePatterns!.map((p) => p.source).join('|')}`;
+  else if (alternateConfigured && identity?.gtin === undefined && nameMatch) identityBasis = `name:${identity!.namePatterns!.map((p) => p.source).join('|')}`;
+  else {
+    fail('PRODUCT_MISMATCH', 'mpn', 'not the reviewed MPN or approved GTIN/name');
+    identityBasis = '';
+  }
   if (currency !== null && currency !== market.currency) fail('PRICE_SEMANTICS_CHANGED', 'currency', `explicit ${market.currency} required`);
   if (stock === 'unknown') fail('AVAILABILITY_UNKNOWN', 'stock', 'recognized availability required');
   if ((condition !== null && condition !== 'new') || NOT_NEW.test(r.title ?? '')) fail('CONDITION_UNKNOWN', 'condition', 'explicit new condition required');
@@ -107,7 +133,8 @@ function assemble(page: IntlPage, r: ProductReading): Page {
     attrs: {
       ...r.attrs,
       productId: route.productId,
-      printedMpn: mpn ?? '',
+      printedMpn: mpnValues[0] ?? '',
+      identityBasis,
       regionStatus: 'verified',
       regionBasis: r.regionEvidence,
     },
@@ -129,11 +156,12 @@ export function intlProductPage(o: {
   storeName: string;
   market: Market;
   read: ReadProduct;
+  identity?: { gtin?: string; namePatterns?: readonly RegExp[] };
 }): (version: string) => Adapter {
   const extract = (ctx: IntlExtractionContext): Page => {
     const page: IntlPage = { ...ctx, storeName: o.storeName, issues: [] };
     const reading = o.read(page);
-    return page.issues.length > 0 ? pageFromIssues(page.issues, null) : assemble(page, reading);
+    return page.issues.length > 0 ? pageFromIssues(page.issues, null) : assemble(page, reading, o.identity);
   };
   return (version) => ({
     key: o.request.sellerKey,

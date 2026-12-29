@@ -37,7 +37,9 @@ export async function createLiveMarketFixture(
           ? LEDGER_TEST_KEYS
           : marketKey === 'tw-online'
             ? ['sinya']
-            : ['pckoubou', 'dospara'],
+            : marketKey === 'kr-online'
+              ? ['compuzone']
+              : ['pckoubou', 'dospara'],
     );
     const clock = new SimulationClock('2026-12-20T15:00:00.000Z');
     const opened = await runWithWriterSession(
@@ -372,9 +374,11 @@ export async function insertSlot(
             ? 'US-online'
             : fixture.marketKey === 'tw-online'
               ? 'TW-online'
-              : fixture.marketKey === 'jp-online'
-                ? 'JP-online'
-                : (market.region ?? '')),
+              : fixture.marketKey === 'kr-online'
+                ? 'KR-online'
+                : fixture.marketKey === 'jp-online'
+                  ? 'JP-online'
+                  : (market.region ?? '')),
         locator: 'fixture:projection',
       };
       const stage = await trx

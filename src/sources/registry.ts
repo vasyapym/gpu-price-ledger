@@ -19,6 +19,7 @@ import { source as valenceconnected } from './valenceconnected/source.js';
 import { source as sinya } from './sinya/source.js';
 import { source as pckoubou } from './pckoubou/source.js';
 import { source as dospara } from './dospara/source.js';
+import { source as compuzone } from './compuzone/source.js';
 
 /** The only list of sources. Order = sources.lock.json line order (tested). */
 export const SOURCES: readonly SourceDefinition[] = Object.freeze([
@@ -38,6 +39,7 @@ export const SOURCES: readonly SourceDefinition[] = Object.freeze([
   sinya,
   pckoubou,
   dospara,
+  compuzone,
 ]);
 
 /** Printed column order of the RF-only sheet and of the archival notice of 2026-12-20: the two

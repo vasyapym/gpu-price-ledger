@@ -595,6 +595,7 @@ test('combined projection uses canonical market order independent of selector an
   const rf = await createLiveMarketFixture('ru-moscow');
   const us = await createLiveMarketFixture('us-online');
   const tw = await createLiveMarketFixture('tw-online');
+  const kr = await createLiveMarketFixture('kr-online');
   const jp = await createLiveMarketFixture('jp-online');
   try {
     const rfSlot = '2026-04-01T15:00:00.000Z';
@@ -627,11 +628,19 @@ test('combined projection uses canonical market order independent of selector an
       verifiedAt: '2026-04-07T15:00:00.000Z',
       offers: [{ boardSlug: 'palit-rtx3060-infinity-2-oc-12gb', priceMinor: '71800' }],
     });
+    await insertSlot(kr, {
+      sourceKey: 'compuzone',
+      scheduledFor: '2026-04-08T15:00:00.000Z',
+      publishedAt: '2026-04-08T16:00:00.000Z',
+      verifiedAt: '2026-04-08T15:00:00.000Z',
+      offers: [{ boardSlug: 'asus-dual-rtx5060ti-o16g', priceMinor: '1352490' }],
+    });
 
     const urls = {
       'us-online': us.target.url,
       'ru-moscow': rf.target.url,
       'tw-online': tw.target.url,
+      'kr-online': kr.target.url,
       'jp-online': jp.target.url,
     };
 
@@ -647,6 +656,7 @@ test('combined projection uses canonical market order independent of selector an
         ['us-online', '2026-04-05T16:00:00.000Z'],
         ['ru-moscow', '2026-04-01T16:00:00.000Z'],
         ['tw-online', '2026-04-06T16:00:00.000Z'],
+        ['kr-online', '2026-04-08T16:00:00.000Z'],
         ['jp-online', '2026-04-07T16:00:00.000Z'],
       ],
     );
@@ -661,7 +671,7 @@ test('combined projection uses canonical market order independent of selector an
     assert.equal(fromUs.selectedMarketKey, 'us-online');
     assert.deepEqual(
       fromUs.markets.map((market) => market.market.key),
-      ['us-online', 'ru-moscow', 'tw-online', 'jp-online'],
+      ['us-online', 'ru-moscow', 'tw-online', 'kr-online', 'jp-online'],
     );
     assert.deepEqual(fromUs.markets, fromRf.markets);
 
@@ -716,7 +726,8 @@ test('combined projection uses canonical market order independent of selector an
         'us-online': rf.target.url,
         'ru-moscow': us.target.url,
         'tw-online': jp.target.url,
-        'jp-online': tw.target.url,
+        'kr-online': tw.target.url,
+        'jp-online': kr.target.url,
       },
       selectedMarketKey: 'us-online',
     });
@@ -727,6 +738,7 @@ test('combined projection uses canonical market order independent of selector an
       assert.match(swapped.message, /us-online: LEDGER_PROFILE_MISMATCH/);
       assert.match(swapped.message, /ru-moscow: LEDGER_PROFILE_MISMATCH/);
       assert.match(swapped.message, /tw-online: LEDGER_PROFILE_MISMATCH/);
+      assert.match(swapped.message, /kr-online: LEDGER_PROFILE_MISMATCH/);
       assert.match(swapped.message, /jp-online: LEDGER_PROFILE_MISMATCH/);
       assert.deepEqual(
         swapped.markets.map((market) => [market.marketKey, market.status]),
@@ -734,6 +746,7 @@ test('combined projection uses canonical market order independent of selector an
           ['us-online', 'failed'],
           ['ru-moscow', 'failed'],
           ['tw-online', 'failed'],
+          ['kr-online', 'failed'],
           ['jp-online', 'failed'],
         ],
       );
@@ -747,6 +760,7 @@ test('combined projection uses canonical market order independent of selector an
         'us-online': 'postgres://postgres:postgres@127.0.0.1:1/postgres',
         'ru-moscow': rf.target.url,
         'tw-online': tw.target.url,
+        'kr-online': kr.target.url,
         'jp-online': jp.target.url,
       },
       selectedMarketKey: 'ru-moscow',
@@ -776,6 +790,7 @@ test('combined projection uses canonical market order independent of selector an
           ['us-online', 'no-publication'],
           ['ru-moscow', 'edition'],
           ['tw-online', 'edition'],
+          ['kr-online', 'edition'],
           ['jp-online', 'edition'],
         ],
       );
@@ -784,6 +799,7 @@ test('combined projection uses canonical market order independent of selector an
     await rf.cleanup();
     await us.cleanup();
     await tw.cleanup();
+    await kr.cleanup();
     await jp.cleanup();
   }
 });

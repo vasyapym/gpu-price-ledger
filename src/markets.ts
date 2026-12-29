@@ -1,4 +1,4 @@
-export type MarketKey = 'us-online' | 'ru-moscow' | 'tw-online' | 'jp-online';
+export type MarketKey = 'us-online' | 'ru-moscow' | 'tw-online' | 'kr-online' | 'jp-online';
 
 export interface Market {
   readonly key: MarketKey;
@@ -54,6 +54,19 @@ export const MARKETS: readonly Market[] = Object.freeze([
     requestHeaders: { 'Accept-Language': 'zh-TW,zh;q=0.9,en;q=0.8' },
     databaseEnv: 'GPU_LEDGER_TW_DATABASE_URL',
     evidenceRootEnv: 'GPU_LEDGER_TW_EVIDENCE_DIR',
+  },
+  {
+    key: 'kr-online',
+    country: 'KR',
+    region: null,
+    displayName: 'Korea',
+    tz: 'Asia/Seoul',
+    currency: 'KRW',
+    locale: 'ko-KR',
+    channel: 'web',
+    requestHeaders: { 'Accept-Language': 'ko-KR,ko;q=0.9,en;q=0.8' },
+    databaseEnv: 'GPU_LEDGER_KR_DATABASE_URL',
+    evidenceRootEnv: 'GPU_LEDGER_KR_EVIDENCE_DIR',
   },
   {
     key: 'jp-online',

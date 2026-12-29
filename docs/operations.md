@@ -44,6 +44,8 @@ GPU_LEDGER_RU_DATABASE_URL='RU_DIRECT_SESSION_URL'
 GPU_LEDGER_RU_EVIDENCE_DIR='/ABSOLUTE/PRIVATE/evidence-ru'
 GPU_LEDGER_TW_DATABASE_URL='TW_DIRECT_SESSION_URL'
 GPU_LEDGER_TW_EVIDENCE_DIR='/ABSOLUTE/PRIVATE/evidence-tw'
+GPU_LEDGER_KR_DATABASE_URL='KR_DIRECT_SESSION_URL'
+GPU_LEDGER_KR_EVIDENCE_DIR='/ABSOLUTE/PRIVATE/evidence-kr'
 GPU_LEDGER_JP_DATABASE_URL='JP_DIRECT_SESSION_URL'
 GPU_LEDGER_JP_EVIDENCE_DIR='/ABSOLUTE/PRIVATE/evidence-jp'
 GPU_LEDGER_BACKUP_DIR='/ABSOLUTE/PRIVATE/backup' # GPU_LEDGER_PG_BIN is optional
@@ -53,7 +55,7 @@ GPU_LEDGER_BACKUP_DIR='/ABSOLUTE/PRIVATE/backup' # GPU_LEDGER_PG_BIN is optional
 
 Each market has its own database, identity, evidence root, enrollment and safety state ([ADR 0013](decisions/0013-us-online-market-and-sparse-coverage.md), [ADR 0015](decisions/0015-source-releases-one-ledger-per-market.md)).
 - `tick`, `page:public`, `page:sync` and the sync after a publication need every market URL and never use `DATABASE_URL`. `tick` also needs both evidence roots.
-- Single-market commands choose with `GPU_LEDGER_MARKET` (default `ru-moscow`). They use that market's URL, or `DATABASE_URL` only if it is unset, and read `GPU_LEDGER_EVIDENCE_DIR`, which must be that market's root. With the env file loaded, define `us() { GPU_LEDGER_MARKET=us-online GPU_LEDGER_EVIDENCE_DIR="$GPU_LEDGER_US_EVIDENCE_DIR" npm run --silent daily -- "$@"; }` and `ru()` likewise with `ru-moscow` and the RU root; `tw()`/`jp()` follow the same pattern with `tw-online`/`jp-online`. `migrate` reads only an explicit `DATABASE_URL`.
+- Single-market commands choose with `GPU_LEDGER_MARKET` (default `ru-moscow`). They use that market's URL, or `DATABASE_URL` only if it is unset, and read `GPU_LEDGER_EVIDENCE_DIR`, which must be that market's root. With the env file loaded, define `us() { GPU_LEDGER_MARKET=us-online GPU_LEDGER_EVIDENCE_DIR="$GPU_LEDGER_US_EVIDENCE_DIR" npm run --silent daily -- "$@"; }` and `ru()` likewise with `ru-moscow` and the RU root; `tw()`, `kr()` and `jp()` follow the same pattern with `tw-online`, `kr-online` and `jp-online`. `migrate` reads only an explicit `DATABASE_URL`.
 - `page:sync` writes `../vasyapym.io/portfolio/shell/public/gpu-price-ledger/index.html`, or the path in `GPU_LEDGER_PORTFOLIO_SHEET`. An invalid ledger in either market fails before writing; a footer-only repeat is `unchanged`. If delivery fails, inspect database, file, repository, remote and deployed page separately, then repair with `page:sync` or Git, never by reacquiring. `page:manual` is local; `.local/sheet-review/` previews are synthetic and ignored by Git.
 
 Backup/recovery: one direct host/user/database, explicit port/default 5432, non-empty password, explicit `sslmode`. Remote hosts require `verify-full` with explicit absolute `sslrootcert` shared by Node `pg` and libpq (`PGSSLROOTCERT`); missing root refused (`TLS_ROOT_CERT_REQUIRED`), not two default trust stores. Child libpq sets `PGGSSENCMODE=disable` under `verify-full`; loopback rehearsal may use `disable`. Duplicate query options, alternative connection overrides, pooler hosts, `require`/`verify-ca` and bypasses refused. Backup builds child libpq env explicitly; temporary `0600` `PGPASSFILE` in fresh `0700` dir canonically verified outside repo; never URI/password as child arg; credential-dir cleanup failure surfaces sanitized message without secret/path.

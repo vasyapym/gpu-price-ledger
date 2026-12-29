@@ -42,7 +42,7 @@ test('registry shape, reviewed requests, origins and public links are closed', (
   assert.ok(RF_SHEET_COLUMNS.every((s) => s.market === 'ru-moscow' && SOURCES.includes(s)));
   assert.deepEqual(
     MARKETS.map((market) => market.key),
-    ['us-online', 'ru-moscow', 'tw-online', 'jp-online'],
+    ['us-online', 'ru-moscow', 'tw-online', 'kr-online', 'jp-online'],
   );
   assert.deepEqual(
     SOURCES.filter((source) => source.legacyRequestContextId !== undefined).map((source) => source.key),

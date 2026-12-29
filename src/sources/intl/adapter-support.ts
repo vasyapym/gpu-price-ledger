@@ -19,12 +19,36 @@ export interface IntlExtractionContext {
 export type IntlProductExtractor = (ctx: IntlExtractionContext) => Page;
 
 /** Inert loader for reviewed international pages: screens denial/challenge titles without rejecting a site's own member-login form. */
+function normalizeIntlBytes(bytes: Uint8Array): { bytes: Uint8Array; error?: string } {
+  // UTF-8 is the normal path. A few reviewed Korean shop pages are EUC-KR; decode them and
+  // rewrite only the charset declaration before inert parsing. Captured evidence keeps original bytes.
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return { bytes };
+  } catch {
+    // fall through to legacy charset handling
+  }
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.byteLength, 4096)));
+  if (!/charset\s*=\s*["']?(?:euc-kr|ks_c_5601-1987|cp949)/i.test(head)) {
+    return { bytes, error: 'UNSUPPORTED_CHARSET' };
+  }
+  try {
+    const text = new TextDecoder('euc-kr', { fatal: true }).decode(bytes)
+      .replace(/(charset\s*=\s*["']?)(?:euc-kr|ks_c_5601-1987|cp949)/gi, '$1utf-8');
+    return { bytes: new TextEncoder().encode(text) };
+  } catch {
+    return { bytes, error: 'UNSUPPORTED_CHARSET' };
+  }
+}
+
 export function loadIntlDom(
   bytes: Uint8Array,
 ): { ok: true; value: { inert: InertDocument; document: DomDocument } } | { ok: false; code: string; detail: string } {
   let inert: InertDocument;
   try {
-    inert = parseInertHtml(bytes);
+    const normalized = normalizeIntlBytes(bytes);
+    if (normalized.error) return { ok: false, code: normalized.error, detail: 'HTML document has an unsupported charset' };
+    inert = parseInertHtml(normalized.bytes);
   } catch (error) {
     const code = error instanceof HtmlDocumentError ? error.code : 'INVALID_BODY';
     return { ok: false, code, detail: 'HTML document could not be decoded inertly' };

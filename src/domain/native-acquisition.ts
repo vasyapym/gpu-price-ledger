@@ -39,7 +39,7 @@ function parseContentType(value: string | null): {
   }
   if (charsets.length > 0) {
     const charset = charsets[0]!;
-    if (charset !== 'utf-8' && charset !== 'utf8') {
+    if (!['utf-8', 'utf8', 'euc-kr', 'ks_c_5601-1987', 'cp949', 'windows-949'].includes(charset)) {
       return { mediaType: essence, charsetOk: false, unambiguous: true };
     }
   }
