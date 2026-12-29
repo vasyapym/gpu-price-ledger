@@ -367,13 +367,14 @@ test('tick.plist has the expected keys and placeholders and no credentials', asy
     ['PATH'],
   );
   assert.match(envBlock, /<string>__NODE_BIN__:\/usr\/bin:\/bin:\/usr\/sbin:\/sbin<\/string>/);
-  assert.match(plist, /<key>RunAtLoad<\/key>\s*<true\/>/);
+  assert.ok(!plist.includes('<key>RunAtLoad</key>'));
   const calendarBlock = /<key>StartCalendarInterval<\/key>\s*<dict>([\s\S]*?)<\/dict>/.exec(plist)?.[1];
   assert.ok(calendarBlock, 'missing StartCalendarInterval');
   assert.deepEqual(
     [...calendarBlock.matchAll(/<key>([^<]*)<\/key>/g)].map((match) => match[1]),
-    ['Minute'],
+    ['Hour', 'Minute'],
   );
+  assert.match(calendarBlock, /<key>Hour<\/key>\s*<integer>13<\/integer>/);
   assert.match(calendarBlock, /<integer>5<\/integer>/);
   assert.ok(!plist.includes('KeepAlive'));
   const placeholders = new Set([...plist.matchAll(/__[A-Z_]+__/g)].map((match) => match[0]));

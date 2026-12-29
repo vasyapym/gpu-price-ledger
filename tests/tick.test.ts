@@ -309,10 +309,11 @@ test('first tick pass enrolls and holds; second is done_today with no new dispat
     }
     const callsAfterFirst = h.acquisition.calls.length;
     assert.equal(callsAfterFirst, 6);
-    const enrollments = await sql<{ count: number }>`
-      select count(*)::int as count from daily_enrollment
+    const enrollments = await sql<{ count: number; opens_local: string }>`
+      select count(*)::int as count, min(to_char(opens_local, 'HH24:MI:SS')) as opens_local from daily_enrollment
     `.execute(h.db);
     assert.equal(enrollments.rows[0]?.count, 2);
+    assert.equal(enrollments.rows[0]?.opens_local, '00:00:00');
     const runs = await sql<{ count: number }>`select count(*)::int as count from run`.execute(h.db);
     assert.equal(runs.rows[0]?.count, 2);
 
@@ -389,9 +390,19 @@ test('before opening is not_due', async () => {
     start: '2031-03-01T05:00:00.000Z',
   });
   try {
+    await h.run((session, ctx) =>
+      enrollSources(session, ctx, {
+        start: '2031-03-01',
+        endBefore: null,
+        sourceKey: 'regard',
+        opensLocal: '09:00',
+        actor: 'test',
+        reason: 'enroll with a non-default 09:00 opening',
+      }),
+    );
     const reports = await tick([h.ledger()]);
     const report = reports[0]!;
-    assert.deepEqual(report.admitted, ['regard@1']);
+    assert.deepEqual(report.admitted, []);
     const source = report.sources[0]!;
     assert.equal(source.outcome, 'not_due');
     assert.equal(source.detail, 'PRE_OPEN');

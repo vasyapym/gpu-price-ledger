@@ -394,6 +394,7 @@ export async function createRecoveryScenario(): Promise<{
       enrollSources(session, services.ctx, {
         start: RECOVERY_DATES.d0,
         endBefore: null,
+        opensLocal: '09:00',
         actor: 'rehearsal',
         reason: 'enroll reviewed simulation scopes',
       }),

@@ -132,7 +132,7 @@ function todaySlotNarrative(slot: Slot, timeZone: string, label: string): string
   const reason = slot.latestReason ? ` — ${escapeHtml(slot.latestReason.label)}` : '';
   switch (slot.display.code) {
     case 'UPCOMING':
-      return `${scopePrefix}Window opens at 09:00 ${escapeHtml(label)}.`;
+      return `${scopePrefix}Window opens at ${escapeHtml(formatLocalParts(slot.opensAt, timeZone).time.slice(0, 5))} ${escapeHtml(label)}.`;
     case 'DUE':
       return `${scopePrefix}Open — no attempt yet.`;
     case 'NO_RECORDED_ATTEMPT':
@@ -580,7 +580,7 @@ function renderGridSection(report: OperationReport, timeZone: string, label: str
     ${nav}
     <div class="table-scroll">
       <table class="grid">
-        <caption>Daily expected slots by local civil date and source. Window opens 09:00 local and closes next local midnight (exclusive). Only closed dates count in selected totals; today is not yet measured.</caption>
+        <caption>Daily expected slots by local civil date and source. Window opens at the enrolled local opening time and closes next local midnight (exclusive). Only closed dates count in selected totals; today is not yet measured.</caption>
         <thead><tr><th scope="col">Local date</th>${header || '<th scope="col">No sources</th>'}</tr></thead>
         <tbody>${rows}</tbody>
       </table>
@@ -621,7 +621,7 @@ function renderLegend(report: OperationReport): string {
   return `<section class="legend">
     <h2>Legend</h2>
     <ul>${baseLegend.join('')}${states.join('')}</ul>
-    <p>Deadline: opens 09:00 local, closes next local midnight (exclusive); a delivery exactly at close is late.</p>
+    <p>Deadline: opens at the enrolled local opening time, closes next local midnight (exclusive); a delivery exactly at close is late.</p>
     <p>Stock differences: fresh observations may be out of stock, preorder or stock-unknown and still count as verified freshness, but only new condition, regular terms, in-stock priced offers with a valid public link are shopping-eligible.</p>
     ${reasons.length > 0 ? `<p>Reason codes shown in this report:</p><ul class="reasons">${reasons.join('')}</ul>` : ''}
   </section>`;

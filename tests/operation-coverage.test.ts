@@ -7,6 +7,7 @@ import {
   summarizeRolling30,
   type Slot,
 } from '../src/domain/operation-coverage.ts';
+import { renderCoveragePage } from '../src/domain/render-coverage.ts';
 import { createSimulationScenario } from './helpers/scenario.ts';
 
 type SlotOverrides = Omit<Partial<Slot>, 'flags' | 'measures'> & {
@@ -537,6 +538,25 @@ test('simulation operation report: held queue -> approvals -> closed D1 -> disab
     assert.equal(historicalCitilinkSlot.decision, 'accepted');
     assert.equal(historicalCitilinkSlot.measures.acceptedNow, true);
     assert.equal(historicalCitilinkSlot.flags.disabledDuringWindow, 'none');
+  } finally {
+    await scenario.cleanup();
+  }
+});
+
+test('coverage copy shows the enrolled local opening time, not a fixed 09:00', async () => {
+  const scenario = await createSimulationScenario({ start: '2031-03-01T05:00:00.000Z' });
+  try {
+    await scenario.enroll('2031-03-01');
+    const report = await scenario.report('2031-03-01T05:30:00.000Z', {
+      from: '2031-03-01',
+      to: '2031-03-02',
+    });
+    assert.ok(report.today.slots.length > 0);
+    assert.ok(report.today.slots.every((slot) => slot.display.code === 'UPCOMING'));
+    const html = renderCoveragePage(report);
+    assert.ok(html.includes('Window opens at 09:00 MSK.'), 'per-slot opening time');
+    assert.ok(!html.includes('Window opens 09:00 local'));
+    assert.ok(html.includes('opens at the enrolled local opening time'));
   } finally {
     await scenario.cleanup();
   }

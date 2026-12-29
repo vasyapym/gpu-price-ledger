@@ -70,6 +70,7 @@ async function createKnsScenario(): Promise<KnsScenario> {
           start: '2026-12-21',
           endBefore: null,
           sourceKey: 'kns',
+          opensLocal: '09:00',
           actor: 'test',
           reason: 'enroll KNS simulation scope',
         }),

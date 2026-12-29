@@ -155,6 +155,7 @@ export async function createSimulationScenario(options: {
           enrollSources(session, ctx, {
             start,
             endBefore: endBefore ?? null,
+            opensLocal: '09:00',
             actor: 'test',
             reason: 'enroll reviewed scopes',
           }),

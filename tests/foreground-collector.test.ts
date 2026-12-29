@@ -614,6 +614,7 @@ test('foreground collect CLI separates stderr phases from stdout result and fail
         enrollSources(session, provisionCtx, {
           start: '2099-01-01',
           endBefore: null,
+          opensLocal: '09:00',
           actor: 'test',
           reason: 'enroll for readiness check',
         }),

@@ -286,7 +286,7 @@ export async function enrollSources(
   if (endBefore !== null && endBefore <= start) {
     throw new DailyError('INVALID_USAGE', '--end-before must be strictly later than --start');
   }
-  const rawOpensLocal = input.opensLocal === undefined || input.opensLocal === null ? '09:00' : input.opensLocal.trim();
+  const rawOpensLocal = input.opensLocal === undefined || input.opensLocal === null ? '00:00' : input.opensLocal.trim();
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(rawOpensLocal)) {
     throw new DailyError('INVALID_USAGE', '--opens-at must be HH:MM in 00:00-23:59');
   }

@@ -174,6 +174,7 @@ async function enrollBoth(setup: SimSetup, start = '2026-12-19', endBefore?: str
     enrollSources(session, setup.ctx, {
       start,
       endBefore: endBefore ?? null,
+      opensLocal: '09:00',
       actor: 'test',
       reason: 'enroll reviewed scopes',
     }),
@@ -559,6 +560,35 @@ test('calendar: Moscow boundaries, prospective enrollment rules, end-enrollment,
     assert.equal(march8.opensAt.toISOString(), '2026-03-08T13:00:00.000Z');
     assert.equal(march8.closesAt.toISOString(), '2026-03-09T04:00:00.000Z');
     assert.equal((march8.closesAt.getTime() - march8.slotKey.getTime()) / 3600_000, 23);
+  } finally {
+    await setup.cleanup();
+  }
+});
+
+test('default enrollment opens at 00:00 local (full local day)', async () => {
+  const setup = await setupSim({ start: '2026-12-19T06:30:00.000Z' });
+  try {
+    const enrolled = await runSim(setup, (session) =>
+      enrollSources(session, setup.ctx, {
+        start: '2026-12-19',
+        endBefore: null,
+        sourceKey: 'regard',
+        actor: 'test',
+        reason: 'default opening time',
+      }),
+    );
+    assert.equal(enrolled.items[0]?.status, 'enrolled');
+    const [slot] = await listExpectedSlots(setup.db, {
+      from: '2026-12-19',
+      to: '2026-12-20',
+      asOf: new Date('2026-12-19T06:30:00.000Z'),
+    });
+    assert.equal(slot?.opensAt.toISOString(), '2026-12-18T21:00:00.000Z');
+    assert.equal(slot?.closesAt.toISOString(), '2026-12-19T21:00:00.000Z');
+    const row = await sql<{ opens_local: string }>`
+      select to_char(opens_local, 'HH24:MI:SS') as opens_local from daily_enrollment
+    `.execute(setup.db);
+    assert.equal(row.rows[0]?.opens_local, '00:00:00');
   } finally {
     await setup.cleanup();
   }
