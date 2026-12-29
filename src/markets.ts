@@ -1,4 +1,4 @@
-export type MarketKey = 'us-online' | 'ru-moscow';
+export type MarketKey = 'us-online' | 'ru-moscow' | 'tw-online' | 'jp-online';
 
 export interface Market {
   readonly key: MarketKey;
@@ -14,7 +14,7 @@ export interface Market {
   readonly evidenceRootEnv: string;
 }
 
-/** Sheet order: us-online first. */
+/** Sheet order: United States, Moscow, then the Asian online markets. */
 export const MARKETS: readonly Market[] = Object.freeze([
   {
     key: 'us-online',
@@ -42,6 +42,32 @@ export const MARKETS: readonly Market[] = Object.freeze([
     databaseEnv: 'GPU_LEDGER_RU_DATABASE_URL',
     evidenceRootEnv: 'GPU_LEDGER_RU_EVIDENCE_DIR',
   },
+  {
+    key: 'tw-online',
+    country: 'TW',
+    region: null,
+    displayName: 'Taiwan',
+    tz: 'Asia/Taipei',
+    currency: 'TWD',
+    locale: 'zh-TW',
+    channel: 'web',
+    requestHeaders: { 'Accept-Language': 'zh-TW,zh;q=0.9,en;q=0.8' },
+    databaseEnv: 'GPU_LEDGER_TW_DATABASE_URL',
+    evidenceRootEnv: 'GPU_LEDGER_TW_EVIDENCE_DIR',
+  },
+  {
+    key: 'jp-online',
+    country: 'JP',
+    region: null,
+    displayName: 'Japan',
+    tz: 'Asia/Tokyo',
+    currency: 'JPY',
+    locale: 'ja-JP',
+    channel: 'web',
+    requestHeaders: { 'Accept-Language': 'ja-JP,ja;q=0.9,en;q=0.8' },
+    databaseEnv: 'GPU_LEDGER_JP_DATABASE_URL',
+    evidenceRootEnv: 'GPU_LEDGER_JP_EVIDENCE_DIR',
+  },
 ]);
 
 export type MarketDatabaseUrls = Readonly<
@@ -59,14 +85,13 @@ export function marketDatabaseUrl(
   return fallback || undefined;
 }
 
-/** Combined two-market DB URLs: strict per-market env only; never falls back to DATABASE_URL. */
+/** All-market DB URLs: strict per-market env only; never falls back to DATABASE_URL. */
 export function marketDatabaseUrlsFromEnv(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): Record<MarketKey, string | undefined> {
-  return {
-    'us-online': env[marketFor('us-online').databaseEnv]?.trim() || undefined,
-    'ru-moscow': env[marketFor('ru-moscow').databaseEnv]?.trim() || undefined,
-  };
+  const urls = {} as Record<MarketKey, string | undefined>;
+  for (const market of MARKETS) urls[market.key] = env[market.databaseEnv]?.trim() || undefined;
+  return urls;
 }
 
 export const MARKET_KEYS: readonly MarketKey[] = MARKETS.map((market) => market.key);

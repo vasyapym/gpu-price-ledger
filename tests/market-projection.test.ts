@@ -594,6 +594,8 @@ test('projection rejects mismatched currency, seller, board, route, region, mani
 test('combined projection uses canonical market order independent of selector and fails closed on URL or read problems', async () => {
   const rf = await createLiveMarketFixture('ru-moscow');
   const us = await createLiveMarketFixture('us-online');
+  const tw = await createLiveMarketFixture('tw-online');
+  const jp = await createLiveMarketFixture('jp-online');
   try {
     const rfSlot = '2026-04-01T15:00:00.000Z';
     const usSlot = '2026-04-05T15:00:00.000Z';
@@ -611,8 +613,27 @@ test('combined projection uses canonical market order independent of selector an
       verifiedAt: '2026-04-05T15:00:00.000Z',
       offers: [{ boardSlug: 'msi-rtx-5060-ti-16gb-ventus-2x-oc-black-plus', priceMinor: '96202' }],
     });
+    await insertSlot(tw, {
+      sourceKey: 'sinya',
+      scheduledFor: '2026-04-06T15:00:00.000Z',
+      publishedAt: '2026-04-06T16:00:00.000Z',
+      verifiedAt: '2026-04-06T15:00:00.000Z',
+      offers: [{ boardSlug: 'asus-dual-rtx5060ti-o16g', priceMinor: '2559000' }],
+    });
+    await insertSlot(jp, {
+      sourceKey: 'dospara',
+      scheduledFor: '2026-04-07T15:00:00.000Z',
+      publishedAt: '2026-04-07T16:00:00.000Z',
+      verifiedAt: '2026-04-07T15:00:00.000Z',
+      offers: [{ boardSlug: 'palit-rtx3060-infinity-2-oc-12gb', priceMinor: '71800' }],
+    });
 
-    const urls = { 'us-online': us.target.url, 'ru-moscow': rf.target.url };
+    const urls = {
+      'us-online': us.target.url,
+      'ru-moscow': rf.target.url,
+      'tw-online': tw.target.url,
+      'jp-online': jp.target.url,
+    };
 
     const fromRf = await loadCombinedMarketProjections({
       databaseUrls: urls,
@@ -625,6 +646,8 @@ test('combined projection uses canonical market order independent of selector an
       [
         ['us-online', '2026-04-05T16:00:00.000Z'],
         ['ru-moscow', '2026-04-01T16:00:00.000Z'],
+        ['tw-online', '2026-04-06T16:00:00.000Z'],
+        ['jp-online', '2026-04-07T16:00:00.000Z'],
       ],
     );
     assert.equal(fromRf.selectedMarketKey, 'ru-moscow');
@@ -638,7 +661,7 @@ test('combined projection uses canonical market order independent of selector an
     assert.equal(fromUs.selectedMarketKey, 'us-online');
     assert.deepEqual(
       fromUs.markets.map((market) => market.market.key),
-      ['us-online', 'ru-moscow'],
+      ['us-online', 'ru-moscow', 'tw-online', 'jp-online'],
     );
     assert.deepEqual(fromUs.markets, fromRf.markets);
 
@@ -689,7 +712,12 @@ test('combined projection uses canonical market order independent of selector an
     );
 
     const swapped = await loadCombinedMarketProjections({
-      databaseUrls: { 'us-online': rf.target.url, 'ru-moscow': us.target.url },
+      databaseUrls: {
+        'us-online': rf.target.url,
+        'ru-moscow': us.target.url,
+        'tw-online': jp.target.url,
+        'jp-online': tw.target.url,
+      },
       selectedMarketKey: 'us-online',
     });
     assert.equal(swapped.status, 'failed');
@@ -698,11 +726,15 @@ test('combined projection uses canonical market order independent of selector an
       assert.equal(swapped.selectedMarketKey, 'us-online');
       assert.match(swapped.message, /us-online: LEDGER_PROFILE_MISMATCH/);
       assert.match(swapped.message, /ru-moscow: LEDGER_PROFILE_MISMATCH/);
+      assert.match(swapped.message, /tw-online: LEDGER_PROFILE_MISMATCH/);
+      assert.match(swapped.message, /jp-online: LEDGER_PROFILE_MISMATCH/);
       assert.deepEqual(
         swapped.markets.map((market) => [market.marketKey, market.status]),
         [
           ['us-online', 'failed'],
           ['ru-moscow', 'failed'],
+          ['tw-online', 'failed'],
+          ['jp-online', 'failed'],
         ],
       );
       for (const market of swapped.markets) {
@@ -714,6 +746,8 @@ test('combined projection uses canonical market order independent of selector an
       databaseUrls: {
         'us-online': 'postgres://postgres:postgres@127.0.0.1:1/postgres',
         'ru-moscow': rf.target.url,
+        'tw-online': tw.target.url,
+        'jp-online': jp.target.url,
       },
       selectedMarketKey: 'ru-moscow',
     });
@@ -741,11 +775,15 @@ test('combined projection uses canonical market order independent of selector an
         [
           ['us-online', 'no-publication'],
           ['ru-moscow', 'edition'],
+          ['tw-online', 'edition'],
+          ['jp-online', 'edition'],
         ],
       );
     }
   } finally {
     await rf.cleanup();
     await us.cleanup();
+    await tw.cleanup();
+    await jp.cleanup();
   }
 });

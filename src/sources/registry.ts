@@ -16,6 +16,9 @@ import { source as aztekcomputers } from './aztekcomputers/source.js';
 import { source as jarhearts } from './jarhearts/source.js';
 import { source as wantechnologies } from './wantechnologies/source.js';
 import { source as valenceconnected } from './valenceconnected/source.js';
+import { source as sinya } from './sinya/source.js';
+import { source as pckoubou } from './pckoubou/source.js';
+import { source as dospara } from './dospara/source.js';
 
 /** The only list of sources. Order = sources.lock.json line order (tested). */
 export const SOURCES: readonly SourceDefinition[] = Object.freeze([
@@ -32,6 +35,9 @@ export const SOURCES: readonly SourceDefinition[] = Object.freeze([
   jarhearts,
   wantechnologies,
   valenceconnected,
+  sinya,
+  pckoubou,
+  dospara,
 ]);
 
 /** Printed column order of the RF-only sheet and of the archival notice of 2026-12-20: the two

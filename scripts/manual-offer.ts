@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { parseMoney } from '../src/domain/money.js';
 import { normalizeMpn } from '../src/domain/identity.js';
-import type { MarketKey } from '../src/markets.js';
+import { MARKETS, type MarketKey } from '../src/markets.js';
 import { resolveMarketKey, loadMarketConfig, type MarketConfig } from '../src/domain/market-config.js';
 import {
   MANUAL_OFFERS_VERSION,
@@ -58,11 +58,9 @@ async function writeDocument(filePath: string, doc: unknown): Promise<void> {
 }
 
 async function loadAllConfigs(_root: string): Promise<Record<MarketKey, MarketConfig>> {
-  const [ru, us] = await Promise.all([
-    loadMarketConfig('ru-moscow'),
-    loadMarketConfig('us-online'),
-  ]);
-  return { 'ru-moscow': ru, 'us-online': us };
+  const configs = {} as Record<MarketKey, MarketConfig>;
+  for (const market of MARKETS) configs[market.key] = await loadMarketConfig(market.key);
+  return configs;
 }
 
 async function main(): Promise<void> {

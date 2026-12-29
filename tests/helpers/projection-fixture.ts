@@ -3,6 +3,7 @@ import { sql, type Transaction } from 'kysely';
 import { closeDb, createDb, type Database, type Db } from '../../src/db.ts';
 import { migrateToLatest } from '../../src/db/migrate.ts';
 import type { Condition, Stock, Terms, Tax } from '../../src/domain/adapter.ts';
+import { currencyExponent } from '../../src/domain/money.ts';
 import { provisionReviewedLedger } from '../../src/domain/daily-ledger.ts';
 import { SimulationClock } from '../../src/domain/daily-simulation.ts';
 import { ensureListing, ensureSeller, ensureSourceSeller } from '../../src/domain/registry.ts';
@@ -30,7 +31,13 @@ export async function createLiveMarketFixture(
     await migrateToLatest(db, path.resolve('db/migrations'));
     const config = await loadTestMarketConfig(
       marketKey,
-      marketKey === 'ru-moscow' ? ['regard', 'citilink'] : LEDGER_TEST_KEYS,
+      marketKey === 'ru-moscow'
+        ? ['regard', 'citilink']
+        : marketKey === 'us-online'
+          ? LEDGER_TEST_KEYS
+          : marketKey === 'tw-online'
+            ? ['sinya']
+            : ['pckoubou', 'dospara'],
     );
     const clock = new SimulationClock('2026-12-20T15:00:00.000Z');
     const opened = await runWithWriterSession(
@@ -126,10 +133,12 @@ function localDateFor(instant: string, timezone: string): string {
   return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
-function decimalFromMinor(minor: string | null): string | null {
+function decimalFromMinor(minor: string | null, currency: string): string | null {
   if (minor === null) return null;
-  const padded = minor.padStart(3, '0');
-  return `${padded.slice(0, -2)}.${padded.slice(-2)}`;
+  const exponent = currencyExponent(currency);
+  if (exponent === 0) return BigInt(minor).toString();
+  const padded = minor.padStart(exponent + 1, '0');
+  return `${padded.slice(0, -exponent)}.${padded.slice(-exponent)}`;
 }
 
 function defaultTax(marketKey: MarketKey, sourceKey: string): Tax {
@@ -354,11 +363,18 @@ export async function insertSlot(
         terms,
         tax,
         stock,
-        price: decimalFromMinor(priceMinor),
+        price: decimalFromMinor(priceMinor, currency ?? fixture.config.currency),
         currency,
-        shipping: shippingMinor === null ? null : decimalFromMinor(shippingMinor),
+        shipping: shippingMinor === null ? null : decimalFromMinor(shippingMinor, currency ?? fixture.config.currency),
         regionEvidence:
-          offer.regionEvidence ?? (fixture.marketKey === 'us-online' ? 'US-online' : (market.region ?? '')),
+          offer.regionEvidence ??
+          (fixture.marketKey === 'us-online'
+            ? 'US-online'
+            : fixture.marketKey === 'tw-online'
+              ? 'TW-online'
+              : fixture.marketKey === 'jp-online'
+                ? 'JP-online'
+                : (market.region ?? '')),
         locator: 'fixture:projection',
       };
       const stage = await trx

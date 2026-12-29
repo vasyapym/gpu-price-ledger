@@ -383,7 +383,7 @@ function classifyObservation(
   const currencyValid = expectedCurrency === null || row.currency === expectedCurrency;
   const priced = row.priceMinor !== null && row.currency !== null && currencyValid;
   let regionValid = true;
-  if (marketKey === 'us-online') {
+  if (marketKey !== 'ru-moscow') {
     const region = stageCandidateRegion(row);
     if (region.present) {
       regionValid = (findSource(row.sourceKey)?.verifyRegion ?? ((e, a, r) => verifyMarketRegion(marketKey, e, a, r)))(region.evidence, region.attrs, row.region).ok;
@@ -1047,7 +1047,7 @@ export async function getOffersWithProvenance(
     const expectedCurrency = marketCurrency(marketKey);
     return rows.filter((row) => {
       if (expectedCurrency !== null && row.currency !== expectedCurrency) return false;
-      if (marketKey === 'us-online') {
+      if (marketKey !== 'ru-moscow') {
         const payload = row.stagePayload && typeof row.stagePayload === 'object' && !Array.isArray(row.stagePayload)
           ? (row.stagePayload as Record<string, unknown>)
           : null;

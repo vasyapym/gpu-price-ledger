@@ -3,14 +3,27 @@ import { formatMoney } from '../domain/money.js';
 import type { MarketIdentityFacts, OfferMoneyFact } from './market-projection.js';
 
 /** Keep the minor-unit integer exact all the way to the printed decimal. */
+function groupedWhole(whole: bigint): string {
+  return whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
 export function sheetMoney(money: OfferMoneyFact): string {
   if (money.currency === 'RUB') return formatMoney(money.minor, money.currency);
-  if (money.currency !== 'USD') throw new Error('Unexpected price sheet currency');
   const value = BigInt(money.minor);
   if (value < 0n) throw new Error('Negative price sheet amount');
-  const whole = (value / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  const cents = (value % 100n).toString().padStart(2, '0');
-  return `$${whole}.${cents}`;
+  if (money.currency === 'USD') {
+    const whole = groupedWhole(value / 100n);
+    const cents = (value % 100n).toString().padStart(2, '0');
+    return `$${whole}.${cents}`;
+  }
+  if (money.currency === 'TWD') {
+    const whole = groupedWhole(value / 100n);
+    const cents = value % 100n;
+    return cents === 0n ? `NT$${whole}` : `NT$${whole}.${cents.toString().padStart(2, '0')}`;
+  }
+  if (money.currency === 'KRW') return `₩${groupedWhole(value)}`;
+  if (money.currency === 'JPY') return `¥${groupedWhole(value)}`;
+  throw new Error('Unexpected price sheet currency');
 }
 
 /** Ordinary prices are one typographic unit. Only unusually large amounts need
@@ -18,6 +31,9 @@ export function sheetMoney(money: OfferMoneyFact): string {
 export function printedAmount(money: OfferMoneyFact): string {
   const amount = sheetMoney(money);
   if (amount.length <= 12) return esc(amount).replaceAll(' ', '&#160;');
+  if (money.currency !== 'USD' && money.currency !== 'RUB') {
+    return esc(amount).replaceAll(' ', '&#160;');
+  }
   const dollars = money.currency === 'USD';
   const groups = (dollars ? amount : amount.slice(0, -2)).split(dollars ? ',' : ' ');
   const tail = groups.pop() ?? '';

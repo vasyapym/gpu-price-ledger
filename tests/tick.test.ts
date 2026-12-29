@@ -62,6 +62,16 @@ function bumpedConfig(
 
 async function marketFixtureBytes(marketKey: MarketKey, productId: string): Promise<Uint8Array> {
   if (marketKey === 'us-online') return usFixtureBytes(productId);
+  if (marketKey === 'tw-online') return readFile(path.resolve('fixtures/sources/intl/pages/sinya-221664.html'));
+  if (marketKey === 'jp-online') {
+    return readFile(
+      path.resolve(
+        productId === 'IC648159'
+          ? 'fixtures/sources/intl/pages/dospara-IC648159.html'
+          : 'fixtures/sources/intl/pages/pckoubou-1141787.html',
+      ),
+    );
+  }
   if (productId === '758716') {
     return readFile(path.resolve('fixtures/sources/kns/pages/2026-12-21/product-758716.html'));
   }
@@ -71,11 +81,15 @@ async function marketFixtureBytes(marketKey: MarketKey, productId: string): Prom
 const DEFAULT_KEYS: Record<MarketKey, readonly string[]> = {
   'ru-moscow': ['regard', 'citilink'],
   'us-online': LEDGER_TEST_KEYS,
+  'tw-online': ['sinya'],
+  'jp-online': ['pckoubou', 'dospara'],
 };
 
 const DEFAULT_START: Record<MarketKey, string> = {
   'ru-moscow': '2031-03-01T06:30:00.000Z',
   'us-online': '2026-12-20T15:00:00.000Z',
+  'tw-online': '2026-12-29T02:00:00.000Z',
+  'jp-online': '2026-12-29T01:00:00.000Z',
 };
 
 interface Harness {
@@ -628,19 +642,31 @@ test('spawned daily tick exits 4 without per-market env, and with two migrated b
 
   const us = await createFixtureDatabase();
   const ru = await createFixtureDatabase();
+  const tw = await createFixtureDatabase();
+  const jp = await createFixtureDatabase();
   const usDb = createDb(us.url);
   const ruDb = createDb(ru.url);
+  const twDb = createDb(tw.url);
+  const jpDb = createDb(jp.url);
   const usEvidence = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-tick-us-evidence-'));
   const ruEvidence = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-tick-ru-evidence-'));
+  const twEvidence = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-tick-tw-evidence-'));
+  const jpEvidence = await mkdtemp(path.join(tmpdir(), 'gpu-ledger-tick-jp-evidence-'));
   try {
     await migrateToLatest(usDb, path.resolve('db/migrations'));
     await migrateToLatest(ruDb, path.resolve('db/migrations'));
+    await migrateToLatest(twDb, path.resolve('db/migrations'));
+    await migrateToLatest(jpDb, path.resolve('db/migrations'));
     const result = await runDaily(['tick'], {
       ...baseEnv,
       GPU_LEDGER_US_DATABASE_URL: us.url,
       GPU_LEDGER_RU_DATABASE_URL: ru.url,
+      GPU_LEDGER_TW_DATABASE_URL: tw.url,
+      GPU_LEDGER_JP_DATABASE_URL: jp.url,
       GPU_LEDGER_US_EVIDENCE_DIR: usEvidence,
       GPU_LEDGER_RU_EVIDENCE_DIR: ruEvidence,
+      GPU_LEDGER_TW_EVIDENCE_DIR: twEvidence,
+      GPU_LEDGER_JP_EVIDENCE_DIR: jpEvidence,
     });
     assert.equal(result.exitCode, 2, `${result.stderr}\n${result.stdout}`);
     const body = JSON.parse(result.stdout) as {
@@ -656,7 +682,7 @@ test('spawned daily tick exits 4 without per-market env, and with two migrated b
     assert.equal(body.command, 'tick');
     assert.equal(body.status, 'partial');
     assert.equal(body.sheet, 'not_due');
-    assert.deepEqual(body.reports.map((report) => report.market), ['us-online', 'ru-moscow']);
+    assert.deepEqual(body.reports.map((report) => report.market), ['us-online', 'ru-moscow', 'tw-online', 'jp-online']);
     assert.ok(body.reports.every((report) => report.admitted.length === 0));
     const sources = body.reports.flatMap((report) => report.sources);
     assert.equal(sources.length, SOURCES.length);
@@ -669,9 +695,15 @@ test('spawned daily tick exits 4 without per-market env, and with two migrated b
   } finally {
     await closeDb(usDb);
     await closeDb(ruDb);
+    await closeDb(twDb);
+    await closeDb(jpDb);
     await us.stop();
     await ru.stop();
+    await tw.stop();
+    await jp.stop();
     await rm(usEvidence, { recursive: true, force: true });
     await rm(ruEvidence, { recursive: true, force: true });
+    await rm(twEvidence, { recursive: true, force: true });
+    await rm(jpEvidence, { recursive: true, force: true });
   }
 });

@@ -26,8 +26,8 @@ export class PublicSheetDeliveryError extends Error {
 
 export interface CombinedSheetFacts {
   readonly selectedMarketKey: MarketKey;
-  /** Canonical order: [us-online, ru-moscow], independent of which database was selected with GPU_LEDGER_MARKET. */
-  readonly markets: readonly [MarketProjection, MarketProjection];
+  /** Canonical order: all MARKETS in sheet order, independent of which database was selected with GPU_LEDGER_MARKET. */
+  readonly markets: readonly MarketProjection[];
   readonly generatedAt: string;
 }
 
@@ -64,7 +64,7 @@ export async function renderCombinedSheet(input: RenderCombinedSheetInput): Prom
   if (!input.render) {
     throw new PublicSheetDeliveryError(
       'COMBINED_RENDERER_REQUIRED',
-      'The combined two-market public sheet renderer is not connected yet',
+      'The combined public sheet renderer is not connected yet',
     );
   }
   const combined = await loadCombinedMarketProjections({
@@ -82,7 +82,7 @@ export async function renderCombinedSheet(input: RenderCombinedSheetInput): Prom
       .map((market) => market.marketKey);
     throw new PublicSheetDeliveryError(
       'PUBLIC_SHEET_NOT_READY',
-      `A completed public sheet requires an accepted live publication from both markets (missing: ${missing.join(', ')})`,
+      `A completed public sheet requires an accepted live publication from all markets (missing: ${missing.join(', ')})`,
     );
   }
   const generatedAt = input.generatedAt ?? new Date().toISOString();

@@ -83,6 +83,8 @@ function combinedMode(render: CombinedPriceSheetRenderer): PublicSheetMode {
 test('combined sync keeps canonical ordering in both selector directions, preserves no-op, saves zero-offer edition and fails closed on URL or read problems', async () => {
   const rf = await createLiveMarketFixture('ru-moscow');
   const us = await createLiveMarketFixture('us-online');
+  const tw = await createLiveMarketFixture('tw-online');
+  const jp = await createLiveMarketFixture('jp-online');
   const portfolio = await createTempPortfolio('<!doctype html><html><body>old portfolio</body></html>');
   try {
     const rfSlot = '2026-04-01T15:00:00.000Z';
@@ -101,6 +103,20 @@ test('combined sync keeps canonical ordering in both selector directions, preser
       verifiedAt: '2026-04-05T15:00:00.000Z',
       offers: [{ boardSlug: 'msi-rtx-5060-ti-16gb-ventus-2x-oc-black-plus', priceMinor: '96202' }],
     });
+    await insertSlot(tw, {
+      sourceKey: 'sinya',
+      scheduledFor: '2026-04-06T15:00:00.000Z',
+      publishedAt: '2026-04-06T16:00:00.000Z',
+      verifiedAt: '2026-04-06T15:00:00.000Z',
+      offers: [{ boardSlug: 'asus-dual-rtx5060ti-o16g', priceMinor: '2559000' }],
+    });
+    await insertSlot(jp, {
+      sourceKey: 'dospara',
+      scheduledFor: '2026-04-07T15:00:00.000Z',
+      publishedAt: '2026-04-07T16:00:00.000Z',
+      verifiedAt: '2026-04-07T15:00:00.000Z',
+      offers: [{ boardSlug: 'palit-rtx3060-infinity-2-oc-12gb', priceMinor: '71800' }],
+    });
 
     assert.equal(productionPublicSheetMode().render, renderCombinedPriceSheet);
 
@@ -108,6 +124,8 @@ test('combined sync keeps canonical ordering in both selector directions, preser
       GPU_LEDGER_PORTFOLIO_SHEET: portfolio.sheetPath,
       GPU_LEDGER_US_DATABASE_URL: us.target.url,
       GPU_LEDGER_RU_DATABASE_URL: rf.target.url,
+      GPU_LEDGER_TW_DATABASE_URL: tw.target.url,
+      GPU_LEDGER_JP_DATABASE_URL: jp.target.url,
     };
     const first = await syncPublishedPortfolioSheet({
       env,
@@ -119,8 +137,12 @@ test('combined sync keeps canonical ordering in both selector directions, preser
     const updated = await readFile(portfolio.sheetPath, 'utf8');
     assert.match(updated, /data-variant="v1"/);
     assert.ok(updated.indexOf('data-market="us-online"') < updated.indexOf('data-market="ru-moscow"'));
+    assert.ok(updated.indexOf('data-market="ru-moscow"') < updated.indexOf('data-market="tw-online"'));
+    assert.ok(updated.indexOf('data-market="tw-online"') < updated.indexOf('data-market="jp-online"'));
     assert.match(updated, /data-market="us-online" data-asof="2026-04-05T16:00:00.000Z" data-offers="1"/);
     assert.match(updated, /data-market="ru-moscow" data-asof="2026-04-01T16:00:00.000Z" data-offers="1"/);
+    assert.match(updated, /data-market="tw-online" data-asof="2026-04-06T16:00:00.000Z" data-offers="1"/);
+    assert.match(updated, /data-market="jp-online" data-asof="2026-04-07T16:00:00.000Z" data-offers="1"/);
     assert.equal(
       gitRun(portfolio.repo, ['show', 'HEAD:portfolio/shell/public/gpu-price-ledger/index.html']),
       updated.trim(),
@@ -146,6 +168,8 @@ test('combined sync keeps canonical ordering in both selector directions, preser
     const missingEnv = {
       GPU_LEDGER_PORTFOLIO_SHEET: portfolio.sheetPath,
       GPU_LEDGER_RU_DATABASE_URL: rf.target.url,
+      GPU_LEDGER_TW_DATABASE_URL: tw.target.url,
+      GPU_LEDGER_JP_DATABASE_URL: jp.target.url,
     };
     await assert.rejects(
       () =>
@@ -258,12 +282,16 @@ test('combined sync keeps canonical ordering in both selector directions, preser
     await portfolio.cleanup();
     await rf.cleanup();
     await us.cleanup();
+    await tw.cleanup();
+    await jp.cleanup();
   }
 });
 
 test('combined sync ignores only the generated footer and commits only the sheet path', async () => {
   const ru = await createLiveMarketFixture('ru-moscow');
   const us = await createLiveMarketFixture('us-online');
+  const tw = await createLiveMarketFixture('tw-online');
+  const jp = await createLiveMarketFixture('jp-online');
   const portfolio = await createTempPortfolio('<!doctype html><html><body>old portfolio</body></html>');
   try {
     const slot = '2026-05-01T15:00:00.000Z';
@@ -281,10 +309,26 @@ test('combined sync ignores only the generated footer and commits only the sheet
       verifiedAt: '2026-04-05T15:00:00.000Z',
       offers: [{ boardSlug: 'msi-rtx-5060-ti-16gb-ventus-2x-oc-black-plus', priceMinor: '96202' }],
     });
+    await insertSlot(tw, {
+      sourceKey: 'sinya',
+      scheduledFor: '2026-05-01T15:00:00.000Z',
+      publishedAt: '2026-05-01T16:00:00.000Z',
+      verifiedAt: '2026-05-01T15:00:00.000Z',
+      offers: [{ boardSlug: 'asus-dual-rtx5060ti-o16g', priceMinor: '2559000' }],
+    });
+    await insertSlot(jp, {
+      sourceKey: 'dospara',
+      scheduledFor: '2026-05-01T15:00:00.000Z',
+      publishedAt: '2026-05-01T16:00:00.000Z',
+      verifiedAt: '2026-05-01T15:00:00.000Z',
+      offers: [{ boardSlug: 'palit-rtx3060-infinity-2-oc-12gb', priceMinor: '71800' }],
+    });
     const env = {
       GPU_LEDGER_PORTFOLIO_SHEET: portfolio.sheetPath,
       GPU_LEDGER_US_DATABASE_URL: us.target.url,
       GPU_LEDGER_RU_DATABASE_URL: ru.target.url,
+      GPU_LEDGER_TW_DATABASE_URL: tw.target.url,
+      GPU_LEDGER_JP_DATABASE_URL: jp.target.url,
     };
     const mode: PublicSheetMode = { render: renderCombinedPriceSheet };
     const sync = () => syncPublishedPortfolioSheet({ env, mode, selectedMarketKey: 'ru-moscow' });
@@ -296,7 +340,7 @@ test('combined sync ignores only the generated footer and commits only the sheet
     assert.equal(await portfolio.commitCount(), 2);
     assert.match(
       gitRun(portfolio.repo, ['log', '-1', '--format=%s']),
-      /^feat: update GPU price sheet from ledger \(\S+Z, 2 offers\)$/,
+      /^feat: update GPU price sheet from ledger \(\S+Z, 4 offers\)$/,
     );
     assert.match(gitRun(portfolio.repo, ['status', '--porcelain', '--', 'unrelated.txt']), /^A\s+unrelated\.txt$/);
 
@@ -317,5 +361,7 @@ test('combined sync ignores only the generated footer and commits only the sheet
     await portfolio.cleanup();
     await ru.cleanup();
     await us.cleanup();
+    await tw.cleanup();
+    await jp.cleanup();
   }
 });

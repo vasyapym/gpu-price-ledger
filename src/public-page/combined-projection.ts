@@ -30,7 +30,7 @@ export type CombinedProjectionOutcome =
   | {
       readonly status: 'ready';
       readonly selectedMarketKey: MarketKey;
-      readonly markets: readonly [MarketProjection, MarketProjection];
+      readonly markets: readonly MarketProjection[];
     }
   | {
       readonly status: 'not-ready';
@@ -89,8 +89,8 @@ export function validateMarketDatabaseUrls(input: MarketDatabaseUrls): Validated
 }
 
 /**
- * Load one projection per market for the combined public sheet in canonical [us-online, ru-moscow]
- * order, independent of selectedMarketKey. Each market uses its own database URL, reviewed config,
+ * Load one projection per market for the combined public sheet in canonical MARKETS order,
+ * independent of selectedMarketKey. Each market uses its own database URL, reviewed config,
  * repeatable-read snapshot, ledger identity and region rule. Offers from one market are composed at
  * a single historical market cut.
  */
@@ -163,19 +163,19 @@ export async function loadCombinedMarketProjections(input: {
     const editions = marketOutcomes.flatMap((outcome) =>
       outcome.status === 'edition' ? [outcome.projection] : [],
     );
-    if (editions.length !== 2) {
+    if (editions.length !== MARKETS.length) {
       return {
         status: 'failed',
         selectedMarketKey,
         code: 'MARKET_PROJECTION_FAILED',
-        message: 'combined public sheet projection failed (both market editions are required)',
+        message: 'combined public sheet projection failed (all market editions are required)',
         markets: marketOutcomes,
       };
     }
     return {
       status: 'ready',
       selectedMarketKey,
-      markets: [editions[0]!, editions[1]!],
+      markets: editions,
     };
   } finally {
     for (const db of dbs.values()) {

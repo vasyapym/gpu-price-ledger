@@ -210,10 +210,14 @@ test('each market exposes distinct database and evidence root env names; single-
   assert.deepEqual(marketDatabaseUrlsFromEnv({ ...both, GPU_LEDGER_US_DATABASE_URL: '  ' }), {
     'us-online': undefined,
     'ru-moscow': 'postgresql://ru@localhost/ru',
+    'tw-online': undefined,
+    'jp-online': undefined,
   });
   assert.deepEqual(marketDatabaseUrlsFromEnv({ DATABASE_URL: 'postgresql://fallback@localhost/fallback' }), {
     'us-online': undefined,
     'ru-moscow': undefined,
+    'tw-online': undefined,
+    'jp-online': undefined,
   });
 });
 

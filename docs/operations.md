@@ -1,6 +1,6 @@
 # Operator runbook — daily GPU price ledger
 
-Operator runbook for two ledgers, one per market. Each is a persistent direct-session PostgreSQL database with its own private evidence root outside Git. Work is either the hourly `daily tick` or one foreground command at a time. Commands target an explicitly chosen installation, not checkout defaults; the HTTP read server is optional. Dated state: [STATE](STATE.md); backup/restore/retention: [recovery.md](./recovery.md); design: [ADR 0015](decisions/0015-source-releases-one-ledger-per-market.md); historic record: [ADR 0011](decisions/0011-step5-recovery-and-commissioning.md).
+Operator runbook for one ledger per market. Each is a persistent direct-session PostgreSQL database with its own private evidence root outside Git. Work is either the hourly `daily tick` or one foreground command at a time. Commands target an explicitly chosen installation, not checkout defaults; the HTTP read server is optional. Dated state: [STATE](STATE.md); backup/restore/retention: [recovery.md](./recovery.md); design: [ADR 0015](decisions/0015-source-releases-one-ledger-per-market.md); historic record: [ADR 0011](decisions/0011-step5-recovery-and-commissioning.md).
 
 ## Task index
 
@@ -42,14 +42,18 @@ GPU_LEDGER_US_DATABASE_URL='US_DIRECT_SESSION_URL'
 GPU_LEDGER_US_EVIDENCE_DIR='/ABSOLUTE/PRIVATE/evidence-us'
 GPU_LEDGER_RU_DATABASE_URL='RU_DIRECT_SESSION_URL'
 GPU_LEDGER_RU_EVIDENCE_DIR='/ABSOLUTE/PRIVATE/evidence-ru'
+GPU_LEDGER_TW_DATABASE_URL='TW_DIRECT_SESSION_URL'
+GPU_LEDGER_TW_EVIDENCE_DIR='/ABSOLUTE/PRIVATE/evidence-tw'
+GPU_LEDGER_JP_DATABASE_URL='JP_DIRECT_SESSION_URL'
+GPU_LEDGER_JP_EVIDENCE_DIR='/ABSOLUTE/PRIVATE/evidence-jp'
 GPU_LEDGER_BACKUP_DIR='/ABSOLUTE/PRIVATE/backup' # GPU_LEDGER_PG_BIN is optional
 ```
 
-### Two-market operation
+### Multi-market operation
 
 Each market has its own database, identity, evidence root, enrollment and safety state ([ADR 0013](decisions/0013-us-online-market-and-sparse-coverage.md), [ADR 0015](decisions/0015-source-releases-one-ledger-per-market.md)).
-- `tick`, `page:public`, `page:sync` and the sync after a publication need both market URLs and never use `DATABASE_URL`. `tick` also needs both evidence roots.
-- Single-market commands choose with `GPU_LEDGER_MARKET` (default `ru-moscow`). They use that market's URL, or `DATABASE_URL` only if it is unset, and read `GPU_LEDGER_EVIDENCE_DIR`, which must be that market's root. With the env file loaded, define `us() { GPU_LEDGER_MARKET=us-online GPU_LEDGER_EVIDENCE_DIR="$GPU_LEDGER_US_EVIDENCE_DIR" npm run --silent daily -- "$@"; }` and `ru()` likewise with `ru-moscow` and the RU root. `migrate` reads only an explicit `DATABASE_URL`.
+- `tick`, `page:public`, `page:sync` and the sync after a publication need every market URL and never use `DATABASE_URL`. `tick` also needs both evidence roots.
+- Single-market commands choose with `GPU_LEDGER_MARKET` (default `ru-moscow`). They use that market's URL, or `DATABASE_URL` only if it is unset, and read `GPU_LEDGER_EVIDENCE_DIR`, which must be that market's root. With the env file loaded, define `us() { GPU_LEDGER_MARKET=us-online GPU_LEDGER_EVIDENCE_DIR="$GPU_LEDGER_US_EVIDENCE_DIR" npm run --silent daily -- "$@"; }` and `ru()` likewise with `ru-moscow` and the RU root; `tw()`/`jp()` follow the same pattern with `tw-online`/`jp-online`. `migrate` reads only an explicit `DATABASE_URL`.
 - `page:sync` writes `../vasyapym.io/portfolio/shell/public/gpu-price-ledger/index.html`, or the path in `GPU_LEDGER_PORTFOLIO_SHEET`. An invalid ledger in either market fails before writing; a footer-only repeat is `unchanged`. If delivery fails, inspect database, file, repository, remote and deployed page separately, then repair with `page:sync` or Git, never by reacquiring. `page:manual` is local; `.local/sheet-review/` previews are synthetic and ignored by Git.
 
 Backup/recovery: one direct host/user/database, explicit port/default 5432, non-empty password, explicit `sslmode`. Remote hosts require `verify-full` with explicit absolute `sslrootcert` shared by Node `pg` and libpq (`PGSSLROOTCERT`); missing root refused (`TLS_ROOT_CERT_REQUIRED`), not two default trust stores. Child libpq sets `PGGSSENCMODE=disable` under `verify-full`; loopback rehearsal may use `disable`. Duplicate query options, alternative connection overrides, pooler hosts, `require`/`verify-ca` and bypasses refused. Backup builds child libpq env explicitly; temporary `0600` `PGPASSFILE` in fresh `0700` dir canonically verified outside repo; never URI/password as child arg; credential-dir cleanup failure surfaces sanitized message without secret/path.
@@ -66,8 +70,8 @@ Notation: `D = npm run daily --`; `KEY = reviewed source key`; `A = --actor NAME
 | Preview | `D plan --from DATE --to DATE [--proposed-start DATE] [--source KEY]` | 0 reports planned slots/blockers; no source request |
 | Enroll / end | `D enroll --start DATE [--end-before DATE] [--source KEY] [--opens-at HH:MM] A` ; `D end-enrollment --id ID --end-before DATE A` | prospective effective schedule, no backdating; default opens 09:00 local |
 | Run today | `D collect --live` | 0 done/already/no-work; 2 any attention including partial |
-| Run both markets | `D tick` | 0 nothing needs attention; 2 a hold, gap, stop or sheet failure; enrolls new releases, never reviews or retries |
-| Sheet | `npm run page:public` ; `npm run page:sync` | local file ; portfolio update; both need both market URLs and contact no store |
+| Run all markets | `D tick` | 0 nothing needs attention; 2 a hold, gap, stop or sheet failure; enrolls new releases, never reviews or retries |
+| Sheet | `npm run page:public` ; `npm run page:sync` | local file ; portfolio update; both need all market URLs and contact no store |
 | Read | `D status [--from DATE --to DATE] [--source KEY]` ; `D status --brief [--from DATE --to DATE]` | 0 on successful read even with gaps; brief no `--source`, max 30 dates |
 | Inspect | `D inspect-capture --capture-id ID` ; `D inspect --interpretation-id ID` | read retained facts and literal digest; no approval |
 | Approve / reject | `D approve --interpretation-id ID --digest HEX A [--expected-publication-id ID]` ; `D reject --interpretation-id ID --digest HEX A` | approve only eligible reviewed hold; required current-publication CAS for replacement |

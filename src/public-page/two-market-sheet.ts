@@ -2,6 +2,7 @@ import { escapeHtml as esc } from '../domain/html.js';
 import { safePublicHref } from '../domain/public-link.js';
 import { boards, market as manualMarket, stores } from './catalog.js';
 import type { CombinedSheetFacts, PublicSheetArtifact } from './combined-sheet.js';
+import { MARKET_KEYS } from '../markets.js';
 import type { manualEdition } from './edition.js';
 import { engraving } from './engraving.js';
 import type { BoardProjection, MarketProjection, OfferFact, OfferLane } from './market-projection.js';
@@ -156,25 +157,45 @@ function page(parts: PageParts): string {
 `.replace(/[ \t]+$/gm, '');
 }
 
-/** The composition seam supplies accepted historical projections in canonical order. */
+/** The composition seam supplies accepted historical projections in canonical market order. */
 export function renderCombinedPriceSheet(facts: CombinedSheetFacts): PublicSheetArtifact {
-  const [us, moscow] = facts.markets;
-  if (us.market.key !== 'us-online' || moscow.market.key !== 'ru-moscow') {
+  const markets = facts.markets;
+  if (
+    markets.length === 0 ||
+    markets.some((market, index) => index > 0 && MARKET_KEYS.indexOf(market.market.key) <= MARKET_KEYS.indexOf(markets[index - 1]!.market.key)) ||
+    markets.some((market) => !MARKET_KEYS.includes(market.market.key))
+  ) {
     throw new Error('Unexpected market order for the price sheet');
   }
-  const index = `<nav class="index" aria-label="Markets"><a href="#us-online">${esc(us.market.displayName)}</a><span aria-hidden="true">/</span><a href="#ru-moscow" hreflang="ru">Moscow</a></nav>`;
+  const index = `<nav class="index" aria-label="Markets">${markets
+    .map(
+      (market) =>
+        `<a href="#${market.market.key}"${market.market.key === 'ru-moscow' ? ' hreflang="ru"' : ''}>${esc(market.market.key === 'ru-moscow' ? 'Moscow' : market.market.displayName)}</a>`,
+    )
+    .join('<span aria-hidden="true">/</span>')}</nav>`;
+  const twoMarket = markets.length === 2;
+  const names = markets.map((market) => market.market.displayName);
+  const title = twoMarket
+    ? 'Graphics card prices — United States & Moscow | GPU Price Ledger'
+    : `Graphics card prices — ${names.join(', ')} | GPU Price Ledger`;
+  const description = twoMarket
+    ? 'Check US and Moscow graphics card prices by manufacturer part number, with direct store links and the local time each price was verified.'
+    : 'Check graphics card prices by manufacturer part number across editions, with direct store links and the local time each price was verified.';
   const document = page({
     language: 'en',
-    title: 'Graphics card prices — United States & Moscow | GPU Price Ledger',
-    description: 'Check US and Moscow graphics card prices by manufacturer part number, with direct store links and the local time each price was verified.',
+    title,
+    description,
     heading: 'Graphics card prices',
     index,
-    content: facts.markets.map(marketMarkup).join('\n'),
+    content: markets.map(marketMarkup).join('\n'),
     footer: `<footer class="imprint">Page generated ${generatedTime(facts.generatedAt)}</footer>`,
   });
   // Commit metadata is the latest contributing edition, never a shared market dateline.
-  const asOf = Date.parse(us.asOf) >= Date.parse(moscow.asOf) ? us.asOf : moscow.asOf;
-  return { document, asOf, offers: us.offerCount + moscow.offerCount };
+  const asOf = markets
+    .map((market) => market.asOf)
+    .reduce((latest, value) => (Date.parse(value) > Date.parse(latest) ? value : latest));
+  const offers = markets.reduce((total, market) => total + market.offerCount, 0);
+  return { document, asOf, offers };
 }
 
 /** A separately invoked archival notice. It cannot accept offers or a generation timestamp. */

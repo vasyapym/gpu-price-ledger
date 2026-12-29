@@ -32,6 +32,29 @@ export const usOnlineRegion: RegionRule = (regionEvidence, attrs) => {
   return { ok: false, code: 'REGION_MISMATCH' };
 };
 
+function countryOnlineRegion(token: string): RegionRule {
+  return (regionEvidence, attrs) => {
+    if (regionEvidence === token && attrs.regionStatus === 'verified') {
+      return { ok: true, region: null };
+    }
+    if (
+      regionEvidence.length === 0 ||
+      attrs.regionStatus === undefined ||
+      attrs.regionStatus === 'REGION_EVIDENCE_UNVERIFIED'
+    ) {
+      return { ok: false, code: 'REGION_EVIDENCE_UNVERIFIED' };
+    }
+    if (attrs.regionStatus !== 'verified') {
+      return { ok: false, code: 'REGION_EVIDENCE_UNVERIFIED' };
+    }
+    return { ok: false, code: 'REGION_MISMATCH' };
+  };
+}
+
+export const twOnlineRegion: RegionRule = countryOnlineRegion('TW-online');
+export const krOnlineRegion: RegionRule = countryOnlineRegion('KR-online');
+export const jpOnlineRegion: RegionRule = countryOnlineRegion('JP-online');
+
 export const moscowOnlyRegion: RegionRule = (regionEvidence, attrs, scopeRegion) => {
   if (scopeRegion !== 'Москва') return { ok: false, code: 'REGION_MISMATCH' };
   if (attrs.regionStatus === 'REGION_EVIDENCE_UNVERIFIED') {
@@ -42,7 +65,7 @@ export const moscowOnlyRegion: RegionRule = (regionEvidence, attrs, scopeRegion)
   return { ok: true, region: scopeRegion };
 };
 
-const REGION_RULES = { matchScopeRegion, usOnlineRegion, moscowOnlyRegion };
+const REGION_RULES = { matchScopeRegion, usOnlineRegion, twOnlineRegion, krOnlineRegion, jpOnlineRegion, moscowOnlyRegion };
 
 /** Market-level region verdict; unknown markets fall back to exact scope-region equality. */
 export function verifyMarketRegion(
@@ -53,6 +76,8 @@ export function verifyMarketRegion(
 ): RegionVerdict {
   if (marketKey === 'ru-moscow') return moscowOnlyRegion(regionEvidence, attrs, scopeRegion);
   if (marketKey === 'us-online') return usOnlineRegion(regionEvidence, attrs, scopeRegion);
+  if (marketKey === 'tw-online') return twOnlineRegion(regionEvidence, attrs, scopeRegion);
+  if (marketKey === 'jp-online') return jpOnlineRegion(regionEvidence, attrs, scopeRegion);
   return regionEvidence === scopeRegion
     ? { ok: true, region: scopeRegion }
     : { ok: false, code: 'REGION_MISMATCH' };

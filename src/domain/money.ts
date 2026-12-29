@@ -3,6 +3,9 @@ const CURRENCY_EXPONENTS: Readonly<Record<string, number>> = {
   USD: 2,
   EUR: 2,
   KZT: 2,
+  TWD: 2,
+  KRW: 0,
+  JPY: 0,
 };
 
 const CURRENCY_SYMBOLS: Readonly<Record<string, string>> = {
@@ -10,6 +13,9 @@ const CURRENCY_SYMBOLS: Readonly<Record<string, string>> = {
   USD: '$',
   EUR: '€',
   KZT: '₸',
+  TWD: 'NT$',
+  KRW: '₩',
+  JPY: '¥',
 };
 
 export function currencyExponent(currency: string): number {
