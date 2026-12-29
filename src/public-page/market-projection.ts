@@ -760,6 +760,11 @@ export function composeMarketProjection(
     );
 
     const eligibleSources = new Set(offers.map((offer) => offer.store.key));
+    const manualStoreNames = new Set(
+      offers
+        .filter((offer) => offer.store.key.startsWith('manual:'))
+        .map((offer) => offer.store.name),
+    );
     const sources: BoardSourceCoverage[] = [];
     const seenSourceKeys = new Set<string>();
     for (const snapshot of snapshots) {
@@ -776,7 +781,10 @@ export function composeMarketProjection(
           sourceKey,
           storeName: source.storeName,
           sellerKey: source.sellerKey,
-          state: eligibleSources.has(sourceKey) ? 'eligible' : 'tracked-without-eligible-offer',
+          state:
+            eligibleSources.has(sourceKey) || manualStoreNames.has(source.storeName)
+              ? 'eligible'
+              : 'tracked-without-eligible-offer',
         });
       }
     }

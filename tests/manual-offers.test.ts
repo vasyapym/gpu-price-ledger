@@ -136,3 +136,47 @@ test('a stale manual offer does not win a later market cut', async () => {
   if (outcome.status !== 'edition') return;
   assert.equal(outcome.projection.offerCount, 0);
 });
+
+test('a manual offer under a tracked source name suppresses that source gap', async () => {
+  const config = await loadMarketConfig('us-online');
+  const board = 'asus-prime-rtx-5060-8gb-oc';
+  const record = validateManualOfferRecord(
+    {
+      id: `us-online:${board}:manual:jar-hearts`,
+      market: 'us-online',
+      boardSlug: board,
+      configSlug: 'rtx-5060-8gb-gddr7-desktop',
+      storeKey: 'manual:jar-hearts',
+      storeName: 'Jar Hearts',
+      sellerName: null,
+      url: 'https://jarhearts.com/products/asus-prime-rtx5060-o8g-geforce-rtx-5060-8gb-oc-graphics-card/',
+      priceMinor: '53499',
+      currency: 'USD',
+      tax: 'unknown',
+      shippingMinor: null,
+      verifiedAt: '2026-12-29T05:33:34.000Z',
+    },
+    config,
+    0,
+  );
+  const existing: ContributorSnapshot = {
+    status: 'snapshot',
+    config,
+    marketKey: 'us-online',
+    scheduledMs: Date.parse('2026-12-28T14:00:00.000Z'),
+    asOfMs: Date.parse('2026-12-28T14:00:00.000Z'),
+    offers: [],
+  };
+  const manual = manualOffersSnapshot(config, [record], [existing]);
+  assert.ok(manual);
+  const outcome = composeMarketProjection([existing, manual], config);
+  assert.equal(outcome.status, 'edition');
+  if (outcome.status !== 'edition') return;
+  const projected = outcome.projection.boards.find((row) => row.board.slug === board);
+  assert.ok(projected);
+  assert.equal(
+    projected.sources.find((source) => source.sourceKey === 'jarhearts')?.state,
+    'eligible',
+  );
+  assert.equal(projected.lanes[0]?.offers[0]?.store.name, 'Jar Hearts');
+});

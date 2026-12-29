@@ -48,6 +48,54 @@
       "shippingMinor": null,
       "verifiedAt": "2026-12-21T06:54:20.994Z",
       "note": "regular price from saved CompDay product capture; cash-discount lane excluded; condition unproved in R5 research"
+    },
+    {
+      "id": "us-online:asus-prime-rtx-5060-8gb-oc:manual:jar-hearts",
+      "market": "us-online",
+      "boardSlug": "asus-prime-rtx-5060-8gb-oc",
+      "configSlug": "rtx-5060-8gb-gddr7-desktop",
+      "storeKey": "manual:jar-hearts",
+      "storeName": "Jar Hearts",
+      "sellerName": null,
+      "url": "https://jarhearts.com/products/asus-prime-rtx5060-o8g-geforce-rtx-5060-8gb-oc-graphics-card/",
+      "priceMinor": "53499",
+      "currency": "USD",
+      "tax": "unknown",
+      "shippingMinor": null,
+      "verifiedAt": "2026-12-29T05:33:34.000Z",
+      "note": "manual public product price; tax unknown"
+    },
+    {
+      "id": "us-online:pny-rtx-5060-8gb-oc-dual-fan:manual:wan-technologies-llc",
+      "market": "us-online",
+      "boardSlug": "pny-rtx-5060-8gb-oc-dual-fan",
+      "configSlug": "rtx-5060-8gb-gddr7-desktop",
+      "storeKey": "manual:wan-technologies-llc",
+      "storeName": "WAN Technologies LLC",
+      "sellerName": null,
+      "url": "https://wantechnologiesllc.com/product/pny-vcg50608dfxpb1-o-graphic-cards-new/",
+      "priceMinor": "100761",
+      "currency": "USD",
+      "tax": "unknown",
+      "shippingMinor": null,
+      "verifiedAt": "2026-12-29T05:33:40.000Z",
+      "note": "manual public product price; tax unknown"
+    },
+    {
+      "id": "us-online:pny-rtx-5060-8gb-oc-dual-fan:manual:valence-connected",
+      "market": "us-online",
+      "boardSlug": "pny-rtx-5060-8gb-oc-dual-fan",
+      "configSlug": "rtx-5060-8gb-gddr7-desktop",
+      "storeKey": "manual:valence-connected",
+      "storeName": "Valence Connected",
+      "sellerName": null,
+      "url": "https://valenceconnected.com/shop/vcg50608dfxpb1-o",
+      "priceMinor": "52900",
+      "currency": "USD",
+      "tax": "unknown",
+      "shippingMinor": null,
+      "verifiedAt": "2026-12-29T05:35:19.000Z",
+      "note": "manual public product price; tax unknown"
     }
   ]
 }
