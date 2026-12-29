@@ -120,7 +120,11 @@ export function sourceContract(
       const board = boards.get(normalizeMpn(item.mpn));
       if (board === undefined) throw drift(`${d.key} MPN ${item.mpn} has no catalog board`);
       const r = d.reviewedRequest;
-      if (r !== undefined && (r.boardSlug !== board.slug || r.configSlug !== board.config.slug)) {
+      if (
+        r !== undefined &&
+        normalizeMpn(item.mpn) === normalizeMpn(r.mpn) &&
+        (r.boardSlug !== board.slug || r.configSlug !== board.config.slug)
+      ) {
         throw drift(`${d.key} reviewedRequest and the catalog name different boards`);
       }
       return { mpn: item.mpn, productId: item.productId, url: item.url, board };

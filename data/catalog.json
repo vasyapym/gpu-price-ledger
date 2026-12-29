@@ -20,6 +20,11 @@
       "slug": "nvidia-geforce-rtx-5070-ti",
       "vendor": "NVIDIA",
       "model": "GeForce RTX 5070 Ti"
+    },
+    {
+      "slug": "nvidia-geforce-rtx-5070",
+      "vendor": "NVIDIA",
+      "model": "GeForce RTX 5070"
     }
   ],
   "configs": [
@@ -48,6 +53,13 @@
       "slug": "rtx-5070-ti-16gb-gddr7-desktop",
       "familySlug": "nvidia-geforce-rtx-5070-ti",
       "vramMiB": 16384,
+      "memoryType": "GDDR7",
+      "form": "desktop"
+    },
+    {
+      "slug": "rtx-5070-12gb-gddr7-desktop",
+      "familySlug": "nvidia-geforce-rtx-5070",
+      "vramMiB": 12288,
       "memoryType": "GDDR7",
       "form": "desktop"
     }
@@ -144,6 +156,48 @@
           "kind": "gtin",
           "namespace": "upc-a",
           "value": "824142445044"
+        }
+      ]
+    },
+    {
+      "slug": "asus-dual-rtx5070-o12g",
+      "configSlug": "rtx-5070-12gb-gddr7-desktop",
+      "brand": "ASUS",
+      "variant": "Dual OC 12GB",
+      "revision": "",
+      "identifiers": [
+        {
+          "kind": "mpn",
+          "namespace": "global",
+          "value": "DUAL-RTX5070-O12G"
+        }
+      ]
+    },
+    {
+      "slug": "asus-prime-rtx5070-o12g",
+      "configSlug": "rtx-5070-12gb-gddr7-desktop",
+      "brand": "ASUS",
+      "variant": "Prime OC 12GB",
+      "revision": "",
+      "identifiers": [
+        {
+          "kind": "mpn",
+          "namespace": "global",
+          "value": "PRIME-RTX5070-O12G"
+        }
+      ]
+    },
+    {
+      "slug": "asus-dual-rtx5070-12g",
+      "configSlug": "rtx-5070-12gb-gddr7-desktop",
+      "brand": "ASUS",
+      "variant": "Dual 12GB",
+      "revision": "",
+      "identifiers": [
+        {
+          "kind": "mpn",
+          "namespace": "global",
+          "value": "DUAL-RTX5070-12G"
         }
       ]
     }

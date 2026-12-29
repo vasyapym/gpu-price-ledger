@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { closeDb, createDb, type Db } from '../../src/db.ts';
@@ -44,8 +44,14 @@ import {
 const sourceByProductId: Record<string, UsSourceKey> = Object.fromEntries(
   US_SOURCE_KEYS.map((sourceKey) => [usRoute(sourceKey).productId, sourceKey]),
 ) as Record<string, UsSourceKey>;
+const extraFixtureByProductId: Record<string, string> = {
+  PNA10MW4U: 'pcnation-rtx5070-product.html',
+  '197105870406': 'jarhearts-rtx5070-product.html',
+};
 
 export async function usFixtureBytes(productId: string): Promise<Uint8Array> {
+  const extra = extraFixtureByProductId[productId];
+  if (extra) return readFile(path.resolve('fixtures/sources/us/pages', extra));
   const sourceKey = sourceByProductId[productId];
   if (!sourceKey) throw new Error(`unknown US fixture product ${productId}`);
   return Buffer.from(await loadUsFixture(sourceKey), 'utf8');

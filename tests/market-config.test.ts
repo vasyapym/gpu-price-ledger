@@ -164,7 +164,7 @@ test('liveLanguageHeader equals the frozen expected values and KNS accepts the M
 test('loadMarketConfig refuses lock drift from a temp lock file before returning a config', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'gpu-market-lock-'));
   try {
-    const lock = { ...readLock(), [`regard@1`]: 'f'.repeat(64) };
+    const lock = { ...readLock(), [`regard@2`]: 'f'.repeat(64) };
     const file = path.join(dir, 'sources.lock.json');
     await writeFile(file, formatLock(lock), 'utf8');
     await assert.rejects(

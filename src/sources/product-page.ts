@@ -1,5 +1,6 @@
 import type { Adapter, Condition, DailyRequiredRequest, Issue, Page, Stock, Tax, Terms } from '../domain/adapter.js';
 import { normalizeMpn } from '../domain/identity.js';
+import { sameRequiredRequest } from './define.js';
 import { pageFromIssues, runUsDecode, type UsExtractionContext } from './us/adapter-support.js';
 import { collapsedVisibleText, findAll, resolveHttpUrl, type DomElement } from './us/html.js';
 import { parseStructuredUsd, type UsdAmount } from './us/money.js';
@@ -112,13 +113,32 @@ function assemble(page: UsPage, r: ProductReading): Page {
   });
 }
 /** Returns AdapterRecipe.make: a fresh adapter per call. */
-export function productPage(o: { request: DailyRequiredRequest; storeName: string; read: ReadProduct }): (version: string) => Adapter {
+export function productPage(o: {
+  request: DailyRequiredRequest;
+  moreRequests?: readonly DailyRequiredRequest[];
+  storeName: string;
+  read: ReadProduct;
+}): (version: string) => Adapter {
+  const requests = [o.request, ...(o.moreRequests ?? [])];
   const extract = (ctx: UsExtractionContext): Page => {
     const page: UsPage = { ...ctx, storeName: o.storeName, issues: [] };
     const reading = o.read(page);
     return page.issues.length > 0 ? pageFromIssues(page.issues, null) : assemble(page, reading);
   };
-  return (version) => ({ key: o.request.sellerKey, version,
+  return (version) => ({
+    key: o.request.sellerKey,
+    version,
     decode: (scope, capture) => runUsDecode(o.request, scope, capture, null, extract),
-    decodeRequired: (scope, capture, required) => runUsDecode(o.request, scope, capture, required, extract) });
+    decodeRequired: (scope, capture, required) => {
+      if (requests.length === 1) return runUsDecode(o.request, scope, capture, required, extract);
+      const route = requests.find((item) => sameRequiredRequest(item, required));
+      if (!route) {
+        return pageFromIssues(
+          [{ code: 'PRODUCT_URL_MISMATCH', severity: 'scope', locator: 'required', detail: 'reviewed request does not match a reviewed product request' }],
+          null,
+        );
+      }
+      return runUsDecode(route, scope, capture, route, extract);
+    },
+  });
 }

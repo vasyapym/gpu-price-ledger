@@ -31,13 +31,14 @@ function captureFor(pid: string, bytes: Uint8Array, url = `https://www.regard.ru
 test('Regard adapter decodes Product JSON-LD for all watchlist fixtures', async () => {
   const adapter = new RegardAdapter();
   const cases = [
-    { pid: '795365', sku: '795365', mpn: 'NE63060U19K9-PG190L', price: '51990.00' },
-    { pid: '493607', sku: '493607', mpn: 'DUAL-RTX5060TI-O16G', price: '119990.00' },
-    { pid: '730436', sku: '730436', mpn: 'GV-N507TGAMING OC-16GD', price: '219990.00' },
+    { pid: '795365', sku: '795365', mpn: 'NE63060U19K9-PG190L', price: '51990.00', date: '2026-12-19' },
+    { pid: '493607', sku: '493607', mpn: 'DUAL-RTX5060TI-O16G', price: '119990.00', date: '2026-12-19' },
+    { pid: '730436', sku: '730436', mpn: 'GV-N507TGAMING OC-16GD', price: '219990.00', date: '2026-12-19' },
+    { pid: '745582', sku: '745582', mpn: 'DUAL-RTX5070-O12G', price: '162980.00', date: '2026-12-29' },
   ];
   for (const item of cases) {
     const bytes = await readFile(
-      path.resolve(`fixtures/sources/regard/pages/2026-12-19/product-${item.pid}.html`),
+      path.resolve(`fixtures/sources/regard/pages/${item.date}/product-${item.pid}.html`),
     );
     const page = adapter.decode(scope, captureFor(item.pid, bytes));
     assert.equal(page.terminal, true);

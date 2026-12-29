@@ -125,7 +125,7 @@ test('native bounded fetch: streamed success, overflow cap, redirect refusal, co
   }
 });
 
-test('production live acquisition maps six reviewed requests, exact headers and rejects unreviewed input', async () => {
+test('production live acquisition maps eight reviewed requests, exact headers and rejects unreviewed input', async () => {
   const config = await loadMarketConfig('ru-moscow');
   const seen: Array<{ url: string; init: RequestInit }> = [];
   const fakeFetch = (async (url: string | URL | Request, init?: RequestInit) => {
@@ -151,9 +151,9 @@ test('production live acquisition maps six reviewed requests, exact headers and 
       assert.equal(result.kind, 'response');
     }
   }
-  assert.equal(seen.length, 6);
+  assert.equal(seen.length, 8);
   for (const [index, call] of seen.entries()) {
-    const sourceKey = index < 3 ? 'regard' : 'citilink';
+    const sourceKey = index < 4 ? 'regard' : 'citilink';
     const init = call.init;
     const headers = init.headers as Record<string, string>;
     assert.equal(init.method, 'GET');
@@ -178,7 +178,7 @@ test('production live acquisition maps six reviewed requests, exact headers and 
       signal: controller.signal,
     }),
   );
-  assert.equal(seen.length, 6);
+  assert.equal(seen.length, 8);
 });
 
 test('strict daily adapters: Regard compact fixture without town state stays fail-closed; Citilink requires exact selected city', async () => {

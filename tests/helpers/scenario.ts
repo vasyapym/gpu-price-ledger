@@ -43,9 +43,15 @@ const productSource: Record<string, string> = {
   '795365': 'regard',
   '493607': 'regard',
   '730436': 'regard',
+  '745582': 'regard',
   '2192810': 'citilink',
   '2100619': 'citilink',
   '2083401': 'citilink',
+  '2106127': 'citilink',
+};
+const fixtureDate: Record<string, string> = {
+  '745582': '2026-12-29',
+  '2106127': '2026-12-29',
 };
 
 export async function fixturePageBytes(productId: string): Promise<Uint8Array> {
@@ -54,7 +60,9 @@ export async function fixturePageBytes(productId: string): Promise<Uint8Array> {
   const sourceKey = productSource[productId];
   if (!sourceKey) throw new Error(`unknown fixture product ${productId}`);
   const bytes = await readFile(
-    path.resolve(`fixtures/sources/${sourceKey}/pages/2026-12-19/product-${productId}.html`),
+    path.resolve(
+      `fixtures/sources/${sourceKey}/pages/${fixtureDate[productId] ?? '2026-12-19'}/product-${productId}.html`,
+    ),
   );
   pageCache.set(productId, bytes);
   return bytes;

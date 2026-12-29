@@ -1,6 +1,7 @@
 import type { Adapter, Condition, DailyRequiredRequest, Issue, Page, Stock, Tax, Terms } from '../../domain/adapter.js';
 import { normalizeMpn } from '../../domain/identity.js';
 import type { Market } from '../../markets.js';
+import { sameRequiredRequest } from '../define.js';
 import { collectJsonLdProducts, flattenOffers, isRecord, mapUsAvailability, mapUsCondition, nonBlank, parseJsonLdScripts, type JsonRecord } from '../us/structured.js';
 import { evaluatePriceValidUntil } from '../us/validity.js';
 import { pageFromIssues, runIntlDecode, type IntlExtractionContext } from './adapter-support.js';
@@ -150,23 +151,42 @@ function assemble(page: IntlPage, r: ProductReading, identity?: { gtin?: string;
   });
 }
 
+export interface IntlIdentity {
+  readonly gtin?: string;
+  readonly namePatterns?: readonly RegExp[];
+}
+
 /** Returns AdapterRecipe.make: a fresh adapter per call. */
 export function intlProductPage(o: {
   request: DailyRequiredRequest;
+  moreRequests?: readonly DailyRequiredRequest[];
   storeName: string;
   market: Market;
   read: ReadProduct;
-  identity?: { gtin?: string; namePatterns?: readonly RegExp[] };
+  identity?: IntlIdentity;
+  identityFor?: (request: DailyRequiredRequest) => IntlIdentity | undefined;
 }): (version: string) => Adapter {
+  const requests = [o.request, ...(o.moreRequests ?? [])];
   const extract = (ctx: IntlExtractionContext): Page => {
     const page: IntlPage = { ...ctx, storeName: o.storeName, issues: [] };
     const reading = o.read(page);
-    return page.issues.length > 0 ? pageFromIssues(page.issues, null) : assemble(page, reading, o.identity);
+    const identity = o.identityFor ? o.identityFor(ctx.route) : o.identity;
+    return page.issues.length > 0 ? pageFromIssues(page.issues, null) : assemble(page, reading, identity);
   };
   return (version) => ({
     key: o.request.sellerKey,
     version,
     decode: (scope, capture) => runIntlDecode(o.request, scope, capture, null, o.market, extract),
-    decodeRequired: (scope, capture, required) => runIntlDecode(o.request, scope, capture, required, o.market, extract),
+    decodeRequired: (scope, capture, required) => {
+      if (requests.length === 1) return runIntlDecode(o.request, scope, capture, required, o.market, extract);
+      const route = requests.find((item) => sameRequiredRequest(item, required));
+      if (!route) {
+        return pageFromIssues(
+          [{ code: 'PRODUCT_URL_MISMATCH', severity: 'scope', locator: 'required', detail: 'reviewed request does not match a reviewed product request' }],
+          null,
+        );
+      }
+      return runIntlDecode(route, scope, capture, route, o.market, extract);
+    },
   });
 }

@@ -440,12 +440,12 @@ test('simulation operation report: held queue -> approvals -> closed D1 -> disab
       assert.equal(slot.flags.hasOutstandingReview, true);
       assert.ok(slot.outstandingReviewIds.length === 1);
       assert.equal(slot.attemptCount, 1);
-      assert.equal(slot.attempts[0]?.counters.reservations, 3);
-      assert.equal(slot.attempts[0]?.counters.outcomes, 3);
-      assert.equal(slot.attempts[0]?.counters.captured, 3);
+      assert.equal(slot.attempts[0]?.counters.reservations, 4);
+      assert.equal(slot.attempts[0]?.counters.outcomes, 4);
+      assert.equal(slot.attempts[0]?.counters.captured, 4);
       assert.equal(slot.attempts[0]?.counters.pendingReservations, 0);
       assert.equal(slot.attempts[0]?.status, 'completed');
-      assert.equal(slot.versions.expectedRequests, 3);
+      assert.equal(slot.versions.expectedRequests, 4);
       assert.equal(slot.opensAt, '2031-03-01T06:00:00.000Z');
       assert.equal(slot.closesAt, '2031-03-01T21:00:00.000Z');
       assert.equal(slot.slotKey, '2031-02-28T21:00:00.000Z');
@@ -507,8 +507,8 @@ test('simulation operation report: held queue -> approvals -> closed D1 -> disab
     assert.equal(sourceRegard.mixedAge, false);
     assert.equal(sourceRegard.originStopNow, false);
     assert.equal(sourceRegard.coverageState, 'all');
-    assert.equal(sourceRegard.totalObservations, 3);
-    assert.equal(sourceRegard.freshObservations, 3);
+    assert.equal(sourceRegard.totalObservations, 4);
+    assert.equal(sourceRegard.freshObservations, 4);
     assert.ok(sourceRegard.nextEligibleExpiryAt);
     assert.ok(sourceRegard.lastPriceVerifiedAt);
     assert.deepEqual(sourceRegard.todayScopeIds.length, 1);

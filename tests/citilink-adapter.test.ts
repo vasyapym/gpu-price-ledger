@@ -31,13 +31,14 @@ function captureFor(pid: string, bytes: Uint8Array, url = `https://www.citilink.
 test('Citilink adapter decodes productBase for all watchlist fixtures', async () => {
   const adapter = new CitilinkAdapter();
   const cases = [
-    { pdi: '2192810', id: '2192810', mpn: 'NE63060U19K9-PG190L', price: '52160' },
-    { pdi: '2100619', id: '2100619', mpn: 'DUAL-RTX5060TI-O16G', price: '122820' },
-    { pdi: '2083401', id: '2083401', mpn: 'GV-N507TGAMING OC-16GD', price: '215000' },
+    { pdi: '2192810', id: '2192810', mpn: 'NE63060U19K9-PG190L', price: '52160', date: '2026-12-19' },
+    { pdi: '2100619', id: '2100619', mpn: 'DUAL-RTX5060TI-O16G', price: '122820', date: '2026-12-19' },
+    { pdi: '2083401', id: '2083401', mpn: 'GV-N507TGAMING OC-16GD', price: '215000', date: '2026-12-19' },
+    { pdi: '2106127', id: '2106127', mpn: 'DUAL-RTX5070-O12G', price: '150700', date: '2026-12-29' },
   ];
   for (const item of cases) {
     const bytes = await readFile(
-      path.resolve(`fixtures/sources/citilink/pages/2026-12-19/product-${item.pdi}.html`),
+      path.resolve(`fixtures/sources/citilink/pages/${item.date}/product-${item.pdi}.html`),
     );
     const page = adapter.decode(scope, captureFor(item.pdi, bytes));
     assert.equal(page.terminal, true);

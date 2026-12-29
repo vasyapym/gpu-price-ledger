@@ -1,4 +1,5 @@
 import type { Adapter, DailyRequiredRequest } from '../domain/adapter.js';
+import { normalizeMpn } from '../domain/identity.js';
 import type { MarketKey } from '../markets.js';
 import type { CaptureInspector } from './capture-inspect.js';
 import type { RegionRule } from './region.js';
@@ -40,7 +41,7 @@ export interface SourceDefinition {
   readonly assortment: string;
   readonly requestHeaders?: Readonly<Record<string, string>>;
   readonly legacyRequestContextId?: string;
-  /** Set when the source admits exactly one reviewed product. */
+  /** Primary reviewed product request; must match one item. Single-product sources use it as the only request. */
   readonly reviewedRequest?: DailyRequiredRequest;
   /** Public links must equal an item URL unless the source accepts its whole origin. */
   readonly publicLink?: 'origin';
@@ -93,12 +94,11 @@ export function defineSource(d: SourceDefinition): SourceDefinition {
   }
   const r = d.reviewedRequest;
   if (r !== undefined) {
-    const item = d.items[0]!;
+    const item = d.items.find(
+      (candidate) => candidate.url === r.url && candidate.productId === r.productId && candidate.mpn === r.mpn,
+    );
     if (
-      d.items.length !== 1 ||
-      item.url !== r.url ||
-      item.productId !== r.productId ||
-      item.mpn !== r.mpn ||
+      item === undefined ||
       r.sellerKey !== d.key ||
       r.requestContextId !== (d.legacyRequestContextId ?? derivedRequestContextId(d))
     ) {
@@ -111,6 +111,21 @@ export function defineSource(d: SourceDefinition): SourceDefinition {
     throw new Error(`SOURCE_DEFINITION: ${d.key} legacyRequestContextId equals the derived id`);
   }
   return Object.freeze(d);
+}
+
+export function sameRequiredRequest(a: DailyRequiredRequest, b: DailyRequiredRequest): boolean {
+  return (
+    a.key === b.key &&
+    a.url === b.url &&
+    a.origin === b.origin &&
+    a.productId === b.productId &&
+    normalizeMpn(a.mpn) === normalizeMpn(b.mpn) &&
+    a.boardSlug === b.boardSlug &&
+    a.configSlug === b.configSlug &&
+    a.sellerKey === b.sellerKey &&
+    a.requestContextId === b.requestContextId &&
+    a.purpose === b.purpose
+  );
 }
 
 export function productRequest(

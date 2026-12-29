@@ -121,13 +121,13 @@ test('reviewedSource throws UNKNOWN_SOURCE for an unregistered key', () => {
 test('tampered or missing lock entries throw CONFIG_DRIFT before building sources', () => {
   const catalogs = readCatalogs();
   const lock = readLock();
-  const tampered: SourceLock = { ...lock, [`regard@1`]: 'f'.repeat(64) };
+  const tampered: SourceLock = { ...lock, [`regard@2`]: 'f'.repeat(64) };
   assert.throws(
     () => reviewedSourcesOf(SOURCES, catalogs, tampered),
     (error: unknown) => error instanceof DailyError && error.code === 'CONFIG_DRIFT',
   );
   const missing: Record<string, string> = { ...lock };
-  delete missing['regard@1'];
+  delete missing['regard@2'];
   assert.throws(
     () => reviewedSourcesOf(SOURCES, catalogs, missing),
     (error: unknown) => error instanceof DailyError && error.code === 'CONFIG_DRIFT',

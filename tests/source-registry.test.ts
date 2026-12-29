@@ -30,10 +30,11 @@ test('registry shape, reviewed requests, origins and public links are closed', (
     sourceKeysFor('us-online').slice(0, 4),
     ['beachaudio', 'hssl', 'staples', 'asus-eshop-us'],
   );
-  assert.deepEqual(
-    Object.keys(readLock()),
-    SOURCES.map((source) => `${source.key}@${source.release}`),
-  );
+  const lock = readLock();
+  for (const source of SOURCES) {
+    assert.match(lock[`${source.key}@${source.release}`] ?? '', /^[0-9a-f]{64}$/, source.key);
+  }
+  assert.ok(Object.keys(lock).every((id) => SOURCES.some((source) => id.startsWith(`${source.key}@`))));
   assert.deepEqual(
     SOURCES.slice(0, 7).map((source) => source.key),
     ['regard', 'citilink', 'beachaudio', 'hssl', 'staples', 'asus-eshop-us', 'kns'],

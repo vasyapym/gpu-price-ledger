@@ -71,9 +71,15 @@ const productSource: Record<string, string> = {
   '795365': 'regard',
   '493607': 'regard',
   '730436': 'regard',
+  '745582': 'regard',
   '2192810': 'citilink',
   '2100619': 'citilink',
   '2083401': 'citilink',
+  '2106127': 'citilink',
+};
+const fixtureDate: Record<string, string> = {
+  '745582': '2026-12-29',
+  '2106127': '2026-12-29',
 };
 
 async function pageBytes(productId: string): Promise<Uint8Array> {
@@ -82,7 +88,9 @@ async function pageBytes(productId: string): Promise<Uint8Array> {
   const sourceKey = productSource[productId];
   if (!sourceKey) throw new Error(`unknown fixture product ${productId}`);
   const bytes = await readFile(
-    path.resolve(`fixtures/sources/${sourceKey}/pages/2026-12-19/product-${productId}.html`),
+    path.resolve(
+      `fixtures/sources/${sourceKey}/pages/${fixtureDate[productId] ?? '2026-12-19'}/product-${productId}.html`,
+    ),
   );
   pageCache.set(productId, bytes);
   return bytes;
@@ -604,8 +612,8 @@ test('vertical: first hold -> offline approval -> publication -> idempotence -> 
     assert.ok(first.results.every((row) => row.status === 'review_required'));
     assert.ok(first.results.every((row) => row.reasonCode === 'REVIEW_REQUIRED'));
     assert.ok(first.results.every((row) => row.publicationId === null));
-    assert.equal(acquisition.calls.length, 6);
-    assert.equal(new Set(acquisition.calls.map((call) => call.request.key)).size, 6);
+    assert.equal(acquisition.calls.length, 8);
+    assert.equal(new Set(acquisition.calls.map((call) => call.request.key)).size, 8);
 
     const counts = await sql<{
       runs: number;
@@ -632,14 +640,14 @@ test('vertical: first hold -> offline approval -> publication -> idempotence -> 
     `.execute(setup.db);
     assert.deepEqual(counts.rows[0], {
       runs: 2,
-      reservations: 6,
-      outcomes: 6,
-      captures: 6,
+      reservations: 8,
+      outcomes: 8,
+      captures: 8,
       interpretations: 2,
       observations: 0,
       publications: 0,
-      stages: 6,
-      stage_evidence: 6,
+      stages: 8,
+      stage_evidence: 8,
       decisions_other: 0,
     });
     const runStates = await sql<{
@@ -663,7 +671,7 @@ test('vertical: first hold -> offline approval -> publication -> idempotence -> 
     // Duplicate invocation adds no rows or dispatches.
     const duplicate = await collect(setup, acquisition);
     assert.ok(duplicate.results.every((row) => row.status === 'skipped' && row.reasonCode === 'ALREADY_ATTEMPTED'));
-    assert.equal(acquisition.calls.length, 6);
+    assert.equal(acquisition.calls.length, 8);
     const runCountAfterDuplicate = await sql<{ count: number }>`select count(*)::int as count from run`.execute(setup.db);
     assert.equal(Number(runCountAfterDuplicate.rows[0]?.count), 2);
 
@@ -697,7 +705,7 @@ test('vertical: first hold -> offline approval -> publication -> idempotence -> 
       binding_id: string | null;
     }>`select id::text, row_key, decision, reasons, payload, binding_id::text from stage
         where interpretation_id = ${regardRoot.id}::bigint order by id`.execute(setup.db);
-    assert.equal(originalRootStages.rows.length, 3);
+    assert.equal(originalRootStages.rows.length, 4);
     assert.ok(originalRootStages.rows.every((row) => row.binding_id === null));
 
     const statusBefore = await getDailyStatus(setup.db, {
@@ -755,7 +763,7 @@ test('vertical: first hold -> offline approval -> publication -> idempotence -> 
       (select supersedes_id::text from interpretation where id = ${approvedInterpretationId}::bigint) as approved_supersedes
     `.execute(setup.db);
     assert.equal(afterApproveCounts.rows[0]?.runs, 2);
-    assert.equal(afterApproveCounts.rows[0]?.observations, 3);
+    assert.equal(afterApproveCounts.rows[0]?.observations, 4);
     assert.equal(afterApproveCounts.rows[0]?.publications, 1);
     assert.equal(afterApproveCounts.rows[0]?.active_publications, 1);
     assert.equal(afterApproveCounts.rows[0]?.approved_state, 'accepted');
@@ -776,7 +784,7 @@ test('vertical: first hold -> offline approval -> publication -> idempotence -> 
       select id::text, request_key, verified_at from capture where run_id = ${regardRoot.run_id}::bigint order by request_key
     `.execute(setup.db);
     const originalCaptureIds = captureRows.rows.map((row) => row.id).sort();
-    assert.equal(originalCaptureIds.length, 3);
+    assert.equal(originalCaptureIds.length, 4);
     const evidenceAfterApprove = await sql<{ capture_id: string }>`
       select distinct se.capture_id::text from stage_evidence se
       join stage s on s.id = se.stage_id
@@ -801,7 +809,7 @@ test('vertical: first hold -> offline approval -> publication -> idempotence -> 
       'ru-moscow',
       '2026-12-19T07:00:00.000Z',
     );
-    assert.equal(provenance.length, 3);
+    assert.equal(provenance.length, 4);
     const prov5060 = provenance.find((row) => row.configSlug === 'rtx-5060-ti-16gb-gddr7-desktop');
     const capture493607 = captureRows.rows.find((row) => row.request_key === 'product:493607')!;
     assert.equal(prov5060?.captureVerifiedAt, new Date(capture493607.verified_at).toISOString());
@@ -859,7 +867,7 @@ test('vertical: first hold -> offline approval -> publication -> idempotence -> 
     assert.equal(afterReplay.rows[0]?.interpretations, 5);
     assert.equal(afterReplay.rows[0]?.publications, 3);
     assert.equal(afterReplay.rows[0]?.active_publications, 1);
-    assert.equal(afterReplay.rows[0]?.observations, 9);
+    assert.equal(afterReplay.rows[0]?.observations, 12);
     for (const interpretationId of [replay1.interpretationId, replay2.interpretationId]) {
       const evidence = await sql<{ capture_id: string }>`
         select distinct se.capture_id::text from stage_evidence se join stage s on s.id = se.stage_id
@@ -963,7 +971,7 @@ test('baseline day two: explicit verdict publishes only the source with a compat
       select count(*)::int as count from observation o join interpretation i on i.id=o.interpretation_id
       join run r on r.id=i.run_id where r.local_date='2026-12-20' and i.id=${regardDay2.interpretationId!}::bigint
     `.execute(setup.db);
-    assert.equal(Number(regardObservationsDay2.rows[0]?.count), 3);
+    assert.equal(Number(regardObservationsDay2.rows[0]?.count), 4);
   } finally {
     await setup.cleanup();
   }
@@ -1032,6 +1040,7 @@ test('failure isolation, explicit retry, internal transient retry and quota edge
         ['product:795365', 'failed'],
         ['product:493607', 'not_dispatched'],
         ['product:730436', 'not_dispatched'],
+        ['product:745582', 'not_dispatched'],
       ],
     );
     const bindingsBefore = await sql<{ count: number }>`select count(*)::int as count from binding`.execute(setup.db);
@@ -1047,10 +1056,10 @@ test('failure isolation, explicit retry, internal transient retry and quota edge
     assert.equal(retry.status, 'review_required');
     assert.equal(retry.attempt, 2);
     assert.notEqual(retry.runId, regardRun.rows[0]?.id);
-    assert.equal(acquisition.calls.length - callsBeforeRetry, 3);
+    assert.equal(acquisition.calls.length - callsBeforeRetry, 4);
     assert.deepEqual(
       acquisition.calls.slice(callsBeforeRetry).map((call) => call.request.key).sort(),
-      ['product:493607', 'product:730436', 'product:795365'],
+      ['product:493607', 'product:730436', 'product:745582', 'product:795365'],
     );
     const retryManifest = await sql<{ retry_of: string | null; attempt: number; status: string }>`
       select manifest->>'retryOfRunId' as retry_of, attempt, status from run where id=${retry.runId!}::bigint
@@ -1120,7 +1129,7 @@ test('failure isolation, explicit retry, internal transient retry and quota edge
       join scope s on s.id=r.scope_id join source src on src.id=s.source_id
       where src.key='regard' and e.phase='reserved'
     `.execute(internal.db);
-    assert.equal(Number(regardReservations.rows[0]?.count), 4);
+    assert.equal(Number(regardReservations.rows[0]?.count), 5);
   } finally {
     await internal.cleanup();
   }
@@ -1129,7 +1138,7 @@ test('failure isolation, explicit retry, internal transient retry and quota edge
   // that would consume the last unit needed by an untouched key.
   const noRetry = await setupSim({
     start: '2026-12-19T06:30:54.000Z',
-    safetyPolicy: { ...FAST_SAFETY, maxDispatchesPerKey: 2, maxReservationsPerMoscowDate: 3 },
+    safetyPolicy: { ...FAST_SAFETY, maxDispatchesPerKey: 2, maxReservationsPerMoscowDate: 4 },
   });
   try {
     await enrollBoth(noRetry);
@@ -1204,7 +1213,7 @@ test('hard quarantine paths retain real status facts, preserve isolation and avo
     const citilinkRun = runs.rows.find((row) => row.source_key === 'citilink')!;
     // Regard has a complete 200-page selected set (malformed page) -> quarantined complete acquisition.
     assert.equal(regardRun.status, 'quarantined');
-    assert.equal(regardRun.captures, 3);
+    assert.equal(regardRun.captures, 4);
     assert.ok(regardRun.acquisition_completed_at instanceof Date);
     // Citilink 404 stops acquisition early with real status and no invented captures.
     assert.equal(citilinkRun.status, 'quarantined');
@@ -1450,7 +1459,7 @@ test('lost commit acknowledgement and terminated writer session preserve committ
     `.execute(setup.db);
     assert.equal(afterLostAck.rows[0]?.publications, 1);
     assert.equal(afterLostAck.rows[0]?.approve_decisions, 1);
-    assert.equal(afterLostAck.rows[0]?.observations, 3);
+    assert.equal(afterLostAck.rows[0]?.observations, 4);
     // Next acknowledged retry returns the existing matching decision, no duplicate publication.
     const repeat = await approve(setup, regardRoot.rows[0]!.id, undefined, lostAckDigest);
     assert.equal(repeat.status, 'published');
@@ -1462,7 +1471,7 @@ test('lost commit acknowledgement and terminated writer session preserve committ
              (select count(*)::int from observation) as observations
     `.execute(setup.db);
     assert.equal(noDuplicate.rows[0]?.publications, 1);
-    assert.equal(noDuplicate.rows[0]?.observations, 3);
+    assert.equal(noDuplicate.rows[0]?.observations, 4);
   } finally {
     await setup.cleanup();
   }
@@ -1843,8 +1852,8 @@ test('PostgreSQL invariants reject immutable mutations, overlaps, malformed boun
       (select count(*)::int from ledger_decision where action='approve') as decisions
     `.execute(setup.db);
     assert.equal(intact.rows[0]?.publications, 1);
-    assert.equal(intact.rows[0]?.observations, 3);
-    assert.equal(intact.rows[0]?.captures, 6);
+    assert.equal(intact.rows[0]?.observations, 4);
+    assert.equal(intact.rows[0]?.captures, 8);
     assert.equal(intact.rows[0]?.decisions, 1);
   } finally {
     await setup.cleanup();
@@ -1877,13 +1886,13 @@ test('strict production daily decoders: Regard quarantines for unverified region
     assert.equal(citilinkInterp.rows[0]?.state, 'review_required');
     assert.ok(citilinkInterp.rows[0]?.quality_report.holdReasons.includes('BASELINE_REQUIRED'));
 
-    // All three recognized Regard pages were retained as acquisition evidence despite quarantine.
+    // All four recognized Regard pages were retained as acquisition evidence despite quarantine.
     const captures = await sql<{ count: number }>`
       select count(*)::int as count from capture where run_id = (
         select run_id from interpretation where id = ${regard.interpretationId!}::bigint
       )
     `.execute(setup.db);
-    assert.equal(Number(captures.rows[0]?.count), 3);
+    assert.equal(Number(captures.rows[0]?.count), 4);
   } finally {
     await setup.cleanup();
   }

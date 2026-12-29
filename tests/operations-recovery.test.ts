@@ -549,7 +549,7 @@ test('evidence inventory and copy honor mixed expiry, exact deadlines, retain_un
     await writeFile(path.join(copyRoot, orphanName), 'orphan-body', { mode: 0o600 });
     const baselineTime = new Date('2031-03-08T00:00:00.000Z');
     const baseline = await inspectEvidenceInventory(scenario.db, scenario.ctx, baselineTime, copyRoot);
-    assert.equal(baseline.entries.length, 8);
+    assert.equal(baseline.entries.length, 10);
     assert.ok(baseline.entries.every((entry) => entry.status === 'backed_up'));
     assert.equal(baseline.counts.unreferencedPhysicalFileCount, 1);
     assert.equal(baseline.counts.bodylessOutcomeCount > 0, true);
@@ -557,9 +557,9 @@ test('evidence inventory and copy honor mixed expiry, exact deadlines, retain_un
 
     const destA = path.join(workDir, 'dest-a');
     const copiedBaseline = await copyEvidenceInventory(baseline, copyRoot, destA);
-    assert.equal(copiedBaseline.filter((entry) => entry.status === 'backed_up').length, 8);
+    assert.equal(copiedBaseline.filter((entry) => entry.status === 'backed_up').length, 10);
     assert.equal(copiedBaseline.every((entry) => entry.status !== 'backed_up' || entry.archivedBytes === entry.sizeBytes), true);
-    assert.equal((await readdir(destA)).length, 8);
+    assert.equal((await readdir(destA)).length, 10);
     await assert.rejects(() => lstat(path.join(destA, orphanName)), /ENOENT/);
 
     // Mixed grants at a later evaluation time: D0/D1 refs expired while D3 refs remain permitted.
@@ -574,7 +574,7 @@ test('evidence inventory and copy honor mixed expiry, exact deadlines, retain_un
     assert.ok(mixed, 'expected a hash with one expired and one still-permitted reference');
     assert.equal(
       later.entries.filter((entry) => entry.status === 'backed_up').length,
-      6,
+      8,
     );
     assert.equal(later.entries.filter((entry) => entry.status === 'expired').length, 2);
     for (const ref of mixed.refs) {
@@ -583,9 +583,9 @@ test('evidence inventory and copy honor mixed expiry, exact deadlines, retain_un
     }
     const destLater = path.join(workDir, 'dest-later');
     const copiedLater = await copyEvidenceInventory(later, copyRoot, destLater);
-    assert.equal(copiedLater.filter((entry) => entry.status === 'backed_up').length, 6);
+    assert.equal(copiedLater.filter((entry) => entry.status === 'backed_up').length, 8);
     assert.equal(copiedLater.filter((entry) => entry.status === 'expired').length, 2);
-    assert.equal((await readdir(destLater)).length, 6);
+    assert.equal((await readdir(destLater)).length, 8);
 
     const expiredSingle = later.entries.find(
       (entry) =>
@@ -908,7 +908,7 @@ test('shared populated recovery scenario has corrected history, isolated bad cel
       gaps: 2,
       failedOrQuarantined: 1,
     });
-    assert.equal(snapshot.shoppingTwoSourceConfigs, 3);
+    assert.equal(snapshot.shoppingTwoSourceConfigs, 4);
     assert.equal(snapshot.sequenceSafety.ok, true);
     assert.equal(snapshot.sequenceSafety.requiredTablesPresent, true);
     assert.equal(snapshot.schemaMigrations.length, 4);
@@ -1626,7 +1626,7 @@ test('retention recheck, literal summary flags, orphan scan failure and restore 
 
     const laterTime = new Date('2031-04-02T12:00:00.000Z');
     const later = await recheckEvidenceInventory(scenario.db, scenario.ctx, baseline, laterTime);
-    assert.equal(later.entries.filter((entry) => entry.status === 'backed_up').length, 6);
+    assert.equal(later.entries.filter((entry) => entry.status === 'backed_up').length, 8);
     assert.equal(later.entries.filter((entry) => entry.status === 'expired').length, 2);
     const laterSummary = summarizeEvidenceInventory(later);
     assert.equal(laterSummary.permittedEvidenceComplete, true);

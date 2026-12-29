@@ -69,9 +69,9 @@ function runLockCommand(file?: string) {
   return spawnSync(process.execPath, args, { cwd: path.resolve('.'), encoding: 'utf8' });
 }
 
-test('all registry sources start at release 1 and active', () => {
+test('all registry sources are active with a positive integer release', () => {
   for (const source of SOURCES) {
-    assert.equal(source.release, 1, source.key);
+    assert.ok(Number.isSafeInteger(source.release) && source.release >= 1, source.key);
     assert.equal(source.status, 'active', source.key);
   }
 });
@@ -144,7 +144,7 @@ test('every contract input changes the digest', () => {
   const base = copiedDigestValue(sourceContract(regard, market, boards));
   const { publicLink: _omit, ...withoutLink } = regard;
   const variants: Array<[string, () => string]> = [
-    ['release', () => copiedDigestValue(sourceContract({ ...regard, release: 2 }, market, boards))],
+    ['release', () => copiedDigestValue(sourceContract({ ...regard, release: regard.release + 1 }, market, boards))],
     ['storeName', () => copiedDigestValue(sourceContract({ ...regard, storeName: 'Другой' }, market, boards))],
     ['url', () => copiedDigestValue(sourceContract({
       ...regard,
@@ -190,30 +190,35 @@ test('canonical JSON and digest functions are stable for representative values',
   }
 });
 
-test('the committed lock file passes, is canonical and lists the releases in SOURCES order', async () => {
+test('the committed lock file passes, is canonical and lists every current release', async () => {
   const locked = readLock();
-  assert.deepEqual(locked, realLock());
-  assert.deepEqual(Object.keys(locked), SOURCES.map((source) => `${source.key}@${source.release}`));
+  const current = realLock();
+  for (const [id, digest] of Object.entries(current)) assert.equal(locked[id], digest, id);
+  const currentIds = new Set(Object.keys(current));
+  assert.deepEqual(
+    Object.keys(locked).filter((id) => !currentIds.has(id)).sort(),
+    ['citilink@1', 'compuzone@1', 'jarhearts@1', 'pckoubou@1', 'pcnation@1', 'regard@1'],
+  );
   assert.equal(formatLock(locked), await readFile(LOCK_FILE, 'utf8'));
   assert.equal(assertSourceLock().length, SOURCES.length);
 });
 
 test('a new release and a new store append after unchanged lines', () => {
   const lock = realLock();
-  const grown = releases.map((release) => release.key === 'regard'
+  const grown = releases.map((release) => release.key === 'beachaudio'
     ? { ...release, release: 2, contractDigest: 'b'.repeat(64) }
     : release);
   grown.push(rel('newstore', 1, 'c'.repeat(64)));
   const { lock: next, appended } = extendLock(lock, grown);
-  assert.deepEqual(appended, ['regard@2', 'newstore@1']);
+  assert.deepEqual(appended, ['beachaudio@2', 'newstore@1']);
   for (const [id, digest] of Object.entries(lock)) assert.equal(next[id], digest);
-  assert.equal(next['regard@2'], 'b'.repeat(64));
+  assert.equal(next['beachaudio@2'], 'b'.repeat(64));
   assert.equal(next['newstore@1'], 'c'.repeat(64));
 });
 
 test('a contract changed after locking is refused', () => {
   const lock = realLock();
-  const changed = releases.map((release) => release.key === 'regard'
+  const changed = releases.map((release) => release.key === 'beachaudio'
     ? { ...release, contractDigest: 'd'.repeat(64) }
     : release);
   assert.throws(() => extendLock(lock, changed), /changed after it was locked; set release 2/);
@@ -248,7 +253,7 @@ test('the source:lock command refuses an altered lock without writing', async ()
   const dir = await mkdtemp(path.join(tmpdir(), 'source-lock-'));
   try {
     const file = path.join(dir, 'sources.lock.json');
-    const lock: SourceLock = { ...realLock(), 'regard@1': 'e'.repeat(64) };
+    const lock: SourceLock = { ...readLock(), 'regard@2': 'e'.repeat(64) };
     await writeFile(file, formatLock(lock), 'utf8');
     const before = await readFile(file, 'utf8');
     const result = runLockCommand(file);
