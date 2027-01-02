@@ -2,7 +2,7 @@
 The code is the register. This page keeps only the policy, the refusals and the evidence links that code does not show.
 - The list of sources, in lock and sheet order: `src/sources/registry.ts`. Pinned contracts: `src/sources/sources.lock.json`.
 - One store's products, URLs, reading rules, `release` and `status`: `src/sources/KEY/source.ts`, with fields defined in `src/sources/define.ts`. Boards: `data/catalog.json`. Markets: `src/markets.ts`.
-- What has been observed live: [STATE](../STATE.md). Procedures: [operations](../operations.md) and [recovery](../recovery.md).
+- Practical site and transport notes: [technology-notes](../technology-notes.md). What has been observed live: [STATE](../STATE.md). Procedures: [operations](../operations.md) and [recovery](../recovery.md).
 ## Owner policy
 [ADR 0003](../decisions/0003-public-source-policy.md), extended to US public retail pages by [ADR 0013](../decisions/0013-us-online-market-and-sparse-coverage.md), allows collecting public product and price pages within polite limits: a low rate, an honest project user agent, no login or private endpoint, no CAPTCHA or anti-bot bypass, and a stop on 403 or 429. The owner accepts terms-of-service and legal risk; `robots.txt` and legal notes are evidence, not blocking gates. If a store objects or blocks the project, disable it and record that. Permission to collect is not permission to publish, and neither is a reliability claim.
 ## Admission and review

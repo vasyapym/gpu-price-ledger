@@ -59,7 +59,9 @@ for (const [path, page] of pages) {
 
 const start = (pages.get('AGENTS.md')?.length ?? 0) + (pages.get('docs/STATE.md')?.length ?? 0);
 console.log(`Routine start: ${start} B`);
-budget('Maintained prose', total, 100_000);
+// Raised 100,000 -> 115,000 B on 2027-01-02 at owner request for two bounded living docs:
+// docs/technology-notes.md (site/transport gotchas) and docs/improve.md (workflow rules), entered from AGENTS.md.
+budget('Maintained prose', total, 115_000);
 
 if (errors.length) {
   console.error(`records:check failed:\n${errors.join('\n')}`);
