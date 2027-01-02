@@ -30,6 +30,7 @@ When unsure whether a change is too dramatic, treat it as dramatic: finish the t
 - **Design and boundaries** → `docs/architecture.md`.
 - **Procedures** → `docs/operations.md`; backup and recovery → `docs/recovery.md`.
 - **Dated live state** → `docs/STATE.md`; repo-wide rules → `AGENTS.md` (keep tiny).
+- **This file (`improve.md`)** — policy only: never add notes/facts here; texts are added to the matching docs above.
 
 ## Keep it light
 
