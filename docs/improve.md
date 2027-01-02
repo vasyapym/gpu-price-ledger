@@ -9,6 +9,7 @@ Most agents working here are smaller models. Prefer small, obvious, verified imp
 Make these improvements directly, commit, and push as you go:
 
 - **Site notes (`docs/technology-notes.md`)** — highest cumulative value. Add or update verified selectors, charsets, JSON-LD patterns, region evidence, transport quirks and live gotchas learned from a real capture or probe. Fix a wrong note in place.
+- **Small verified source fixes** — when a retained capture shows a layout/selector/region-evidence change, fix the adapter or source rule yourself, keep fail-closed semantics, add/update tests, bump that source's `release` + `source:lock`, and report in 1 line. Do not stop to ask for these smaller changes (owner rule, 2027-01-02).
 - **Small doc fixes (`AGENTS.md`, `STATE.md`, `README.md`, `architecture.md`, `operations.md`, `recovery.md`, `sources/register.md`)** — fix a wrong or stale line, clarify a step you just tripped over, remove superseded text.
 - **Light upkeep** — broken links, typos, notes that no longer match the code.
 - **Raising a prose cap** (`scripts/records-check.mjs`): if trimming still needs room, raise the cap, and report which cap, old → new, and why in your 1-line report. Name the new information, its owner and its bounded entry point.
@@ -18,7 +19,7 @@ Make these improvements directly, commit, and push as you go:
 Stop and ask before making any change that is structural or dramatic:
 
 - Architecture, schema or migrations, source admission policy, release/digest workflow, board catalog.
-- Folder layout, new core docs/scripts/checks, or changing a settled rule.
+- Folder layout, new core docs/scripts/checks, or changing a settled architectural/cross-market policy rule.
 - Broadly rewriting an existing doc when a targeted edit would do.
 
 When unsure whether a change is too dramatic, treat it as dramatic: finish the task, mention the idea in 1–2 lines to the owner, and wait.

@@ -1,12 +1,12 @@
 # ADR 0012 — Regard live Moscow price-region rule and Dec 20 replay exception
 
-- **Status:** Accepted (2026-12-20); replay guard amended 2026-12-28
+- **Status:** Accepted (2026-12-20); replay guard amended 2026-12-28; region evidence amended 2027-01-02
 - **Related:** `0009-step5-live-watchlist.md`, `0011-step5-recovery-and-commissioning.md`
 
 ## Decision
 
-- Reviewed Regard live price-region evidence comes from the server-rendered `script#__NEXT_DATA__` state of the product page: `props.initialState.town.cookieTownId` must be `44`, `props.initialState.meta.schedule.cityId` must be `44`, and `townsHits` must contain exactly one entry with id `44`, name `Москва`, `country_id` `1`. Missing, duplicate, malformed or mismatched state keeps the `REGION_EVIDENCE_UNVERIFIED` hard quarantine.
-- Verified rows use `regionEvidence: Москва` and `regionStatus: verified`; the same rule feeds capture inspection diagnostics. Existing reviewed pins, boundary digests, adapter/rules/catalog versions and provision digest are unchanged; the rule lives inside `regard@2.0.0` with offline tests for verified and mismatched state.
+- Reviewed Regard live price-region evidence comes from the server-rendered `script#__NEXT_DATA__` state of the product page: `props.initialState.town.cookieTownId` must be `44` and `props.initialState.meta.schedule.cityId` must be `44`. `townsHits` is a geolocation-dependent suggestion list: if it names id `44`, it must contain exactly one such entry with name `Москва`, `country_id` `1`; if it omits id `44`, the two selected-city ids still verify Moscow. Duplicate id 44, wrong name/country, malformed state or mismatched ids keep the `REGION_EVIDENCE_UNVERIFIED` hard quarantine.
+- Verified rows use `regionEvidence: Москва` and `regionStatus: verified`; the same rule feeds capture inspection diagnostics. Amended 2027-01-02 in `regard@3.0.0` (source release 3) after a direct-RU capture had both ids 44 with `townsHits` listing nearby cities without Moscow; offline tests cover verified, nearby-only and mismatched state.
 - One-time exception: the Dec 20 live interpretation 1, quarantined solely for `REGION_EVIDENCE_UNVERIFIED`, was replayed offline under the pinned boundary (interpretation 2) and approved by literal digest (publication 1, three observations). **Amended 2026-12-28:** that exception is closed and its guard removed ([ADR 0015](0015-source-releases-one-ledger-per-market.md)). In a live ledger, replaying any unpublished hold, rejection or quarantine under the same adapter build, rules and catalog versions is refused with `REVIEW_BUILD_CHANGED` ("replay of an unpublished hold/quarantine requires a reviewed build/rules change"). Only a reviewed change to one of the three opens a path. The replay and approval above remain history; the region rule stands.
 
 ## Why

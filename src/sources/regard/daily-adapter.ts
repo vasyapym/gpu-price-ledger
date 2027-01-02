@@ -140,9 +140,11 @@ function canonicalTownId(value: unknown): string | null {
 }
 
 /**
- * Reviewed Regard Moscow price-region rule, established from retained live product page state:
- * the page assigns town 44 (Москва) in `town.cookieTownId`, names that town in `townsHits`, and
- * selects city 44 in `meta.schedule.cityId`. Missing or mismatched state stays fail-closed.
+ * Reviewed Regard Moscow price-region rule: the page assigns town 44 (Москва) in
+ * `town.cookieTownId` and selects city 44 in `meta.schedule.cityId`. `townsHits` is a
+ * geolocation-dependent suggestion list; when it names town 44 it must name Москва / country 1
+ * exactly once, and when it omits town 44 the two selected-city ids still prove the region.
+ * Missing or mismatched state stays fail-closed.
  */
 export function readRegardRegionEvidence(doc: InertDocument): RegardRegionEvidence {
   const unverified = (
@@ -178,17 +180,21 @@ export function readRegardRegionEvidence(doc: InertDocument): RegardRegionEviden
   if (townId !== REGARD_MOSCOW_TOWN_ID || scheduleCityId !== REGARD_MOSCOW_TOWN_ID) {
     return unverified(townId, scheduleCityId);
   }
-  const hits = Array.isArray(town?.townsHits) ? town.townsHits : [];
-  const matches = hits
+  if (!Array.isArray(town?.townsHits)) return unverified(townId, scheduleCityId);
+  const matches = town.townsHits
     .map((entry) => record(entry))
     .filter(
       (entry): entry is JsonRecord =>
         entry !== null && canonicalTownId(entry.id) === REGARD_MOSCOW_TOWN_ID,
     );
-  if (matches.length !== 1) return unverified(townId, scheduleCityId);
-  const townName = nonBlank(matches[0]!.name, 128);
-  if (townName !== REGARD_MOSCOW_TOWN_NAME || matches[0]!.country_id !== 1) {
-    return unverified(townId, scheduleCityId);
+  if (matches.length > 1) return unverified(townId, scheduleCityId);
+  let townName = REGARD_MOSCOW_TOWN_NAME;
+  if (matches.length === 1) {
+    const matchedName = nonBlank(matches[0]!.name, 128);
+    if (matchedName !== REGARD_MOSCOW_TOWN_NAME || matches[0]!.country_id !== 1) {
+      return unverified(townId, scheduleCityId);
+    }
+    townName = matchedName;
   }
   return { verified: true, townId, townName, scheduleCityId };
 }
@@ -197,7 +203,7 @@ export class StrictRegardDailyAdapter implements Adapter {
   readonly key = 'regard';
   readonly version: string;
 
-  constructor(version = '2.0.0') {
+  constructor(version = '3.0.0') {
     this.version = version;
   }
 
@@ -338,7 +344,7 @@ export class StrictRegardDailyAdapter implements Adapter {
         severity: 'scope',
         locator: 'props.initialState.town.cookieTownId',
         detail:
-          'Regard reviewed Moscow town evidence (cookieTownId 44 / Москва with schedule cityId 44) missing or mismatched',
+          'Regard reviewed Moscow town evidence (cookieTownId 44 with schedule cityId 44) missing or mismatched',
       });
     }
 

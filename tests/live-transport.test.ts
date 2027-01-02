@@ -233,7 +233,13 @@ test('Regard live price-region rule: Moscow town state verifies; missing or mism
   const base = (
     await readFile(path.resolve('fixtures/sources/regard/pages/2026-12-19/product-493607.html'))
   ).toString('utf8');
-  const withState = (cookieTownId: number, townId: number, townName: string, scheduleCityId: number) =>
+  const withState = (
+    cookieTownId: number,
+    townId: number,
+    townName: string,
+    scheduleCityId: number,
+    extraHits: ReadonlyArray<{ id: number; name: string; country_id: number }> = [],
+  ) =>
     Buffer.from(
       base.replace(
         '</head>',
@@ -242,7 +248,7 @@ test('Regard live price-region rule: Moscow town state verifies; missing or mism
             initialState: {
               town: {
                 cookieTownId,
-                townsHits: [{ id: townId, name: townName, country_id: 1 }],
+                townsHits: [...extraHits, { id: townId, name: townName, country_id: 1 }],
               },
               meta: { schedule: { cityId: scheduleCityId } },
             },
@@ -258,10 +264,16 @@ test('Regard live price-region rule: Moscow town state verifies; missing or mism
   assert.equal(verified.rows[0]?.attrs.regionStatus, 'verified');
   assert.equal(verified.rows[0]?.regionEvidence, 'Москва');
 
+  const nearbyWithoutMoscow = decode(withState(44, 999, 'Ростов-на-Дону', 44));
+  assert.deepEqual(nearbyWithoutMoscow.issues, []);
+  assert.equal(nearbyWithoutMoscow.rows[0]?.attrs.regionStatus, 'verified');
+  assert.equal(nearbyWithoutMoscow.rows[0]?.regionEvidence, 'Москва');
+
   for (const mismatched of [
     withState(137, 137, 'Санкт-Петербург', 137),
     withState(44, 44, 'Санкт-Петербург', 44),
     withState(44, 44, 'Москва', 137),
+    withState(44, 44, 'Москва', 44, [{ id: 44, name: 'Москва', country_id: 1 }]),
   ]) {
     const page = decode(mismatched);
     assert.equal(page.rows[0]?.attrs.regionStatus, 'REGION_EVIDENCE_UNVERIFIED');

@@ -197,7 +197,7 @@ test('the committed lock file passes, is canonical and lists every current relea
   const currentIds = new Set(Object.keys(current));
   assert.deepEqual(
     Object.keys(locked).filter((id) => !currentIds.has(id)).sort(),
-    ['citilink@1', 'compuzone@1', 'compuzone@2', 'jarhearts@1', 'kns@1', 'pckoubou@1', 'pcnation@1', 'regard@1'],
+    ['citilink@1', 'compuzone@1', 'compuzone@2', 'jarhearts@1', 'kns@1', 'pckoubou@1', 'pcnation@1', 'regard@1', 'regard@2'],
   );
   assert.equal(formatLock(locked), await readFile(LOCK_FILE, 'utf8'));
   assert.equal(assertSourceLock().length, SOURCES.length);
@@ -253,7 +253,7 @@ test('the source:lock command refuses an altered lock without writing', async ()
   const dir = await mkdtemp(path.join(tmpdir(), 'source-lock-'));
   try {
     const file = path.join(dir, 'sources.lock.json');
-    const lock: SourceLock = { ...readLock(), 'regard@2': 'e'.repeat(64) };
+    const lock: SourceLock = { ...readLock(), 'regard@3': 'e'.repeat(64) };
     await writeFile(file, formatLock(lock), 'utf8');
     const before = await readFile(file, 'utf8');
     const result = runLockCommand(file);

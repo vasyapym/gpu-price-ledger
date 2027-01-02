@@ -5,7 +5,7 @@ import { inspectRegardCapture } from './inspect.js';
 
 export const source = defineSource({
   key: 'regard',
-  release: 2,
+  release: 3,
   status: 'active',
   market: 'ru-moscow',
   storeName: 'Регард',
@@ -24,7 +24,7 @@ export const source = defineSource({
     { mpn: 'GV-N507TGAMING OC-16GD', productId: '730436', url: 'https://www.regard.ru/product/730436/videokarta-nvidia-geforce-rtx-5070-ti-gigabyte-gaming-oc-16gb-gv-n507tgaming-oc-16gd' },
     { mpn: 'DUAL-RTX5070-O12G', productId: '745582', url: 'https://www.regard.ru/product/745582/videokarta-nvidia-geforce-rtx-5070-asus-oc-12gb-dual-rtx5070-o12g' },
   ],
-  adapter: { version: '2.0.0', make: (version) => new StrictRegardDailyAdapter(version) },
+  adapter: { version: '3.0.0', make: (version) => new StrictRegardDailyAdapter(version) },
   verifyRegion: matchScopeRegion,
   inspectCapture: inspectRegardCapture,
 });

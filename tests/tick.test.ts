@@ -269,10 +269,10 @@ test('disabled source stays disabled through a new release', async () => {
       actor: 'operator',
       reason: 'kill-switch test',
     });
-    const bumped = bumpedConfig('ru-moscow', ['regard'], 'regard', 3);
+    const bumped = bumpedConfig('ru-moscow', ['regard'], 'regard', 4);
     const reports = await tick([h.ledger({ config: bumped })]);
     const report = reports[0]!;
-    assert.deepEqual(report.admitted, ['regard@3']);
+    assert.deepEqual(report.admitted, ['regard@4']);
     assert.equal(report.sources.length, 1);
     const source = report.sources[0]!;
     assert.equal(source.key, 'regard');
@@ -286,7 +286,7 @@ test('disabled source stays disabled through a new release', async () => {
     const releases = await sql<{ release: number }>`
       select release from source_release where source_key = 'regard' order by release
     `.execute(h.db);
-    assert.deepEqual(releases.rows.map((item) => Number(item.release)), [2, 3]);
+    assert.deepEqual(releases.rows.map((item) => Number(item.release)), [3, 4]);
   } finally {
     await h.cleanup();
   }
@@ -299,7 +299,7 @@ test('first tick pass enrolls and holds; second is done_today with no new dispat
     assert.equal(first.length, 1);
     const report = first[0]!;
     assert.equal(report.market, 'ru-moscow');
-    assert.deepEqual([...report.admitted].sort(), ['citilink@2', 'regard@2']);
+    assert.deepEqual([...report.admitted].sort(), ['citilink@2', 'regard@3']);
     assert.deepEqual(report.sources.map((item) => item.key).sort(), ['citilink', 'regard']);
     for (const source of report.sources) {
       assert.equal(source.outcome, 'held', JSON.stringify(source));
@@ -434,7 +434,7 @@ test('SessionError on one source leaves the rest running', async () => {
   try {
     const reports = await tick([h.ledger()]);
     const report = reports[0]!;
-    assert.deepEqual([...report.admitted].sort(), ['citilink@2', 'regard@2']);
+    assert.deepEqual([...report.admitted].sort(), ['citilink@2', 'regard@3']);
     const byKey = new Map(report.sources.map((item) => [item.key, item]));
     const regard = byKey.get('regard')!;
     const citilink = byKey.get('citilink')!;
@@ -545,7 +545,7 @@ test('source added after provisioning is enrolled', async () => {
   const h = await createHarness({ marketKey: 'ru-moscow', keys: ['regard'] });
   try {
     const first = await tick([h.ledger()]);
-    assert.deepEqual(first[0]!.admitted, ['regard@2']);
+    assert.deepEqual(first[0]!.admitted, ['regard@3']);
     assert.equal(first[0]!.sources[0]!.outcome, 'held');
     const addedConfig = await loadTestMarketConfig('ru-moscow', ['regard', 'citilink']);
     const second = await tick([h.ledger({ config: addedConfig })]);
@@ -580,11 +580,11 @@ test('live-profile release switch starts tomorrow', async () => {
         reason: 'enroll release 1',
       }),
     );
-    assert.equal(enrolled.items[0]?.release, 2);
-    const bumped = bumpedConfig('ru-moscow', ['regard'], 'regard', 3);
+    assert.equal(enrolled.items[0]?.release, 3);
+    const bumped = bumpedConfig('ru-moscow', ['regard'], 'regard', 4);
     const reports = await tick([h.ledger({ config: bumped })]);
     const report = reports[0]!;
-    assert.deepEqual(report.admitted, ['regard@3']);
+    assert.deepEqual(report.admitted, ['regard@4']);
     const source = report.sources[0]!;
     assert.equal(source.outcome, 'stopped');
     assert.equal(source.detail, 'RELEASE_SUPERSEDED');
@@ -604,8 +604,8 @@ test('live-profile release switch starts tomorrow', async () => {
     assert.deepEqual(
       enrollments.rows.map((row) => [row.starts_on, row.ends_before, Number(row.boundary_version)]),
       [
-        ['2031-03-01', '2031-03-02', 2],
-        ['2031-03-02', null, 3],
+        ['2031-03-01', '2031-03-02', 3],
+        ['2031-03-02', null, 4],
       ],
     );
     const runs = await sql<{ count: number }>`select count(*)::int as count from run`.execute(h.db);

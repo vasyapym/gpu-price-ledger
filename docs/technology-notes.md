@@ -51,7 +51,7 @@ Practical notes for the websites this ledger reads and the pipeline around them 
 - Page carries `__NEXT_DATA__` and JSON-LD Product/Offer; title MPN usually sits in trailing parentheses.
 - Moscow town rule: `__NEXT_DATA__` town id `44` / name `Москва` and schedule city `44`; missing/mismatched values stay `REGION_EVIDENCE_UNVERIFIED` quarantine.
 - `/api/site/pricelist` returned 403 and is unused. Reviewed product URLs must include `/product/<productId>/`.
-- 2027-01-02 direct Russian-ISP retry: HTTP 200 with a Москва title, but `townsHits` listed 30 Rostov-region cities without id 44 `Москва`, while `cookieTownId` and `meta.schedule.cityId` stayed 44. Captures via the NL VPN path had 35 hits including Москва. The rule fails closed `REGION_EVIDENCE_UNVERIFIED`; do not approve or loosen it without an owner decision.
+- 2027-01-02 direct Russian-ISP retry: HTTP 200 with a Москва title; `townsHits` listed 30 Rostov-region cities without id 44 `Москва`, while `cookieTownId` and `meta.schedule.cityId` stayed 44. Captures via the NL VPN path had 35 hits including Москва. `regard@3.0.0` (release 3) accepts both ids 44 when `townsHits` omits Moscow, while validating any id 44 entry and still failing on duplicates/mismatches.
 
 ### Citilink
 
