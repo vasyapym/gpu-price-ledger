@@ -10,6 +10,13 @@ Practical notes for the websites this ledger reads and the pipeline around them 
 - The page must show the exact identity (MPN, or Compuzone's approved GTIN + Korean-name regex) plus price and stock/condition in agreeing independent places. JSON-LD `Product`/`Offer` is authority for `productPage`; visible values must match it. `priceValidUntil` must not be expired or malformed. Seller must be the store itself; seller may be a string, an object with `name`, or an `@id` resolved from Organization nodes.
 - Region evidence is part of the claim: online markets need a domestic address/store-name proof (US, TW, KR, JP), Moscow needs explicit `Москва` proof. Missing or uncertain proof is a quarantine (`REGION_EVIDENCE_UNVERIFIED`), never an assumption.
 
+## Diagnosing a held or quarantined capture
+
+- `daily inspect --interpretation-id ID` shows per-row decisions, `hardReasons` and capture hashes; `daily inspect-capture --capture-id ID` shows physical classification and script/issue counts. Both are read-only diagnostics.
+- A held row can be a changed page layout, not a transport failure: decode the stored `.bin` from the market evidence root and compare it with the adapter's expected selectors. For example the Compuzone sold-out page omits `PrdStock` and the buy action and uses `ReturnOrderPop` / `재입고 알림 신청`.
+- A selector or rule change is a new source `release` in `src/sources/KEY/source.ts`, followed by `npm run source:lock`. The next tick enrolls the new release prospectively (tomorrow when the old enrollment covers today); the old quarantined interpretation stays unapproved and is never edited or approved retroactively.
+- `inspect-capture` and the adapter must use the same character decoding: a decoder fixed only in `intl/adapter-support.ts` left raw inspection reporting `UNSUPPORTED_CHARSET` until `live-operations.ts` shared `normalizeIntlBytes` for TW/KR/JP.
+
 ## United States
 
 ### Shared `productPage` (PCNation, SabrePC, Aztek Computers, Jar Hearts, WAN Technologies, Valence Connected)
