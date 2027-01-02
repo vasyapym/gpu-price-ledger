@@ -135,6 +135,11 @@ h2 { font-size: clamp(1.875rem, 3vw, 2.375rem); line-height: 1.2; letter-spacing
 .dash { font-size: 1.5rem; line-height: 1.3; padding-right: var(--axis); justify-self: end; color: var(--quiet); }
 .unpriced .identity { align-self: center; }
 .unpriced .listings { align-self: center; }
+.notice {
+  margin-bottom: 1.5rem; padding: .625rem .75rem;
+  border: 1px solid var(--rule); border-left: 3px solid var(--ochre);
+  color: var(--secondary); font-size: .9375rem; line-height: 1.5;
+}
 .imprint { color: var(--quiet); font-size: .875rem; line-height: 1.5; margin-top: 1.25rem; }
 @media (max-width: 64rem) {
   .sheet { width: 92%; }

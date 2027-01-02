@@ -2,7 +2,7 @@ import { escapeHtml as esc } from '../domain/html.js';
 import { safePublicHref } from '../domain/public-link.js';
 import { boards, market as manualMarket, stores } from './catalog.js';
 import type { CombinedSheetFacts, PublicSheetArtifact } from './combined-sheet.js';
-import { MARKET_KEYS } from '../markets.js';
+import { MARKETS, MARKET_KEYS } from '../markets.js';
 import type { manualEdition } from './edition.js';
 import { engraving } from './engraving.js';
 import type { BoardProjection, MarketProjection, OfferFact, OfferLane } from './market-projection.js';
@@ -157,6 +157,15 @@ function page(parts: PageParts): string {
 `.replace(/[ \t]+$/gm, '');
 }
 
+function missingNotice(keys: readonly string[]): string {
+  if (keys.length === 0) return '';
+  const names = keys.map((key) => {
+    const market = MARKETS.find((item) => item.key === key);
+    return key === 'ru-moscow' ? 'Moscow' : market?.displayName ?? key;
+  });
+  return `<p class="notice">No accepted publication yet for ${names.map(esc).join(', ')}.</p>`;
+}
+
 /** The composition seam supplies accepted historical projections in canonical market order. */
 export function renderCombinedPriceSheet(facts: CombinedSheetFacts): PublicSheetArtifact {
   const markets = facts.markets;
@@ -167,13 +176,20 @@ export function renderCombinedPriceSheet(facts: CombinedSheetFacts): PublicSheet
   ) {
     throw new Error('Unexpected market order for the price sheet');
   }
+  const missingSet = new Set(facts.missingMarkets ?? []);
+  if (
+    [...missingSet].some((key) => !MARKET_KEYS.includes(key) || markets.some((market) => market.market.key === key))
+  ) {
+    throw new Error('Unexpected missing markets for the price sheet');
+  }
+  const missing = MARKET_KEYS.filter((key) => missingSet.has(key));
   const index = `<nav class="index" aria-label="Markets">${markets
     .map(
       (market) =>
         `<a href="#${market.market.key}"${market.market.key === 'ru-moscow' ? ' hreflang="ru"' : ''}>${esc(market.market.key === 'ru-moscow' ? 'Moscow' : market.market.displayName)}</a>`,
     )
     .join('<span aria-hidden="true">/</span>')}</nav>`;
-  const twoMarket = markets.length === 2;
+  const twoMarket = markets.length === 2 && markets[0]!.market.key === 'us-online' && markets[1]!.market.key === 'ru-moscow';
   const names = markets.map((market) => market.market.displayName);
   const title = twoMarket
     ? 'Graphics card prices — United States & Moscow | GPU Price Ledger'
@@ -187,7 +203,7 @@ export function renderCombinedPriceSheet(facts: CombinedSheetFacts): PublicSheet
     description,
     heading: 'Graphics card prices',
     index,
-    content: markets.map(marketMarkup).join('\n'),
+    content: `${missingNotice(missing)}${markets.map(marketMarkup).join('\n')}`,
     footer: `<footer class="imprint">Page generated ${generatedTime(facts.generatedAt)}</footer>`,
   });
   // Commit metadata is the latest contributing edition, never a shared market dateline.

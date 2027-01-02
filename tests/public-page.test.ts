@@ -342,6 +342,22 @@ test('references are unique and resolvable, and every linked amount names the bo
   assert.equal(count(html, 'class="lane-label"'), 6);
 });
 
+test('partial sheet keeps present editions and names the missing markets in a notice', () => {
+  const partial = renderCombinedPriceSheet({
+    ...exampleFacts(),
+    missingMarkets: ['kr-online', 'jp-online'],
+  });
+  const html = partial.document;
+  const notice = between(html, '<p class="notice">', '</p>');
+  assert.match(notice, /No accepted publication yet for Korea, Japan\./);
+  assert.equal(count(html, '<p class="notice">'), 1);
+  assert.equal(partial.offers, 7);
+  assert.match(html, /id="us-online"/);
+  assert.match(html, /id="ru-moscow"/);
+  assert.doesNotMatch(html, /id="kr-online"|id="jp-online"/);
+  assert.throws(() => renderCombinedPriceSheet({ ...exampleFacts(), missingMarkets: ['ru-moscow'] }), /missing markets/);
+});
+
 test('selector and build clock do not affect substantive HTML; latest edition metadata is independent', () => {
   const facts = exampleFacts();
   const a = renderCombinedPriceSheet(facts);

@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from 'kysely';
+import { renderCombinedSheet } from '../src/public-page/combined-sheet.ts';
 import { loadCombinedMarketProjections } from '../src/public-page/combined-projection.ts';
 import { loadMarketProjection } from '../src/public-page/market-projection.ts';
+import { renderCombinedPriceSheet } from '../src/public-page/two-market-sheet.ts';
 import { usRoute } from './helpers/us-fixtures.ts';
 import {
   createLiveMarketFixture,
@@ -795,6 +797,24 @@ test('combined projection uses canonical market order independent of selector an
         ],
       );
     }
+    const partial = await renderCombinedSheet({
+      databaseUrls: urls,
+      selectedMarketKey: 'ru-moscow',
+      generatedAt: '2026-04-09T00:00:00.000Z',
+      render: (facts) => {
+        assert.deepEqual(facts.markets.map((market) => market.market.key), [
+          'ru-moscow',
+          'tw-online',
+          'kr-online',
+          'jp-online',
+        ]);
+        assert.deepEqual(facts.missingMarkets, ['us-online']);
+        return renderCombinedPriceSheet(facts);
+      },
+    });
+    assert.match(partial.document, /No accepted publication yet for United States\./);
+    assert.match(partial.document, /id="ru-moscow"/);
+    assert.doesNotMatch(partial.document, /id="us-online"/);
   } finally {
     await rf.cleanup();
     await us.cleanup();

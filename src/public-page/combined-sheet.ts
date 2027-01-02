@@ -26,8 +26,10 @@ export class PublicSheetDeliveryError extends Error {
 
 export interface CombinedSheetFacts {
   readonly selectedMarketKey: MarketKey;
-  /** Canonical order: all MARKETS in sheet order, independent of which database was selected with GPU_LEDGER_MARKET. */
+  /** Canonical order: present MARKETS in sheet order, independent of which database was selected with GPU_LEDGER_MARKET. */
   readonly markets: readonly MarketProjection[];
+  /** Canonical order: markets with no accepted live publication yet, named on the sheet. */
+  readonly missingMarkets?: readonly MarketKey[];
   readonly generatedAt: string;
 }
 
@@ -76,18 +78,23 @@ export async function renderCombinedSheet(input: RenderCombinedSheetInput): Prom
   if (combined.status === 'failed') {
     throw new PublicSheetDeliveryError(combined.code, combinedProjectionFailureMessage(combined));
   }
-  if (combined.status === 'not-ready') {
-    const missing = combined.markets
-      .filter((market) => market.status === 'no-publication')
-      .map((market) => market.marketKey);
+  const markets = combined.status === 'not-ready'
+    ? combined.markets.flatMap((market) => market.status === 'edition' ? [market.projection] : [])
+    : combined.markets;
+  const missingMarkets = combined.status === 'not-ready'
+    ? combined.markets
+        .filter((market) => market.status === 'no-publication')
+        .map((market) => market.marketKey)
+    : [];
+  if (markets.length === 0) {
     throw new PublicSheetDeliveryError(
       'PUBLIC_SHEET_NOT_READY',
-      `A completed public sheet requires an accepted live publication from all markets (missing: ${missing.join(', ')})`,
+      `No market has an accepted live publication (missing: ${missingMarkets.join(', ')})`,
     );
   }
   const generatedAt = input.generatedAt ?? new Date().toISOString();
   const generatedMs = Date.parse(generatedAt);
-  const latestAsOfMs = Math.max(...combined.markets.map((market) => Date.parse(market.asOf)));
+  const latestAsOfMs = Math.max(...markets.map((market) => Date.parse(market.asOf)));
   if (!Number.isFinite(generatedMs) || !Number.isFinite(latestAsOfMs) || generatedMs < latestAsOfMs) {
     throw new PublicSheetDeliveryError(
       'GENERATED_AT_BEFORE_AS_OF',
@@ -98,7 +105,8 @@ export async function renderCombinedSheet(input: RenderCombinedSheetInput): Prom
   try {
     artifact = await input.render({
       selectedMarketKey: combined.selectedMarketKey,
-      markets: combined.markets,
+      markets,
+      ...(missingMarkets.length > 0 ? { missingMarkets } : {}),
       generatedAt,
     });
   } catch (error) {
