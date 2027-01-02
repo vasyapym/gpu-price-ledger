@@ -205,7 +205,7 @@ test('KNS origin ownership, public link, region validator and live request map a
     locale: 'ru-RU',
     channel: 'web',
     assortment: 'watchlist:rtx-5060-ti-16gb',
-    boundaryVersion: 1,
+    boundaryVersion: 2,
     timezone: 'Europe/Moscow',
   });
 });

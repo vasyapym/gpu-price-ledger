@@ -174,7 +174,7 @@ test('registry shape, reviewed requests, origins and public links are closed', (
     locale: 'ru-RU',
     channel: 'web',
     assortment: 'watchlist:rtx-5060-ti-16gb',
-    boundaryVersion: 1,
+    boundaryVersion: 2,
     timezone: 'Europe/Moscow',
   });
   assert.equal(reviewedRequestFor('beachaudio', 'ru-moscow'), null);

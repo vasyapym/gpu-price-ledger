@@ -75,6 +75,49 @@ function withoutSaleFields(html: string): string {
   return out;
 }
 
+
+function newLayoutHtml(base: string): string {
+  let out = base
+    .replace('<header class="site-header">', '<div class="menu-info desktop-only">')
+    .replace('</header>', '</div>')
+    .replace('<h1 itemprop="name">', '<h1>')
+    .replace(
+      '<meta itemprop="itemCondition" itemtype="http://schema.org/OfferItemCondition" content="http://schema.org/NewCondition">',
+      '<div class="w-100"><meta itemprop="itemCondition" itemtype="http://schema.org/OfferItemCondition" content="http://schema.org/NewCondition"></div>',
+    )
+    .replace('          <meta itemprop="priceValidUntil" content="2029-12-31">\n', '')
+    .replace('Тип памяти', 'Тип видеопамяти')
+    .replace('Интерфейс', 'Версия PCI Express')
+    .replace('Разрядность шины', 'Разрядность шины видеопамяти');
+  out = out.replace(
+    /<div class="field-ex-row">\s*<div class="field-ex-name">([^<]+)<\/div>\s*<div class="field-ex-value">([^<]+)<\/div>\s*<\/div>/g,
+    (_, label, value) =>
+      `<div class="row gx-0 my-2 align-items-end">` +
+      `<div class="col-6 col-md-7 field-ex-name">${label}</div>` +
+      `<div class="col-6 col-md-5" data-id="1">` +
+      `<div class="d-inline-block position-relative" data-popover="">` +
+      `<span class="text-nounderline f-link-block text-primary cursor-pointer word-break-all">${value}</span>` +
+      `<div class="popover fade bs-popover-bottom bg-gray-200 p-2" role="tooltip">` +
+      `<div class="font-08rem"><b>${value}</b><br><span class="nw">смотреть в других:</span></div>` +
+      `<div class="p"><a href="/catalog/x">моделях Asus</a></div>` +
+      `</div></div></div></div>`,
+  );
+  return out;
+}
+
+test('KNS restructured 2027 layout parses with nested condition metadata, link-tooltip specs and menu contacts', async () => {
+  const html = newLayoutHtml(await fixtureText());
+  const page = decodeHtml(html);
+  assert.deepEqual(page.issues, []);
+  assert.equal(page.rows.length, 1);
+  const row = page.rows[0]!;
+  assert.equal(row.stock, 'in_stock');
+  assert.equal(row.price, '122699');
+  assert.equal(row.tax, 'included');
+  assert.equal(row.regionEvidence, 'Москва');
+  assert.equal(row.attrs.regionStatus, undefined);
+});
+
 test('KNS positive witness returns exact semantic candidate and terminal one-row scope', async () => {
   const base = await fixtureText();
   const page = decodeHtml(base);
@@ -164,7 +207,7 @@ test('KNS strict scope, required request, capture identity and status authority'
   for (const field of scopeFields) {
     const scope = {
       ...REVIEWED_SCOPE,
-      [field]: field === 'boundaryVersion' ? 2 : `${String(REVIEWED_SCOPE[field])}-changed`,
+      [field]: field === 'boundaryVersion' ? REVIEWED_SCOPE.boundaryVersion + 1 : `${String(REVIEWED_SCOPE[field])}-changed`,
     } as SourceScope;
     expectFailure(
       adapter.decodeRequired(scope, captureFor(bytes), REVIEWED_REQUEST),

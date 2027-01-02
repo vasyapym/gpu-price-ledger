@@ -161,7 +161,7 @@ test('provision admits active releases once, re-enroll dedups and provision dige
       .execute();
     assert.deepEqual(
       scopes.map((row) => [row.sourceKey, Number(row.boundaryVersion)]),
-      [['citilink', 2], ['kns', 1], ['regard', 2]],
+      [['citilink', 2], ['kns', 2], ['regard', 2]],
     );
     const identity = await getLedgerIdentity(fx.db);
     assert.equal(identity.provisionDigest, fx.config.provisionDigest);

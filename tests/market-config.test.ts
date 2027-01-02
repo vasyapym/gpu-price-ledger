@@ -172,7 +172,7 @@ test('loadMarketConfig refuses lock drift from a temp lock file before returning
       (error: unknown) => error instanceof DailyError && error.code === 'CONFIG_DRIFT',
     );
     const missing: Record<string, string> = { ...readLock() };
-    delete missing['kns@1'];
+    delete missing['kns@2'];
     await writeFile(file, formatLock(missing), 'utf8');
     await assert.rejects(
       () => loadMarketConfig('ru-moscow', { lockFile: file }),

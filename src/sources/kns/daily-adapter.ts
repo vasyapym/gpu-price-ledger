@@ -425,7 +425,7 @@ function readConditionEvidence(
   product: El,
   specSection: El | null,
 ): ConditionEvidence {
-  const directMetas = childElements(offer).filter(
+  const directMetas = ownedDescendants(offer).filter(
     (child) => child.tag === 'meta' && hasProp(child, 'itemCondition'),
   );
   const meta = directMetas.length === 1 ? directMetas[0]! : null;
@@ -803,7 +803,7 @@ function readRegionEvidence(
     const headerLike =
       el.tag === 'header' ||
       ancestorHasTag(el, 'header') ||
-      /(header|topbar|top-bar|site-head|head-contacts)/.test(tokens);
+      /(header|topbar|top-bar|site-head|head-contacts|menu-info|contacts?)/.test(tokens);
     if (!headerLike) return false;
     const text = textOf(el);
     if (!text.toLowerCase().includes(MOSCOW_ADDRESS.toLowerCase())) return false;
@@ -939,56 +939,27 @@ function readSpecEvidence(section: El): SpecEvidence {
   for (const labelEl of labelEls) {
     const label = textOf(labelEl).toLowerCase();
     if (!label) continue;
-    let row = labelEl.parent;
-    let found: string | null = null;
-    while (row !== null && row !== section.parent) {
-      if (row !== section) {
-        const divs = descendants(row).filter(
-          (el) =>
-            el.tag === 'div' &&
-            el !== labelEl &&
-            !contains(labelEl, el) &&
-            !contains(el, labelEl) &&
-            !hasClass(el, 'field-ex-name') &&
-            !descendants(el, true).some((child) => hasClass(child, 'field-ex-name')) &&
-            textOf(el).length > 0,
+    const row = labelEl.parent;
+    const texts: string[] = [];
+    if (row !== null) {
+      for (const sibling of childElements(row)) {
+        if (sibling === labelEl || contains(labelEl, sibling) || contains(sibling, labelEl)) continue;
+        if (hasClass(sibling, 'field-ex-value')) {
+          const text = textOf(sibling);
+          if (text) texts.push(text);
+          continue;
+        }
+        const valueSpan = descendants(sibling).find(
+          (el) => el.tag === 'span' && hasClass(el, 'text-nounderline') && !isRecommendationContext(el),
         );
-        const minimal = divs.filter((candidate) => !divs.some((other) => other !== candidate && contains(candidate, other)));
-        const texts = [...new Set(minimal.map((el) => textOf(el)).filter(Boolean))];
-        if (texts.length === 1) {
-          found = texts[0]!;
-          break;
-        }
-        if (texts.length > 1) {
-          conflictLabels.add(label);
-          break;
-        }
-      }
-      row = row.parent;
-      if (row === section) {
-        // Continue into the section itself as the row container if needed.
-        continue;
+        const text = valueSpan ? textOf(valueSpan) : textOf(sibling);
+        if (text) texts.push(text);
       }
     }
-    if (found === null) {
-      // Fallback: sibling value div within the nearest ancestor that has only this field label.
-      let current = labelEl.parent;
-      while (current !== null && current !== section.parent) {
-        const labelCount = descendants(current).filter((el) => hasClass(el, 'field-ex-name')).length;
-        if (labelCount === 1) {
-          const siblings = childElements(current)
-            .filter((el) => el !== labelEl && !contains(labelEl, el) && !contains(el, labelEl))
-            .filter((el) => textOf(el).length > 0);
-          const texts = [...new Set(siblings.map((el) => textOf(el)).filter(Boolean))];
-          if (texts.length === 1) {
-            found = texts[0]!;
-            break;
-          }
-        }
-        current = current.parent;
-      }
-    }
-    if (found !== null) {
+    const unique = [...new Set(texts)];
+    if (unique.length > 1) conflictLabels.add(label);
+    if (unique.length === 1) {
+      const found = unique[0]!;
       if (labels.has(label) && labels.get(label) !== found) conflictLabels.add(label);
       labels.set(label, found);
       values.push(found);
@@ -1267,7 +1238,7 @@ export class StrictKnsDailyAdapter implements Adapter {
     // Primary heading and exact terminal MPN.
     const headings = findAll(
       root,
-      (el) => el.tag === 'h1' && hasProp(el, 'name') && !isRecommendationContext(el),
+      (el) => el.tag === 'h1' && !isRecommendationContext(el) && (hasProp(el, 'name') || textOf(el).toLowerCase() === EXPECTED_TITLE.toLowerCase()),
     );
     if (headings.length === 0) {
       return this.fail('STRUCTURE_UNRECOGNIZED', 'primary h1[itemprop=name] missing', 'h1');

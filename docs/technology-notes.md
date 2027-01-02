@@ -51,7 +51,7 @@ Practical notes for the websites this ledger reads and the pipeline around them 
 - Page carries `__NEXT_DATA__` and JSON-LD Product/Offer; title MPN usually sits in trailing parentheses.
 - Moscow town rule: `__NEXT_DATA__` town id `44` / name `Москва` and schedule city `44`; missing/mismatched values stay `REGION_EVIDENCE_UNVERIFIED` quarantine.
 - `/api/site/pricelist` returned 403 and is unused. Reviewed product URLs must include `/product/<productId>/`.
-- 2027-01-02 direct retry: HTTP 200 with a Москва title, but `__NEXT_DATA__` `townsHits` had Rostov first and no verified Moscow town state; the interpretation stayed `REGION_EVIDENCE_UNVERIFIED` — do not approve.
+- 2027-01-02 direct Russian-ISP retry: HTTP 200 with a Москва title, but `townsHits` listed 30 Rostov-region cities without id 44 `Москва`, while `cookieTownId` and `meta.schedule.cityId` stayed 44. Captures via the NL VPN path had 35 hits including Москва. The rule fails closed `REGION_EVIDENCE_UNVERIFIED`; do not approve or loosen it without an owner decision.
 
 ### Citilink
 
@@ -62,7 +62,7 @@ Practical notes for the websites this ledger reads and the pipeline around them 
 
 - Listing-row adapter over exact DOM structure; requires Moscow address `Москва, ул. Шарикоподшипниковская, 38, стр. 1` and phone `+7 495 626-20-20`.
 - Live page seen 2026-12-22 differed from the parser and showed `SoldOut`/«Ожидается»; the capture stayed quarantined — prove the live branch and stock semantics before approving any KNS result.
-- 2027-01-02 direct retry: HTTP 200 (~146 KB) but the listing rows were not recognized (`NO_ROWS`, `STRUCTURE_UNRECOGNIZED`); keep quarantined and inspect the stored bytes before changing the parser.
+- 2027-01-02 live layout change: `h1` lost `itemprop=name` (exact title text remains), `itemCondition` meta moved inside `div.w-100`, contacts moved from `<header>` to `.menu-info`, and specs became Bootstrap rows with `.field-ex-name` + `span.text-nounderline` and popover tooltips. Release 2 (`kns@2`) accepts both old and new layouts; the old release-1 quarantined capture stays unapproved.
 
 ## Taiwan
 
