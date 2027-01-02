@@ -10,7 +10,7 @@ const market = marketFor('kr-online');
 
 export const source = defineSource({
   key: 'compuzone',
-  release: 2,
+  release: 3,
   status: 'active',
   market: 'kr-online',
   storeName,

@@ -197,7 +197,7 @@ test('the committed lock file passes, is canonical and lists every current relea
   const currentIds = new Set(Object.keys(current));
   assert.deepEqual(
     Object.keys(locked).filter((id) => !currentIds.has(id)).sort(),
-    ['citilink@1', 'compuzone@1', 'jarhearts@1', 'pckoubou@1', 'pcnation@1', 'regard@1'],
+    ['citilink@1', 'compuzone@1', 'compuzone@2', 'jarhearts@1', 'pckoubou@1', 'pcnation@1', 'regard@1'],
   );
   assert.equal(formatLock(locked), await readFile(LOCK_FILE, 'utf8'));
   assert.equal(assertSourceLock().length, SOURCES.length);

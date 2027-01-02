@@ -68,7 +68,7 @@ Practical notes for the websites this ledger reads and the pipeline around them 
 
 - EUC-KR pages appear; content normalization is in `intl/adapter-support.ts`. No global MPN on the page: approved identity is GTIN + Korean-name regex per item (`4711387994306` for DUAL RTX 5060 Ti OC 16GB, `4711636046213` for DUAL RTX 5070 OC 12GB).
 - Data sources: JSON-LD `Product` (`gtin13`, `sku`, `name`), price `.price_real` and `#change_price_1`, stock `#PrdStock` numeric `value` or buy button `basket_insert_direct` with `구매하기`. Region evidence is the Seoul address `서울특별시 금천구 벚꽃로 278`; KRW, tax unknown.
-- 2027-01-02 tick (first release-2 capture): both product pages returned HTTP 200, but `inspect-capture` still classified the bodies `UNSUPPORTED_CHARSET`; the interpretation stayed hard-gated (`AVAILABILITY_UNKNOWN`, `NO_ROWS`) and must not be approved. Diagnose the stored bytes/content-type path offline before the next KR tick.
+- 2027-01-02 tick (release 2): both product pages returned HTTP 200. The bodies are CP949/EUC-KR; the adapter decoded them, but `inspect-capture` classified them `UNSUPPORTED_CHARSET` because raw inspection was strict UTF-8. Fixed (inspection now uses the same EUC-KR normalization for TW/KR/JP). The 1272554 page was sold out: it omits `PrdStock` and the buy button and shows `ReturnOrderPop` / `재입고 알림 신청`; release 3 recognizes that explicit out-of-stock branch. The old quarantined release-2 interpretation still must not be approved.
 
 ## Japan
 

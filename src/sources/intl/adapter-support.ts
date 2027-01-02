@@ -19,7 +19,7 @@ export interface IntlExtractionContext {
 export type IntlProductExtractor = (ctx: IntlExtractionContext) => Page;
 
 /** Inert loader for reviewed international pages: screens denial/challenge titles without rejecting a site's own member-login form. */
-function normalizeIntlBytes(bytes: Uint8Array): { bytes: Uint8Array; error?: string } {
+export function normalizeIntlBytes(bytes: Uint8Array): { bytes: Uint8Array; error?: string } {
   // UTF-8 is the normal path. A few reviewed Korean shop pages are EUC-KR; decode them and
   // rewrite only the charset declaration before inert parsing. Captured evidence keeps original bytes.
   try {

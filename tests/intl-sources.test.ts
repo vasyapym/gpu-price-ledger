@@ -106,6 +106,19 @@ for (const item of CASES) test(`${item.key}: expected reading; wrong MPN, empty 
   assert.equal(decode(html, wrongScope).rows.length, 0);
 });
 
+
+test('compuzone sold-out page is recognized as explicit out of stock', async () => {
+  const source = sourceDefinition('compuzone');
+  const route = source.reviewedRequest!;
+  const adapter = source.adapter.make(adapterBuildFor('compuzone').split('@')[1]!);
+  const bytes = await fixtureBytes('compuzone-1272554-soldout.html');
+  const page = adapter.decodeRequired!(scopeFor('compuzone'), captureFor('compuzone', bytes), route);
+  assert.deepEqual(page.issues, []);
+  assert.equal(page.rows.length, 1);
+  assert.equal(page.rows[0]!.stock, 'out');
+  assert.equal(page.rows[0]!.price, '1352490');
+});
+
 test('new-market sheet money formatting keeps exact minor units', () => {
   assert.equal(sheetMoney({ minor: '2559000', currency: 'TWD' }), 'NT$25,590');
   assert.equal(sheetMoney({ minor: '2559050', currency: 'TWD' }), 'NT$25,590.50');

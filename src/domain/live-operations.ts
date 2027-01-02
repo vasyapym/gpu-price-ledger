@@ -6,6 +6,7 @@ import { DailyError } from './errors.js';
 import { filesystemAvailableBytes, readVerifiedEvidence } from './evidence.js';
 import { verifyLiveEvidenceRoot } from './live-evidence.js';
 import { HtmlDocumentError, parseInertHtml, screenInertDenial, type InertDocument } from '../sources/html-document.js';
+import { normalizeIntlBytes } from '../sources/intl/adapter-support.js';
 import { findSource } from '../sources/registry.js';
 import {
   asRecord,
@@ -183,7 +184,15 @@ export function inspectCaptureBytes(input: {
   let doc: InertDocument;
   try {
     if (!input.bytes) throw new Error('EVIDENCE_UNAVAILABLE');
-    doc = parseInertHtml(input.bytes);
+    const source = findSource(input.sourceKey);
+    const intl = source !== undefined && source.market !== 'us-online' && source.market !== 'ru-moscow';
+    if (intl) {
+      const normalized = normalizeIntlBytes(input.bytes);
+      if (normalized.error) throw new HtmlDocumentError(normalized.error, 'HTML document has an unsupported charset');
+      doc = parseInertHtml(normalized.bytes);
+    } else {
+      doc = parseInertHtml(input.bytes);
+    }
   } catch (error) {
     const code = error instanceof HtmlDocumentError ? error.code
       : error instanceof Error && /^[A-Z][A-Z0-9_]+$/.test(error.message) ? error.message

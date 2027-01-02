@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { inspectCaptureBytes } from '../src/domain/live-operations.ts';
 import { SOURCES } from '../src/sources/registry.ts';
 import {
@@ -216,6 +218,21 @@ test('generic fallback: unregistered source does not throw and reports productId
   assert.deepEqual(body.authoritativePaths, {});
   assert.deepEqual(body.selectedDiagnostics, { productId: null });
   assert.deepEqual(body.issues, []);
+});
+
+
+test('compuzone inspection decodes the reviewed EUC-KR page and reports OK', () => {
+  const bytes = new Uint8Array(readFileSync(path.resolve('fixtures/sources/intl/pages/compuzone-1272554.html')));
+  const body = inspectCaptureBytes({
+    sourceKey: 'compuzone',
+    requestKey: 'product:1272554',
+    expectedRequest: { key: 'product:1272554', productId: '1272554' },
+    bytes,
+  });
+  assert.equal(body.physicalClassification, 'OK');
+  assert.ok(body.scriptCount > 0);
+  assert.deepEqual(body.issues, []);
+  assert.deepEqual(body.selectedDiagnostics, { productId: '1272554' });
 });
 
 test('registry: only regard and citilink define a source-owned inspector', () => {

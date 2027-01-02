@@ -2,6 +2,7 @@ import { attr, collapsedVisibleText, findFirst, hasClass } from '../us/html.js';
 import { parseDisplayAmount, parseStructuredAmount } from '../intl/money.js';
 import { collectJsonLdProducts, nonBlank, parseJsonLdScripts } from '../us/structured.js';
 import type { ReadProduct } from '../intl/product-page.js';
+import type { Stock } from '../../domain/adapter.js';
 
 export const read: ReadProduct = (page) => {
   const roots = parseJsonLdScripts(page.inert, page.issues);
@@ -28,6 +29,18 @@ export const read: ReadProduct = (page) => {
   const stockFromField = stockNum === null ? null : stockNum > 0 ? 'in_stock' : 'out';
   const buyEl = findFirst(page.document, (el) => (attr(el, 'onclick') ?? '').includes('basket_insert_direct'));
   const stockVisible = buyEl && collapsedVisibleText(buyEl).includes('구매하기') ? 'in_stock' : null;
+  const restockEl = findFirst(
+    page.document,
+    (el) =>
+      hasClass(el, 'ReturnOrderPop') &&
+      attr(el, 'data-pid') === page.route.productId &&
+      collapsedVisibleText(el).includes('재입고 알림 신청'),
+  );
+  const stockOut: Stock | null = restockEl ? 'out' : null;
+  const stock: readonly [Stock | null, ...(Stock | null)[]] =
+    stockFromField === null && stockVisible === null && stockOut !== null
+      ? [stockOut]
+      : [stockFromField, stockVisible];
   const body = collapsedVisibleText(page.document);
   const regionEvidence = /서울특별시\s*금천구\s*벚꽃로\s*278/.exec(body)?.[0] ?? null;
   return {
@@ -38,7 +51,7 @@ export const read: ReadProduct = (page) => {
     gtin: [gtin],
     price: [parseDisplayAmount(priceText, 'KRW'), parseStructuredAmount(totalText.replace(/,/g, ''), 'KRW')],
     currency: [priceText.includes('원') ? 'KRW' : null],
-    stock: [stockFromField, stockVisible],
+    stock,
     condition: ['new'],
     terms: 'regular',
     tax: 'unknown',
