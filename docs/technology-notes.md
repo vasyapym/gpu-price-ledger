@@ -35,7 +35,7 @@ Practical notes for the websites this ledger reads and the pipeline around them 
 
 ### Beach Audio
 
-- Custom adapter on BigCommerce-style JSON-LD + BCData attributes; keep the existing `runUsDecode`/`parseBcWithoutTaxPrice` checks — see `src/sources/beachaudio/adapter.ts`.
+- Custom adapter on BigCommerce-style JSON-LD + BCData attributes; keep the existing `runUsDecode`/`parseBcWithoutTaxPrice` checks — see `src/sources/beachaudio/adapter.ts`. A live 2027-01-02 stock-out page omits the price and hard-gates `PRICE_MISSING`; do not approve it.
 
 ## Moscow
 
@@ -48,7 +48,7 @@ Practical notes for the websites this ledger reads and the pipeline around them 
 ### Citilink
 
 - Requires reviewed header `Cookie: _space=msk_cl` (Moscow region); `__NEXT_DATA__` and JSON-LD-based adapter; URL path must end `-<productId>/`.
-- Live HTTP 429 seen 2026-12-20: disable/stop and do not bypass; retry only a same-day eligible failed run under policy.
+- Live HTTP 429 seen 2026-12-20: disable/stop and do not bypass; retry only a same-day eligible failed run under policy. On 2027-01-02 the tick reported `ORIGIN_BLOCKED` and a plain curl from the VPN laptop returned 429; keep the stop.
 
 ### KNS
 
@@ -68,13 +68,14 @@ Practical notes for the websites this ledger reads and the pipeline around them 
 
 - EUC-KR pages appear; content normalization is in `intl/adapter-support.ts`. No global MPN on the page: approved identity is GTIN + Korean-name regex per item (`4711387994306` for DUAL RTX 5060 Ti OC 16GB, `4711636046213` for DUAL RTX 5070 OC 12GB).
 - Data sources: JSON-LD `Product` (`gtin13`, `sku`, `name`), price `.price_real` and `#change_price_1`, stock `#PrdStock` numeric `value` or buy button `basket_insert_direct` with `구매하기`. Region evidence is the Seoul address `서울특별시 금천구 벚꽃로 278`; KRW, tax unknown.
+- 2027-01-02 tick (first release-2 capture): both product pages returned HTTP 200, but `inspect-capture` still classified the bodies `UNSUPPORTED_CHARSET`; the interpretation stayed hard-gated (`AVAILABILITY_UNKNOWN`, `NO_ROWS`) and must not be approved. Diagnose the stored bytes/content-type path offline before the next KR tick.
 
 ## Japan
 
 ### PC Koubou
 
 - JSON-LD Product/name plus raw embedded script keys `product_code`, `price02`, `stock_find`; visible price is `#price02` with `円`; shipping/stock comes from the `出荷予定` definition list and stock labels (`在庫切れ`/`売り切れ`/`販売終了` = out; `お取り寄せ`/`入荷待ち`/`お問い合わせ` = preorder; `出荷` = in stock).
-- Region evidence is the store name `パソコン工房`; tax included when `税込`; product code must contain the MPN.
+- Region evidence is the store name `パソコン工房`; tax included when `税込`; product code must contain the MPN. 2027-01-02 tick hit HTTP 403 on the release-2 capture (no captures, `MISSING_REQUEST`); a plain curl returned 429 — treat as an origin block and do not retry.
 
 ### Dospara
 
@@ -90,3 +91,5 @@ Practical notes for the websites this ledger reads and the pipeline around them 
 
 - Tick needs `github.com` and Neon hosts reachable. With VPN/DNS off on the primary Mac, scheduled `ops/tick.sh` exited 75 at the clone fetch; the log start/exit line shows it before any source attempt.
 - On 2027-01-02 the primary Mac's fresh Neon connection answered about five `select 1` queries then failed `ETIMEDOUT`/`SESSION_LOST`; the same probe from the `vasyapym` laptop (VPN on, 10/10 queries) was fine. If collection dies in `checking_ledger`, test the network path before blaming writer code.
+- `daily validate` on 2027-01-02 failed `CONFIG_DRIFT` (`enrollment 25` US, `1` RU/KR, `5` JP) because it compares every historical `daily_enrollment` row, including ended release-1 rows, with the current release boundary; TW passed because it has no release bump. `daily tick` still collected and published normally; check active enrollments/releases before treating that validate message as live drift.
+- With the Netherlands VPN exit used on 2027-01-02, `www.regard.ru` and `www.kns.ru` timed out from the `vasyapym` laptop (tick reported `DNS` for both); `www.citilink.ru` returned 429. Test connectivity before retrying RU sources, and never clear an origin block without review.
